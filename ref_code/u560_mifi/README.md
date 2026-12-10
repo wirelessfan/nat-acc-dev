@@ -11,6 +11,8 @@
 | **编译期事实** | `LWIP_IPV6=1`、`CONFIG_NET_NAT_HASH=1`、`CONFIG_NAT_ENTRY_PEER_INFO` 已定义、**`CONFIG_NET_NAT44_SYMMETRIC` 未定义**（即现网是 Full-Cone 语义）、`U560_FAST_NAT_FORWARD_ENABLE=0`（快路径当前只做分类统计，不真转发） |
 
 > 阅读指引见 **`代码解读.md`**。那份文档按"硬件设计者需要什么"组织，不是按源码目录组织。
+>
+> **代码血统**：`01_table/`、`02_rewrite/`、`04_ipv6/` 下的 6 个核心文件派生自 **Apache NuttX**（Apache-2.0），其余为自研。派生关系、许可归属、逐行差异与函数级增删见 **`NOTICE.md`**。
 
 ---
 
