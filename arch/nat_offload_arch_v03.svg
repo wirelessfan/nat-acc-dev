@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <style>
+      .title { font-family: 'DejaVu Sans', sans-serif; font-size: 20px; font-weight: bold; fill: #0F172A; }
+      .subtitle { font-family: 'DejaVu Sans', sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'DejaVu Sans', sans-serif; font-size: 13.5px; font-weight: bold; fill: #1E293B; }
+      .box-title { font-family: 'DejaVu Sans', sans-serif; font-size: 12px; font-weight: bold; fill: #0F172A; }
+      .box-sub { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; fill: #334155; }
+      .badge { font-family: 'DejaVu Sans', sans-serif; font-size: 11px; font-weight: bold; fill: #FFFFFF; }
+      .strike { font-family: 'DejaVu Sans', sans-serif; font-size: 11.5px; font-weight: bold; fill: #991B1B; text-decoration: line-through; }
+      .arrow-lbl { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; font-weight: bold; fill: #1E40AF; }
+      .kpi-green { font-family: 'DejaVu Sans', sans-serif; font-size: 22px; font-weight: bold; fill: #059669; }
+      .kpi-blue { font-family: 'DejaVu Sans', sans-serif; font-size: 22px; font-weight: bold; fill: #2563EB; }
+      .kpi-amber { font-family: 'DejaVu Sans', sans-serif; font-size: 22px; font-weight: bold; fill: #D97706; }
+      .kpi-dark { font-family: 'DejaVu Sans', sans-serif; font-size: 21px; font-weight: bold; fill: #0F172A; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="760" fill="#F8FAFC"/>
+  <rect x="20" y="16" width="1240" height="66" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="40" y="46" class="title">U380 LTE Cat.4 MiFi — NAT Offload Architecture V0.3 (Zero-Cache Direct-Access)</text>
+  <text x="40" y="68" class="subtitle">Product Sign-Off: 64B Line-Rate Not Required  |  16.5 KB DataCache &amp; Custom AXI Cache Bridge REMOVED  |  R2-01~R2-14 Closed</text>
+  <rect x="1030" y="28" width="210" height="40" rx="8" fill="#059669"/>
+  <text x="1135" y="45" text-anchor="middle" class="badge">NAT SRAM: 22.6~26.6 KB</text>
+  <text x="1135" y="61" text-anchor="middle" class="badge">Saved: 16.5 KB + Cache RTL</text>
+
+  <!-- Left Column: Control Plane (Core0) & PHY (Core1) -->
+  <rect x="20" y="100" width="330" height="410" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="38" y="126" class="sec-title">Control Plane &amp; Modem (N45 Cores)</text>
+
+  <rect x="38" y="142" width="294" height="195" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="52" y="165" class="box-title">Core0: Andes N45 (PS + AP Control)</text>
+  <text x="52" y="185" class="box-sub">• First-packet flow setup, ICMP / ALG / Frag</text>
+  <text x="52" y="203" class="box-sub">• 14-bit WAN Port Alloc: 10000 + (perm12&lt;&lt;2 | gen)</text>
+  <text x="52" y="221" class="box-sub">• 1x 128 KB NAPOT Non-Cacheable PMA</text>
+  <text x="52" y="239" class="box-sub">• 30s Aging: Core0 32-bit SW timer authority (R2-04)</text>
+  <text x="52" y="257" class="box-sub">• On Delete: Clear FLT[idx]=0 + RCU (&gt;=2*L_max+32)</text>
+  <text x="52" y="275" class="box-sub">• Receives TTL&lt;=1 Punt -&gt; ICMP Time Exceeded</text>
+  <rect x="52" y="290" width="266" height="32" rx="6" fill="#DBEAFE" stroke="#60A5FA"/>
+  <text x="185" y="310" text-anchor="middle" class="box-title">Sole Writer to DDR Hot Table (I1)</text>
+
+  <rect x="38" y="355" width="294" height="65" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2"/>
+  <text x="52" y="378" class="box-title">Core1: Andes N45 (LTE Cat.4 PHY)</text>
+  <text x="52" y="398" class="box-sub">• 150 Mbps DL / 50 Mbps UL (200 Mbps Peak)</text>
+
+  <rect x="38" y="434" width="294" height="62" rx="8" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.3"/>
+  <text x="52" y="457" class="box-title">LAN Rx Ring Policer (R2-06, Invariant I8)</text>
+  <text x="52" y="476" class="box-sub">• Cap @ 200 Kpps -&gt; Core2 &lt;= 75% under 620K burst</text>
+
+  <!-- Center Column: Data Plane (Core2 N22) + Functional SRAM -->
+  <rect x="374" y="100" width="496" height="410" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="392" y="126" class="sec-title">Fast Data Plane: Core2 (N22 @ 200 MHz) + SRAM</text>
+
+  <rect x="392" y="142" width="460" height="142" rx="8" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+  <text x="408" y="165" class="box-title">Core2 Fast-Path Pipeline (R ~ 150 cyc, DDR Read-Only)</text>
+  <text x="408" y="186" class="box-sub">1. TTL &lt;= 1 -&gt; Punt Core0 (R2-08)  |  DL: Check 16-entry Static Rule Table first (R2-03)</text>
+  <text x="408" y="204" class="box-sub">2. DL: Decode 14-bit WAN port -&gt; (idx, port_gen)  |  UL: Lookup 12-16 KB UL Index</text>
+  <text x="408" y="222" class="box-sub">3. Direct Non-Cacheable Read of 32B DDR Entry (1x L, NO Bus Cache Bridge!)</text>
+  <text x="408" y="240" class="box-sub">4. Verify Valid, Proto(TCP/UDP), port_gen (R2-01), client_gen -&gt; Rewrite L3/L4 + Csum</text>
+  <text x="408" y="258" class="box-sub">5. Update FLT[idx] = HW Tick_10ms (1 cyc SRAM) -&gt; Enqueue SG-DMA Descriptor</text>
+
+  <!-- Functional SRAM Grid -->
+  <text x="392" y="306" class="box-title">Functional On-Chip SRAM (22.6 ~ 26.6 KB, 0 KB Cache)</text>
+  <rect x="392" y="316" width="144" height="72" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+  <text x="464" y="338" text-anchor="middle" class="box-title">FLT Table</text>
+  <text x="464" y="355" text-anchor="middle" class="box-sub">4096 x 16b = 8 KB</text>
+  <text x="464" y="372" text-anchor="middle" class="box-sub">0 = sentinel (R2-04)</text>
+
+  <rect x="548" y="316" width="150" height="72" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+  <text x="623" y="338" text-anchor="middle" class="box-title">UL 5-Tuple Index</text>
+  <text x="623" y="355" text-anchor="middle" class="box-sub">12 ~ 16 KB SRAM</text>
+  <text x="623" y="372" text-anchor="middle" class="box-sub">O(1) UL entry_idx</text>
+
+  <rect x="710" y="316" width="142" height="72" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+  <text x="781" y="338" text-anchor="middle" class="box-title">Client + Static</text>
+  <text x="781" y="355" text-anchor="middle" class="box-sub">Client: 64x16B = 1 KB</text>
+  <text x="781" y="372" text-anchor="middle" class="box-sub">Static: 16x8B = 128 B</text>
+
+  <!-- Removed Cache Callout Box -->
+  <rect x="392" y="402" width="460" height="92" rx="8" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.4" stroke-dasharray="6,4"/>
+  <text x="410" y="426" class="strike">REMOVED: 16.5 KB DataCache + Custom AXI Cache Bridge</text>
+  <text x="410" y="446" class="box-sub">• Deleted: 16 KB Data + 512 B Tag + Parity (R2-13) + Staging (R2-09)</text>
+  <text x="410" y="464" class="box-sub">• Deleted: INV_ADDR/FLUSH_ALL FSM &amp; flush_epoch (R2-14) -&gt; Zero coherence risk</text>
+  <text x="410" y="482" class="box-sub">• Escape hatch: Compile macro NAT_DATA_CACHE_KB = 0 (upgradable for Cat.6/5G)</text>
+
+  <!-- Right Column: SG-DMA + DDR Memory -->
+  <rect x="894" y="100" width="366" height="410" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="912" y="126" class="sec-title">SG-DMA &amp; DDR Memory (~204 KB)</text>
+
+  <rect x="912" y="142" width="330" height="122" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <text x="928" y="165" class="box-title">SG-DMA (DW_axi_dmac) + Stats Accel</text>
+  <text x="928" y="185" class="box-sub">• Zero-copy packet payload movement</text>
+  <text x="928" y="203" class="box-sub">• Descriptor carries client_idx (0..63)</text>
+  <rect x="928" y="214" width="298" height="38" rx="6" fill="#FEF3C7" stroke="#F59E0B"/>
+  <text x="1077" y="230" text-anchor="middle" class="box-title">Per-Client Stats: 64x24B = 1.5 KB (R2-05)</text>
+  <text x="1077" y="245" text-anchor="middle" class="box-sub">HW rx/tx bytes &amp; pkts (~1.5K gates, 0 Core2 cyc)</text>
+
+  <rect x="912" y="282" width="330" height="212" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+  <text x="928" y="305" class="box-title">DDR4 / LPDDR Memory Footprint (204 KB)</text>
+  <rect x="928" y="318" width="298" height="58" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="1077" y="338" text-anchor="middle" class="box-title">NAT Hot Table: 4096 x 32 B = 128 KB</text>
+  <text x="1077" y="355" text-anchor="middle" class="box-sub">Non-Cacheable PMA | 4096 Full Dynamic Slots</text>
+  <text x="1077" y="369" text-anchor="middle" class="box-sub">port_gen[1:0] + client_gen + precomputed csum</text>
+
+  <rect x="928" y="386" width="298" height="34" rx="5" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="1077" y="407" text-anchor="middle" class="box-sub">nat_ctrl_meta[4096]: 64 KB (Core0 Private SW Timer)</text>
+
+  <rect x="928" y="428" width="144" height="50" rx="5" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="1000" y="449" text-anchor="middle" class="box-title">Punt Ring</text>
+  <text x="1000" y="466" text-anchor="middle" class="box-sub">4 KB (TTL/Miss)</text>
+
+  <rect x="1082" y="428" width="144" height="50" rx="5" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="1154" y="449" text-anchor="middle" class="box-title">DMA Desc Rings</text>
+  <text x="1154" y="466" text-anchor="middle" class="box-sub">8 KB (Rx / Tx)</text>
+
+  <!-- Arrows -->
+  <!-- Core0 -> DDR Hot Table (Write) -->
+  <path d="M 332 306 L 358 306 L 358 532 L 1077 532 L 1077 498" fill="none" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <text x="625" y="526" text-anchor="middle" class="arrow-lbl">Core0 Write (NC PMA, RCU) -&gt; 128 KB Hot Table  |  Clear FLT[idx]=0 on Delete</text>
+
+  <!-- Core2 -> DDR Hot Table (Direct RO Read) -->
+  <path d="M 852 225 L 882 225 L 882 347 L 924 347" fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <text x="870" y="214" text-anchor="middle" class="arrow-lbl" fill="#059669">Direct RO</text>
+
+  <!-- Core2 -> SG-DMA -->
+  <path d="M 852 180 L 908 180" fill="none" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+
+  <!-- Bottom Performance & Verification Summary Strip -->
+  <rect x="20" y="556" width="1240" height="184" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="40" y="582" class="sec-title">V0.3 Quantitative Performance Proof (0 KB Cache, Core2 @ 200 MHz, R = 150 cyc, Worst-Case L = 300 cyc)</text>
+
+  <!-- KPI Cards -->
+  <rect x="40" y="598" width="280" height="122" rx="8" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="56" y="622" class="box-title">Business Peak (17 Kpps @ 1500B)</text>
+  <text x="56" y="652" class="kpi-green">6.4% CPU</text>
+  <text x="56" y="678" class="box-sub">750 cyc / 11,765 cyc budget</text>
+  <text x="56" y="698" class="box-sub">0.00% Drop  (15.6x Headroom)</text>
+
+  <rect x="342" y="598" width="280" height="122" rx="8" fill="#EFF6FF" stroke="#3B82F6"/>
+  <text x="358" y="622" class="box-title">Mixed Typical (60 Kpps Bimodal)</text>
+  <text x="358" y="652" class="kpi-blue">22.5% CPU</text>
+  <text x="358" y="678" class="box-sub">750 cyc / 3,333 cyc budget</text>
+  <text x="358" y="698" class="box-sub">0.00% Drop  (4.4x Headroom)</text>
+
+  <rect x="644" y="598" width="280" height="122" rx="8" fill="#FFFBEB" stroke="#F59E0B"/>
+  <text x="660" y="622" class="box-title">LAN Flood (620 Kpps + Policer)</text>
+  <text x="660" y="652" class="kpi-amber">75.0% CPU</text>
+  <text x="660" y="678" class="box-sub">Policer caps ingress @ 200 Kpps</text>
+  <text x="660" y="698" class="box-sub">Zero Core2 collapse under DoS</text>
+
+  <rect x="946" y="598" width="294" height="122" rx="8" fill="#F8FAFC" stroke="#64748B"/>
+  <text x="962" y="622" class="box-title">Gate G5 Regression Status</text>
+  <text x="962" y="652" class="kpi-dark">5 / 5 PASS</text>
+  <text x="962" y="678" class="box-sub">F1(R2-01), F2(R2-04), F3(R2-03)</text>
+  <text x="962" y="698" class="box-sub">F4(N/A-NoCache), F5(R2-08/R2-05)</text>
+</svg>
