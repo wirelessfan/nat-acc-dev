@@ -1,238 +1,232 @@
-# LTE Cat.4 MiFi SoC — NAT 硬件卸载与自定义 DataCache 架构提案（Proposal）
+# LTE Cat.4 MiFi SoC — NAT 硬件卸载与自定义 DataCache 架构提案（V0.2）
 
 | 文档属性 | 内容 |
 | :--- | :--- |
-| **目标产品** | LTE Cat.4 MiFi SoC（下行 150 Mbps / 上行 50 Mbps，双栈峰值 200 Mbps） |
-| **多核处理器拓扑** | `Andes N45 (Hart 0)`：PS + AP 控制面主核；`Andes N45 (Hart 1)`：独立 PHY 实时核；`Andes N22 (Hart 2)`：NAT 数据面卸载核（Offload Core） |
-| **核心卸载架构** | `N22 (Hart 2, 200 MHz, 64KB ILM)` + **自定义总线级只读 NAT DataCache（16KB 4-Way）** + `SG-DMA (DW_axi_dmac LLI)` |
-| **参考基线** | `doc/ZCU102开源RISC-V核推荐.pdf`、`doc/U380_数据面软硬件划分_uni_netbuf全景版_20261111.pptx` |
-| **提案用途** | 面向 ASIC 前端/验证/后端与嵌入式软件团队的架构评审、PPA 评估及 QEMU / ZCU102 FPGA 建模对齐基准 |
+| **文档版本** | **V0.2**（已闭环 `reviews/ARCH_REVIEW_20261210.md` B1~B7/G1~G6/M1~M5/S1~S12、`reviews/MEM_OPT_20261210_Entry_Compression.md` D1~D4 及 `ref_code/u560_mifi/` 代码实证） |
+| **目标产品** | LTE Cat.4 MiFi SoC（下行 150 Mbps / 上行 50 Mbps，双向峰值 200 Mbps） |
+| **多核处理器拓扑** | `Core0 (Andes N45)`：PS + AP 控制面主核；`Core1 (Andes N45)`：独立 PHY 实时核；`Core2 (Andes N22)`：NAT 数据面卸载核（Offload Core） |
+| **核心卸载架构** | `Core2 (N22, 200 MHz, 64KB ILM)` + **16KB 4-Way 只读 NAT DataCache（64B Line × 2×32B 表项）** + **8KB FLT** + **12~16KB 专用 UL 索引** + **1KB Client 表** + `SG-DMA (DW_axi_dmac)` |
+| **基线参考** | `doc/ZCU102开源RISC-V核推荐.pdf`、`doc/U380_数据面软硬件划分_uni_netbuf全景版_20261111.pptx`、`ref_code/u560_mifi/`（`freertos_bw@051fba8f`） |
 
 ---
 
-## 1. 提案背景与业务规格约束
+## 1. 提案背景与双口径算力预算
 
-在双 N45 架构中，若由 **N45 (Hart 0, PS + AP)** 直接承担 USB RNDIS、Wi-Fi 驱动高频收发中断及 NAT 路由快路径转发，高频包中断会干扰 LTE L2（1ms TTI）实时调度，且数据包搬运会严重污染主核 L1 Cache。引入独立卸载小核 **N22 (Hart 2)** 与**自定义总线级只读 NAT DataCache** 的核心目标，是在极低面积与功耗代价下实现数据面与控制面物理隔离。
+在双 N45 架构中，若由 **Core0 (N45, PS + AP)** 直接承担 USB RNDIS、Wi-Fi 驱动高频收发中断及 NAT 快路径转发，高频包中断会干扰 LTE L2（1ms TTI）实时调度，且 `ref_code/u560_mifi/03_fastpath/u560_fast_nat_tx.c` 实测表明软件快路径每包查 ARP 均需争抢 `lock_tcpip_core` 全局锁。引入独立卸载小核 **Core2 (N22)** 与**自定义总线级只读 NAT DataCache**，可在极小片上面积代价下实现数据面物理隔离与无锁快路径转发。
 
-- **流量模型与算力预算**：双向峰值速率 200 Mbps；常规大包约 20 Kpps，真实混合流（含 64B TCP ACK / DNS / 心跳）约 40~80 Kpps。N22 (Hart 2) 运行在 200 MHz 时，单包平均处理预算高达 **2,500 Cycles**，算力高度充裕，真正瓶颈在于外存（DDR / PSRAM）访问延迟与总线带宽争用。
-- **流表规模与局部性**：MiFi 面向 8~32 终端、IPv4/IPv6 双栈及正反向流表，计入 Hash 装载因子后，完整 NAT 主表规模为 **256KB ~ 384KB**。片上独占 384KB SRAM 的面积与漏电代价过高；但 MiFi 流量符合显著的“二八定律”（约 90% 流量集中在 50~150 条活跃大象流），因此采用 **“主表驻留 DDR + 片上 16KB 定制只读 DataCache”** 架构，以最小面积换取 >90% 查表命中率。
-- **工具链与调试统一**：选用同源 Andes N22 (Hart 2) 与双 N45 共用同一条标准 RISC-V JTAG 调试链、编译器及 Trace 生态；通过外挂总线级自定义 DataCache 实现核与缓存解耦，不侵入 CPU 内部流水线。
+### 1.1 双口径算力预算（Typical vs Worst-Case，回应 B1 / M1）
+
+硬件能送达的极限包速率取决于 **64B 最小帧线速**（含 20B 前导/IFG/FCS 按 84B 线上开销计）：下行 150 Mbps ≈ 223 Kpps，加上行纯 ACK（`u560_fast_nat.c:100` 实证纯 ACK 走快路径，约 12.5 Kpps）与小包，双向最坏约 **250~300 Kpps**。
+
+在 200 MHz 主频下，设外部 DDR/PSRAM 单次非缓存访问延迟为 $L$（实测含互联争用通常为 **100 ~ 300 cycles**）。每包串行依赖链原本为“描述符读 ($L$) → NAT 表读 ($L$) → 包头读 ($L$) → 改写与现场 Checksum (~60 cyc) → 编程 DMA”，引入 **M1 描述符批量预取（Core2 固件将下一批 Ring 描述符预取进本地 DLM/ILM，消除 1 项 $L$）** 与 **自定义 DataCache（NAT 表读从 $L$ 降至 3 cyc）** 后：
+
+| 场景口径 | 峰值包率 | 单包周期预算 (@200MHz) | 无 Cache + 无预取 ($3L+60$) | 仅 Cache 命中 ($2L+63$) | **V0.2：Cache + 描述符预取 ($L+63$)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Typical（混合流，L=150）** | 80 Kpps | 2,500 cyc | 510 cyc (20%) | 363 cyc (15%) | **213 cyc (8.5%)** |
+| **Typical（混合流，L=300）** | 80 Kpps | 2,500 cyc | 960 cyc (38%) | 663 cyc (27%) | **363 cyc (14.5%)** |
+| **Worst-Case（64B 线速，L=150）** | 300 Kpps | 667 cyc | 510 cyc (76%) | 363 cyc (54%) | **213 cyc (32%)** |
+| **Worst-Case（64B 线速，L=300）** | 300 Kpps | 667 cyc | 960 cyc (**144% 过载**) | 663 cyc (**99% 贴线**) | **363 cyc (54%，留 46% 余量)** |
+
+- **过载丢弃策略**：若极端突发超过 Core2 处理上限，直接在对应入口（USB/Wi-Fi/PDCP）Rx Ring 满时丢包并累加硬件/驱动丢包计数；Punt 慢路径队列满时同样 Drop Newest，绝不反压数据面或阻塞 Core0。
+
+### 1.2 卸载 ROI 预期（回应 G6）
+
+| 评估维度 | 改造前（Core0 纯软件 Path C / Path B） | 改造后（Core2 + 自定义 DataCache + Client 表） |
+| :--- | :--- | :--- |
+| **Core0 (N45) 转发中断** | 40~80 Kpps 逐包触发 USB/Wi-Fi 收发中断 | 快路径包由 Core2 直接接管，Core0 仅处理慢路径（<1% 流量） |
+| **ARP 查表与核心锁竞争** | 每包调用 `etharp_find_addr()` 抢 `lock_tcpip_core` | **0 次**（Core2 单周期直读 1KB 片上 Client 表） |
+| **单播 Payload 拷贝** | 依赖 `uni_netbuf` 零拷贝，异常回落拷贝 | 正常单播白名单 **0 拷贝**（仅组播/广播多 LAN 口复制例外） |
+| **待确认边界** | Cellular 侧下行 PDCP SDU 若仍经 Core0 拆包，则需与 DPU/DTD 团队确认直投 Core2 队列的硬件路径 | 需在评审会拍板 Cellular 侧 Ring 归属 |
 
 ---
 
 ## 2. SoC 总体架构与多核职责划分
 
-卸载子系统作为“三端硬件交换机”，接管 Cellular（与 Hart 0 共享内存 Ring Buffer / MP_FIFO）、USB RNDIS 与 Wi-Fi 之间的快路径转发；Hart 0 仅处理慢路径建链、协议栈及流表生命周期管理。
+![LTE Cat.4 MiFi SoC NAT 硬件卸载与自定义 DataCache 总体架构图 V0.2](./nat_offload_arch.svg)
 
+### 2.1 多核与核心模块职责（统一命名为 `Core0 / Core1 / Core2`，回应 S6）
 
-
-### 2.1 多核与硬件模块职责边界
-
-| 模块 / 核心 | 角色定位 | 核心职责与设计约束 |
+| 核心 / 模块 | 角色定位 | 核心职责与设计边界 |
 | :--- | :--- | :--- |
-| **Andes N45 (Hart 0)** | **PS + AP 控制面主核** | 运行 FreeRTOS（LTE PS + light-AP 协议栈）；处理慢路径（首包 SYN 建链、DHCP/ARP/DNS、路由与防火墙）；作为 **NAT 主表唯一写者（Single-Writer）**，负责建表、预计算增量 Checksum 差值、接收 Eviction/Aging 中断并通过 APB/AXI-Lite MMIO 执行 `QUERY_TS` 与安全删表。 |
-| **Andes N45 (Hart 1)** | **独立 PHY 实时核** | 专注 LTE/5G PHY 实时处理，与数据面物理隔离，不受网络中断与缓存污染影响。 |
-| **Andes N22 (Hart 2)** | **Offload Core（卸载核）** | 标准 RV32IMAC/EMAC（200 MHz，无 ACE 自定义指令）；配 **64KB 本地 ILM** 单周期零等待取指（无 I-Cache）；负责快路径 5 元组查表、包头改写与软件增量 Checksum 计算。 |
-| **自定义 NAT DataCache** | **总线级只读流表缓存** | 挂接在 N22 D-Bus 与 SoC AXI4 Interconnect 之间；16KB 4-Way（64B Line）+ 32 项纯 Tag Staging Buffer + 后台空闲周期老化扫描器 + 地址硬 Bypass + N22 写保护 + N45 APB/AXI-Lite 控制口。 |
-| **SG-DMA (`DW_axi_dmac`)** | **零拷贝搬运引擎** | 利用原生 LLI 链表模式完成 USB RNDIS 44B 包头拆包/拼接与 Payload 零拷贝搬运（正常白名单路径 Payload Copy = 0）。 |
-
-### 2.2 Checksum 与 DMA 软硬件划分结论
-
-- **采用 N22 软件计算增量 Checksum（RFC 1624）**：NAT 转发仅修改 IP 与 Port（6~8 字节），N22 纯 RV32I 软件计算 IP + TCP/UDP 增量 Checksum 仅需 **15~25 Cycles**（不足 2,500 Cycles 单包预算的 1%）；若由 Hart 0 建表时预计算 `UL_Csum_Delta` / `DL_Csum_Delta` 存入 64B 流表项，N22 仅需一次加法与进位折叠。无需为 Checksum 采购 Andes ACE 指令授权或换核。
-- **不改造 `DW_axi_dmac` 内部通路**：Synopsys `DW_axi_dmac` 无原生内部数据流插件接口。纯 NAT 转发场景直接复用其 LLI 链表即可；未来若需对 1500B 整包计算 Payload Checksum，可在 `DW_axi_dmac` 独立 AXI Master 出口外挂纯被动 **AXI Snooper**（~1K~2K Gates，零延迟侵入、不改 Synopsys RTL）。
+| **Core0 (Andes N45)** | **PS + AP 控制面主核** | 运行 FreeRTOS（LTE PS + light-AP）；处理慢路径 Punt 包（首包 SYN、分片、ICMP Error、DHCP/ARP/DNS、防火墙）；作为 **NAT 热表 / UL 索引 / Client 表唯一写者（Single-Writer）**，在 PMA 中将 128KB 热表划为 **1 条 NAPOT Non-Cacheable 区间**；负责 Free-List 端口分配、定时扫描 8KB FLT 执行老化、RCU 延迟复用槽位。 |
+| **Core1 (Andes N45)** | **独立 PHY 实时核** | 专注 LTE/5G PHY 实时处理，与网络数据面物理隔离。 |
+| **Core2 (Andes N22)** | **Offload Core（卸载核）** | 标准 RV32IMAC（200 MHz，无 ACE 自定义指令）+ 64KB 本地 ILM；负责快路径分类（含 **TCP 纯 ACK 放行**）、描述符批量预取、查表、TTL 递减、包头改写与 **现场 RFC 1624 增量 Checksum（~20~30 cyc）**。 |
+| **自定义 NAT DataCache** | **总线级只读热流缓存** | 16KB 4-Way（64B Line × 2 条 32B 表项 = **512 条流**），带 32/64 项 Tag-Only Staging Buffer（1ms Tick）、`pending_inv_addr` 竞态防护、Tag 奇偶校验、Bypass/Refill 并发队列。 |
+| **片上专用表（FLT / UL / Client）** | **容量与活跃度解耦 SRAM** | **8KB FLT**（`4096×16b @10ms`，全覆盖 4096 流活跃度）；**12~16KB 专用 UL 5 元组索引**（不挤占 DataCache）；**1KB Client 表**（外移 `LAN_IP/MAC/Iface`，消 ARP 锁）。 |
+| **SG-DMA (`DW_axi_dmac`)** | **零拷贝搬运引擎** | 原生 LLI 链表模式完成 USB RNDIS 44B 头拆包/拼接与单播 Payload 零拷贝搬运（不改 Synopsys RTL）。 |
 
 ---
 
-## 3. 统一双向 NAT 主表与索引优化
+## 3. 32B 统一双向热表、Client 表与索引设计（回应 D1~D4 / B6 / B7）
 
-本方案保留**上下行合并的统一双向 NAT 主表**（驻留 DDR），并在硬件 Cache 视角下消除双键索引带来的二次访存开销：
+### 3.1 32B 统一热表项布局（IPv4 与 IPv6 共用 32B 粒度）
 
-### 3.1 合并表项对 16KB DataCache 的三大红利
+采纳 **D1（32B 表项）+ D3（不预存 Checksum Delta，改现场计算）+ D4（`LAN_IP/LAN_MAC` 外移 Client 表）**，并删除冗余 `WAN_Port`（由 `Entry_Idx` 可逆置换反算）。冷控制面字段（`create_time`、`expire_time`、流统计）留在 Core0 私有 DDR 并行数组 `nat_ctrl_meta[4096]`，实现冷热彻底分离：
 
-1. **有效缓存容量翻倍**：TCP 流量天然双向（下行大包 + 上行 ACK）。合并后同一条流的双向流量命中同一条 **64B Cache Line**，16KB Cache 可常驻 **256 条活跃双向流**（分表存储有效容量直接腰斩为 128 条）。
-2. **双向老化天然同步**：单条合并表项仅维护一个 `Last_Access_TS`，任意方向有包即刷新时间戳，杜绝“单向下载满速但反方向误老化”。
-3. **控制面同步开销减半**：Hart 0 删流只需发 1 次 `INV_ADDR`，后台 Scrubber 扫描及 Eviction/Aging FIFO 上报量减半。
+**IPv4 热表项（32 B，`4096 × 32 B = 128 KB`）**：
 
-### 3.2 单 WAN 口 O(1) 零 Hash 下行索引 + 紧凑上行索引
+| 偏移 | 字段 | 字节 | 说明 |
+| :---: | :--- | :---: | :--- |
+| `0x00` | `flags` | 1 B | `[0]Valid [1]Static [3:2]Proto(TCP/UDP/ICMP) [5:4]Out_Iface [6]IPv6 [7]Rsvd`（已移除 `Aged_Rep`） |
+| `0x01` | `client_idx` | 1 B | 索引片上 Client 表（0~255） |
+| `0x02` | `client_gen` | 1 B | 与 `client_entry.gen` 比对，防止终端下线复用 `client_idx` 窗口内旧流误用新 MAC |
+| `0x03` | `rsvd0` | 1 B | 对齐保留 |
+| `0x04` | `LAN_Port` + `Remote_Port` | 4 B | 内网源端口 (2B) + 对端端口 (2B) |
+| `0x08` | `Remote_IP` | 4 B | 对端公网 IPv4（UL 5 元组校验；DL 按 Full-Cone 可配置跳过） |
+| `0x0C` | `Reserved` | 20 B | 预留扩展（**严禁放每包计数器**，保持 N22 严格只读） |
 
-利用 MiFi 单 WAN 口（单一公网 IP）与 LTE Cat.4 下行占大头（150M vs 50M）的特征：
+**IPv6 统一热表项（32 B，Phase 2 无缝共用同一 stride）**：
+- `flags(1B) + client_idx(1B) + client_gen(1B) + rsvd(1B) + LAN_Port(2B) + Remote_Port(2B) + LAN_IPv6_IID(8B) + Remote_IPv6(16B) = 32 B`。
+- `/64` LAN 前缀与 WAN 前缀存全局寄存器；因 IPv6 隐私扩展（RFC 4941）单终端可能轮换多个临时 IID，表项直接存 8B IID，`client_idx` 仅用于取 MAC。
 
-- **下行（WAN → LAN）**：Hart 0 分配连续 `WAN_Port` 池（如 `10000 ~ 14095`，共 4096 条流）。N22 收到下行包后直接计算 `idx = wan_port - 10000`，**O(1) 一次访存直达 `NAT_Table[idx]`（64B Line）**，比对 `Remote_IP / Remote_Port / Proto` 即完成转发，零 Hash 冲突、零指针跳转。
-- **上行（LAN → WAN）**：维护轻量紧凑 Hash 索引表，每槽位仅 4 字节：`[16b Key_Tag | 12b Entry_Idx | 4b Flags]`。单条 64B Cache Line 可装入 16 个上行索引槽位，局部性极高；取到 `Entry_Idx` 后访问 `NAT_Table[idx]`，且常被下行流量预热在 Cache 中直接命中。
-- **冲突与对齐硬约束**：单条表项严格 **64B 且 64B 对齐**；禁用哈希链表（避免 Pointer Chasing），冲突采用 4-Way/8-Way 固定桶开放寻址。
+### 3.2 片上 Client 表（D4，384 B ~ 1 KB）
 
-### 3.3 64B 统一双向 NAT 表项参考布局（IPv4）
-
-| 字段 | 字节数 | 说明 |
-| :--- | :---: | :--- |
-| `Valid / Proto / Out_Iface / Flags` | 4 B | `Valid` 置于首字，便于硬件回填时识别空槽并避免空槽占缓存 |
-| `LAN_IP + Remote_IP` | 8 B | 双向共用核心 IP（`WAN_IP` 全局唯一，存寄存器即可） |
-| `LAN_Port + WAN_Port + Remote_Port` | 6 B | 双向传输层端口 |
-| `LAN_MAC` | 6 B | 下行转发直接改写目的 MAC |
-| `UL_Csum_Delta + DL_Csum_Delta` | 8 B | Hart 0 建表预计算增量 Checksum 差值，N22 直接查表累加 |
-| `Reserved / VLAN / QoS / 元数据` | 32 B | 预留扩展（若扩展 IPv6 双栈则刚好填满 64B） |
-
----
-
-## 4. 自定义总线级只读 NAT DataCache 微架构规格（Golden Spec）
-
-为确保 QEMU 行为模型（C）与 ZCU102 FPGA 原型（Verilog RTL）100% 规则对齐，本节定义所有地址映射、状态转移与边界条件。
-
-### 4.1 地址切分、硬 Bypass 与写保护
-
-主 Cache 固定配置为 **16KB、4-Way、64B Line（64 Sets）**，Staging Buffer 为 **32 项全相联纯 Tag 幽灵表**，NAT 主表位于 DDR 物理区间 `[NAT_BASE, NAT_BASE + 512KB)`（若 TCP/UDP 分表且物理不连续，可扩展为 2 组 `[BASE, LIMIT]` 译码寄存器，优先建议 DDR 连续排布）。
-
-- **硬 Bypass 规则**：
-  - 命中 `[NAT_BASE, NAT_BASE + 512KB)` 且为 **读请求** → 进入定制 DataCache 流程。
-  - 区间外的所有读写请求（数据包 Payload Buffer、Ring 描述符、DMA/外设寄存器）→ **直接 Bypass 到下游 AXI4 Master**，不更新 Tag、Staging 与性能计数器，杜绝大包冲刷热表。
-- **N22 写保护规则**：若 N22 误对 `[NAT_BASE, NAT_BASE + 512KB)` 发起写请求，硬件直接 Bypass 并置位 `STATUS.ERR_WR_PROT`（严格贯彻 Single-Writer 原则）。
-- **32-bit 物理地址切分**：
-  - `Addr[5:0]`：64B Cache Line 内偏移（Offset）
-  - `Addr[11:6]`：64 个 Set 索引（Set Index）
-  - `Addr[31:12]`：Main Tag（紧凑 Tag RAM 存低 14-bit，覆盖范围充足）
-  - `Addr[31:6]`：Staging Tag（26-bit 全相联匹配）
-- **Tag RAM 紧凑 32-bit 位域（每 Set 4-Way = 128-bit 单周期并行读）**：
-  - `[31]` `Valid (1b)` | `[30]` `Aged_Reported (1b)` | `[29:16]` `Tag (14b)` | `[15:0]` `Last_Access_TS (16b)`
-
-### 4.2 访存准入与替换状态转移表
-
-N22 发起 NAT 区间读请求后，硬件并行查询 Main Cache（目标 Set 的 4 路）与 Staging Buffer（32 项），按以下 4 种分支执行：
-
-| 命中状态 | 准入条件判定 | Main Cache 动作 | Staging Buffer 动作 | 总线与数据返回 | 性能计数器 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. Main Hit** | 无需判定 | `Way.TS = Global_Tick`<br>`Way.Aged_Reported = 0` | 无动作 | 直接从 Data RAM 返回 | `PERF_MAIN_HIT++` |
-| **2. Main Miss + Staging Hit（准入）** | `(Global_Tick - Stg.TS) <= PROMOTE_WIN` | **触发晋升（Promote）**：选 Victim Way，发起 64B AXI Refill，写入新 Tag、`TS = Global_Tick`、`Aged_Reported = 0` | 清除该项（`Valid = 0`） | Refill 完成后返回目标 Word | `PERF_STG_PROMOTE++` |
-| **3. Main Miss + Staging Hit（超时）** | `(Global_Tick - Stg.TS) > PROMOTE_WIN` | 无动作（不晋升） | 刷新 `Stg.TS = Global_Tick` | 发起单笔非缓存读直通 DDR 返回 | `PERF_STG_EXPIRE++` |
-| **4. Double Miss** | 无需判定 | 无动作 | 按 `fifo_ptr` 轮转覆盖写入 `[V=1, Addr[31:6], Global_Tick]`，`fifo_ptr++` | 发起单笔非缓存读直通 DDR 返回 | `PERF_BYPASS_MISS++` |
-
-**Victim Way 受害者选择规则**（触发晋升时在目标 Set 的 4 个 Way 中选择）：
-1. **优先填坑**：若存在 `Valid == 0` 的空槽，选编号最小者（Way 0 → Way 3），不写 Eviction FIFO。
-2. **按最老时间戳淘汰**：若 4 路全满，计算每路空闲时长 `age[i] = (uint16_t)(Global_Tick - Way[i].TS)`（16-bit 补码减法天然免疫 <32,768 Tick 回绕），选 `age[i]` 最大者（相等时选 Way 编号最小者）。
-3. **淘汰上报**：将受害者的 `(Victim_Addr[31:6], Victim_TS)` 压入 16 深 Eviction FIFO。
-
-### 4.3 四个必须定死的边界防坑规则
-
-1. **后台 Scrubber 防刷屏（`Aged_Reported` 标志位）**：200 MHz 下空闲周期顺序扫描 256 条 Tag 全表仅需 **1.3 μs**。当 Scrubber 发现 `Valid == 1 && Aged_Reported == 0 && (Global_Tick - TS) > AGING_THRESH` 时，压入 Aging FIFO 并立即置 `Aged_Reported = 1`，此后跳过该项；仅在 N22 再次命中（硬件清 0）或 Hart 0 执行 `INV_ADDR` 后重置。
-2. **FIFO 满时“绝不反压数据面”原则**：Eviction / Aging FIFO 满时，新记录直接丢弃（Drop Newest）并置位粘滞溢出标志 `STATUS.EVICT_OVF` / `STATUS.AGING_OVF`（W1C），严禁阻塞 N22 查表与替换。Hart 0 依靠定时冷表扫描 + `QUERY_TS` 二次确认兜底，一致性零风险。
-3. **`INV_ADDR` 与 `QUERY_TS` 覆盖范围**：
-   - `INV_ADDR`：必须**同时清除 Main Cache 与 Staging Buffer** 中匹配的 `Addr[31:6]`，防止刚删流残留在 Staging 中触发误晋升。
-   - `QUERY_TS`：**仅查 Main Cache**；未命中即返回 `HIT = 0`（即便在 Staging 中也视作未常驻热表，允许按冷表老化）。
-4. **单口 Tag RAM 固定优先级仲裁**：严格按 `N22 查表 (最高) > N45 MMIO CMD (次高) > 后台 Scrubber (最低)` 3 选 1 仲裁，保证 Hart 0 的 `CMD_DONE` 在 1~2 拍内返回。
-
-### 4.4 开源 RTL 参考与自研实现策略
-
-| 开源项目 | 语言 / 协议 | 定位 | 本项目工程用法建议 |
-| :--- | :--- | :--- | :--- |
-| `pulp-platform/axi_llc` | SystemVerilog / Solderpad v0.51 | 工业级 AXI 总线 Cache | 参考其 AXI-Lite 控制口、Flush/Inv 状态机、主通路仲裁与 SRAM 封装规范。 |
-| `IObundle/iob-cache` | Verilog / MIT | 轻量可配总线 Cache | 参考其单请求流水线与 AXI4 后端接口，裁剪 Write-Back 后适配 Staging 与时间戳逻辑。 |
-| `openhwgroup/cv-hpdcache` | SystemVerilog / Solderpad v2.1 | 高阶非阻塞 L1 D-Cache | 仅作 CMO 维护状态机与 ASIC 级 SV 编码风格参考（不直接魔改）。 |
-
-**落地建议**：因本设计具备“N22 只读（无 Dirty/Write-Back）+ 64B 固定行 + 地址硬 Bypass + 独立 MMIO 控制口”极简特征，建议参考 `iob-cache` 核心状态机与 `axi_llc` 控制口规范后，**直接手写约 600~800 行精简 RTL**，比裁剪通用乱序/写回 Cache 更干净，也更利于后续 DFT 与形式验证。
-
----
-
-## 5. 双核一致性与同步协议（无 CCI 方案）
-
-在无硬件一致性总线（CCI）前提下，采用 **Single-Writer（单写者）原则** 彻底消除双核写冲突：
-- **NAT 规则内容**：仅 **N45 (Hart 0)** 写 DDR 主表；**N22 (Hart 2)** 与自定义 DataCache 严格只读。建议在 Hart 0 PMP/MMU 中将 NAT 主表区间配置为 **Non-Cacheable 或 Write-Through**，彻底消除软件漏做 D-Cache Clean 的风险。
-- **流活跃时间戳**：仅自定义 DataCache 硬件在 Tag RAM 维护，绝不回写 DDR；通过异步 FIFO 中断与 `QUERY_TS` 同步给 Hart 0。
-- **严禁原地修改**：`Valid == 1` 时禁止 Hart 0 原地改写表项字段（防止 N22 64B Burst Refill 产生撕裂读）；修改统一拆分为“删旧项 → 改写 → 置 `Valid = 1`”。
-
-### 5.1 老化确认与无锁 RCU 安全删表时序
-
-```mermaid
-sequenceDiagram
-    participant N45 as N45 (Hart 0: PS+AP)
-    participant Cache as 自定义 NAT DataCache 硬件
-    participant DDR as DDR 统一双向 NAT 主表
-
-    rect rgb(239, 246, 255)
-        Note over N45,DDR: 场景 A：老化前二次确认（防误杀常驻大象流）
-        Cache-->>N45: 1. Eviction / Aging FIFO 水位线或非空 IRQ
-        N45->>Cache: 2. 拟删冷表流前：写 MMIO QUERY_TS(Addr)
-        Cache-->>N45: 3. 返回 DONE + HIT/MISS + Last_Access_TS
-        Note over N45: 若 HIT 且 TS 新鲜 → 刷新冷表取消删除<br/>若 MISS 或超时 → 进入场景 B
-    end
-
-    rect rgb(254, 242, 242)
-        Note over N45,DDR: 场景 B：安全删除 / 修改流表（无锁 RCU 延迟复用，杜绝撕裂读）
-        N45->>DDR: 1. 置表项 Valid = 0（Non-Cacheable 写或 Clean D-Cache）
-        N45->>Cache: 2. 写 MMIO CMD_ADDR + INV_ADDR(START=1)
-        Note over Cache: 同步清除 Main Cache & Staging Buffer 对应项<br/>等待当前 N22 查表周期完成
-        Cache-->>N45: 3. 置位 CMD_CTRL[8] (INV_DONE = 1)
-        Note over N45: 4. 槽位挂入 Free List 队尾，延迟数 ms 后复用
-    end
+```c
+/* 放 Core2 本地 SRAM/DLM，单周期读取；Core0 唯一写者（Single-Writer） */
+typedef struct __attribute__((packed, aligned(4))) {
+    uint8_t  mac[6];      /* 终端 MAC（不压 OUI，兼容 iOS/Android MAC 随机化） */
+    uint8_t  iface;       /* 0=USB_RNDIS, 1=WiFi_Main, 2=WiFi_Guest */
+    uint8_t  gen;         /* 终端复用代号，每次重分配 +1 */
+    uint32_t lan_ip;      /* 当前 LAN IPv4（天然支持主网/访客网多子网） */
+    uint32_t flags;       /* [0]valid, [1]ipv6_en 等 */
+} nat_client_entry_t;     /* 16 B × 64 终端 = 1 KB */
 ```
 
-### 5.2 APB / AXI-Lite MMIO 寄存器映射表（`0x00 ~ 0x3C`）
+### 3.3 端口分配、可逆置换与专用 UL 5 元组索引（回应 B7 / G4 / 代码实证）
 
-| 偏移地址 | 寄存器名 | 权限 | 位域与核心功能 |
-| :--- | :--- | :---: | :--- |
-| `0x00` | `CTRL` | R/W | `[0] CACHE_EN`, `[1] STAGING_EN`, `[2] SCRUB_EN`, `[3] CNT_CLR`, `[31] SOFT_RST` |
-| `0x04` | `STATUS` | RO / W1C | `[0] CMD_BUSY`, `[1] ERR_WR_PROT`, `[2] EVICT_OVF`, `[3] AGING_OVF`, `[15:8] EVICT_FIFO_CNT`, `[23:16] AGING_FIFO_CNT` |
-| `0x08` | `PROMOTE_WIN` | R/W | `[15:0]` Staging 准入时间窗口 `X`（单位：Tick） |
-| `0x0C` | `AGING_THRESH` | R/W | `[15:0]` 后台扫描器老化超时阈值（单位：Tick） |
-| `0x10` | `GLOBAL_TICK` | R/W | `[15:0]` 硬件粗粒度时间基准（支持软件写值用于仿真测试加速） |
-| `0x14` | `CMD_ADDR` | R/W | 64B 对齐物理地址（用于 `INV_ADDR` / `QUERY_TS`） |
-| `0x18` | `CMD_CTRL` | R/W | `OPCODE`（`INV_ADDR` / `QUERY_TS` / `INV_ALL`）+ `START` / `DONE[8]` / `HIT` |
-| `0x1C` | `CMD_RESULT_TS` | RO | `QUERY_TS` 命中时返回的 `Last_Access_TS` |
-| `0x20 / 0x24` | `EVICT_FIFO_ADDR / _TS` | RO | 读取 `_TS` 自动 Pop 淘汰队列队首 |
-| `0x28` | `AGING_FIFO_ADDR` | RO | 读取此寄存器自动 Pop 老化候选队列队首 |
-| `0x2C` | `INT_EN / INT_STAT` | R/W1C | Eviction 水位线中断使能/状态、Aging 非空中断使能/状态 |
-| `0x30 ~ 0x3C` | `PERF_CNT[0..3]` | RO | 32-bit 计数器：`Main_Hit` / `Stg_Promote` / `Stg_Expire` / `Bypass_Miss` |
+- **替换现有端口分配器**：`ref_code/u560_mifi/01_table/nat.c:56` 原逻辑从 `local_port` 起在 `49152~65535` 线性探测，与 O(1) 索引不兼容。Core0 改为 **Free-List / Bitmap 分配器**：
+  - `Entry_Idx 0 ~ 15`：保留给静态端口转发 / DMZ（对齐 `NAT_STATIC_ENTRY_MAX = 16`）；
+  - `Entry_Idx 16 ~ 4095`：动态池（4080 条流）。
+- **下行 O(1) 可逆伪随机置换（防 G4 端口预测）**：`wan_port = PORT_BASE + (((idx * A) ^ B) & 0xFFF)`（`A` 为奇数，模 4096 存在乘法逆元 `A⁻¹`），Core2 收到下行包后 2 条指令反解 `idx` 直达热表，零 Hash 冲突、同时消除连续端口扫描预测面。
+- **专用 UL 5 元组索引 SRAM（回应 B7）**：独立于 DataCache 之外（**12 KB：`4096 × 3B [12b Tag | 12b Entry_Idx]`** 或 **16 KB：`4096 × 4B [16b Tag | 12b Entry_Idx | 4b Flags]`**），以**完整 5 元组**哈希（替代现网 3 元组哈希，防同源多连接挤爆 8-Way 固定桶），命中后回热表比对完整 5 元组。
+
+### 3.4 快路径准入、改写、校验和与分片硬规则（回应 B6 / `代码解读.md`）
+
+1. **快路径准入（按 `u560_fast_nat.c` 实测对齐）**：仅放行非分片 IPv4 TCP/UDP（含 **TCP 纯 ACK 放行**）；`SYN/FIN/RST`、分片、非 IPv4、ICMP Error、`TTL <= 1`（直接丢弃）、未知协议全部 Punt 给 Core0。
+2. **现场增量 Checksum（D3，RFC 1624，~20~30 cyc）**：
+   - 每方向执行 **6 次 16-bit 替换**：IP 头（源/目 IP 高低字 ×2 + `(TTL, proto)` → `(TTL-1, proto)` ×1）与 L4 头（IP 高低字 ×2 + Port ×1）。
+   - **严格改写顺序**：必须先读并锁存包头旧字段算完校验和，**再**写回新 IP / Port / TTL。
+   - **UDP / TCP 零校验和特判**：UDP 原校验和为 `0x0000` 必须原样跳过；UDP 计算结果为 `0x0000` 必须强转 `0xFFFF`；TCP `0x0000` 为合法值正常计算。
+   - **RNDIS Offload 标志检测**：解析 44B RNDIS Per-Packet-Info，若主机标记 Checksum Offload（包内 L4 校验和为未计算值或伪首部），禁止走增量路径，直接 Punt 或走全量校验。
+3. **IP 分片硬约束**：统一判据 `(be16(ip + 6) & 0x3FFF) != 0`（**严禁照抄** `ipv4_nat.c` 漏判 1/256 非首片的 `ipoffset[1] != 0`，**严禁照抄** 多客户端会错投的全局 `nat_entry_cache`），**所有分片一律 Punt 给 Core0**。
 
 ---
 
-## 6. ASIC PPA、SRAM 估算与物理实现要点
+## 4. V0.2 自定义总线级只读 NAT DataCache 微架构规格（Golden Spec）
 
-按默认推荐配置（16KB 4-Way 主 Cache、64B Line、32 项纯 Tag Staging Buffer、16 深 Eviction/Aging FIFO）评估片上硬件开销：
+### 4.1 存储组织与行内双条目（采纳 D2 方案 A1：64B Line × 2 条目）
 
-### 6.1 片上存储与逻辑规模明细
+- **Main Cache**：**16 KB、4-Way、64 Sets × 64 B Line**。每条 64 B Line 承载 **2 条相邻 32 B 热表项**（`Addr[5]` 选半行），总容量 **512 条双向热流**（匹配 DDR3/DDR4 64B BL8 最小突发效率；若后端确认目标 PSRAM 32B 突发无损且 T0 Trace 显示活跃流 <200，可无缝裁剪为 8 KB / 32B Line）。
+- **地址切分与 Set 异或折叠（S4 / M4）**：
+  - `Addr[4:0]`：32B 表项内偏移；`Addr[5]`：64B 行内半行选择；
+  - `Set Index (6-bit)`：`Addr[11:6] ^ Addr[17:12]`（异或折叠，消除 free-list churn 后的 Conflict Miss 聚集）；
+  - `Tag`：`{region_id(1b), Addr[18:12](7b)}`（译码器保证包含性，支持未来双区间不别名）。
+- **单口 Tag RAM（1 KB，彻底解决 B3 + M3）**：
+  - 64 Sets × 4 Ways × 16-bit 紧凑位域：`[15] Valid(1b) | [14] Parity(1b, M3) | [13:12] RRIP(2b) | [11:8] Rsvd | [7:0] {RegID, Tag}`。
+  - **不再存放 TS 与 `Aged_Reported`**，Tag RAM **仅在 Refill 和 INV 时写入**，彻底消除单口 SRAM 每命中读改写冲突；Tag 奇偶校验错误时触发硬件异常/自动按 Miss 处理并置位 `STATUS.PARITY_ERR`，杜绝位翻转引发跨用户错投。
 
-| 模块 | 实现形态 | 规格计算 | 容量 / 规模估算 | 备注 |
+### 4.2 Flow Liveness Table（FLT，8 KB）与双时间基（解决 B2 / B4）
+
+- **FLT 结构**：`4096 × 16-bit = 8 KB` 单口 SRAM，按 `Entry_Idx = (Addr - NAT_BASE) >> 5` 直接索引，覆盖全部 4096 条流。
+- **双时间基**：
+  - **Tick_10ms（16-bit）→ FLT**：每次查表（无论 Main Hit / Miss、上行 / 下行）均对 `FLT[Entry_Idx]` 写入当前 `Tick_10ms`（仅当 `FLT[idx] != Tick_10ms` 时写，实际写频次极低）。16-bit 补码安全量程 **327.6 s**，完整覆盖现网 **120 s TCP/UDP 空闲超时 + 60 s 回收 + 30 s 刷新保护**。
+  - **Tick_1ms（16-bit）→ Staging Buffer**：维持 50~500 ms 准入窗口的毫秒级分辨率。
+- **彻底删除 Eviction FIFO / Aging FIFO / `Aged_Reported`**：Core0 通过 APB 窗口定时批量读取 FLT（每 30 s 扫 8 KB 几乎零开销）或结合软件 32-bit 定时器判定真正过期流，消除 `QUERY_TS MISS ≠ 空闲` 的正确性缺陷。
+
+### 4.3 访存准入、替换与并发通道（回应 M2 / G4）
+
+| 命中状态 | 准入判定（1ms Tick） | Main Cache 动作 | Staging Buffer（32/64 项）动作 | 总线返回与 FLT 动作 |
 | :--- | :--- | :--- | :--- | :--- |
-| **N22 指令内存 (ILM)** | Single-Port SRAM | `16K × 32-bit` | **64 KB** | 存放裸机卸载固件，单周期零等待取指 |
-| **Main Cache Data RAM** | Single-Port SRAM | `4 Ways × (64 Sets × 64B)` | **16 KB** | 可选 4 个 4KB Bank 或 1 个 16KB 宏（功耗/面积权衡） |
-| **Main Cache Tag RAM** | Single-Port SRAM | `64 Sets × 4 Ways × 32-bit` | **1 KB** | 128-bit 宽单周期并行读 4-Way 比对 |
-| **Staging Buffer** | Flip-Flop (Reg) | `32 项 × 43-bit`（含 26b Addr） | **~172 B** | 全相联并行比对，约 1.1K ~ 1.4K Flops |
-| **Eviction / Aging FIFO** | Flip-Flop (Reg) | `16 × 42b + 16 × 26b` | **~136 B** | 约 0.9K ~ 1.1K Flops |
-| **控制逻辑与状态机** | Standard Cells | 译码 / 仲裁 / Scrubber / APB / AXI | **~15K ~ 25K Gates** | 无 Write-Back、无 MSHR，面积极小 |
+| **1. Main Hit** | 无需判定 | 仅读 Data RAM（**不写 Tag**），`Addr[5]` 选 32B | 无动作 | 返回目标 Word；更新 `FLT[idx] = Tick_10ms`；`MAIN_HIT++` |
+| **2. Main Miss + Staging Hit（准入）** | `(Tick_1ms - Stg.TS) <= PROMOTE_WIN` | 选 Victim Way（空槽优先，否则 RRIP 最远），发起 64B Refill，写 Tag + Parity | 清除该项（`Valid = 0`） | Refill 返回 Word；更新 `FLT[idx]`；`STG_PROMOTE++` |
+| **3. Main Miss + Staging Hit（超时）** | `(Tick_1ms - Stg.TS) > PROMOTE_WIN` | 无动作 | 刷新 `Stg.TS = Tick_1ms` | 单笔直通读 DDR；更新 `FLT[idx]`；`STG_EXPIRE++` |
+| **4. Double Miss** | 无需判定 | 无动作 | FIFO 轮转登记 `[V=1, Addr[31:6], Tick_1ms]` | 单笔直通读 DDR；更新 `FLT[idx]`；`BYPASS_MISS++` |
 
-### 6.2 时钟、低功耗与可测性设计
+- **Bypass 与 Refill 并发（M2）**：AXI4 Master 出口配置独立双响应队列（Refill 队列 + Bypass 队列，各 2 项，~1K Flops），确保 64B Refill 期间不阻塞 Core2 的 Non-Cacheable 描述符预取与包头读写。
 
-- **单时钟域**：N22 (Hart 2)、ILM 与自定义 NAT DataCache 统一运行在 **200 MHz 单时钟域**，消除内部 CDC 延迟；外部 1ms / 10ms Tick 脉冲经两级同步器 + 边沿检测生成单拍 `tick_en`。
-- **精细功耗门控**：
-  - 访问 Bypass 区间或空闲时自动拉低 Data RAM 片选（`CS = 0`）。
-  - 推荐采用 **串行查表（Tag First，再读命中 Way 的 Data RAM）**，可节省 **75% Data RAM 动态功耗**，仅增加 1 拍命中延迟（Cat.4 2,500 Cycles 预算下完全无感）。
-- **DFT / MBIST 友好**：Tag RAM 与 Data RAM 均通过标准单端口同步 SRAM Wrapper 例化，便于后端直接插 MBIST 与扫描链。
+### 4.4 `INV_ADDR` 与在飞 Refill 竞态防护（回应 B5 / `MEM_OPT` §6.2 修正）
 
----
-
-## 7. 三阶段验证路线与 FreeRTOS 实测抓包方案
-
-### 7.1 三阶段“同源对齐”演进路线（驱动代码零修改）
-
-三方（QEMU C 模型 `nat_cache_sim.c`、Hart 0 驱动、Hart 2 固件）共用同一份头文件 `nat_cache_spec.h`（定义 `0x00~0x3C` 寄存器偏移、位域掩码与 64B 流表结构）：
-
-1. **阶段 1 — QEMU 多核行为建模**：双 Hart 仿真（Hart 0 = N45 控制面，Hart 2 = N22 卸载核），在 `hw/misc/` 挂载 C 模型实现完整 MMIO 与 Staging/Aging 状态机。跑通“建表 → 查表晋升 → 淘汰回传 → 二次确认 → RCU 安全删表”闭环，并灌入真实 MiFi 抓包 Trace 遍历 `PROMOTE_WIN`（如 50ms / 200ms / 500ms）与容量（8KB / 16KB），输出命中率拐点报表。
-2. **阶段 2 — ZCU102 FPGA 原型验证**：先用 Verilator / Vivado Sim 跑与 QEMU 相同的访问 Trace，逐拍比对 Eviction FIFO 与 `PERF_CNT` 输出完全一致后，在 ZCU102 上部署 RISC-V 软核 + 定制 DataCache RTL + SG-DMA 接 PS `S_AXI_HP0`；灌入 150M/50M 双向流，并在 AXI 路径注入 **20~50 cycle 延迟** 模拟真实低速 DDR/PSRAM 争用。
-3. **阶段 3 — ASIC 集成与流片**：直接复用阶段 2 验证通过的 RTL 与软件驱动，将 FPGA BRAM 替换为目标工艺 Foundry SRAM Compiler 宏。
-
-### 7.2 FreeRTOS 全端口 Rx 32B 紧凑抓包方案（Trace 采集）
-
-为给阶段 1 QEMU 与阶段 2 FPGA 提供真实 MiFi 流量模型，在现有 FreeRTOS 固件中采用 **“全端口只抓 Rx + 共享 DDR 缓冲区离线 Dump”** 方案：
-
-- **为何只抓全端口 Rx**：每个被转发的包仅经过唯一入站口（上行在 USB / Wi-Fi LAN Rx 触发 SNAT；下行在 LTE WAN Rx 触发 DNAT），全端口只抓 Rx 即可 100% 还原未来 N22 定制 Cache 的真实查表序列，零重复、零遗漏。
-- **32B 紧凑结构体**：记录 `ts_us`（统一硬件微秒定时器，严禁使用 1ms 粒度的 `xTaskGetTickCount()`）、5 元组、`pkt_len`、`proto`、`dir_iface`（标识 `WAN_LTE / LAN_USB / LAN_WIFI`）与 `tcp_flags`。40 Kpps 峰值下仅产生 1.28 MB/s，8 MB 预留 DDR 即可无损录制 >6 秒（~26 万包）。
-- **无锁极简 Hook**：在 `taskENTER_CRITICAL_FROM_ISR` 临界区内仅执行 `idx = g_trace_wr++`（2~3 条指令），退出临界区后再写入 DDR，缓冲区满直接丢弃绝不反压数据面；录制结束后通过 JTAG / TRACE32 或 USB 离线导出 `.bin` 喂给 QEMU。
+- **整行失效（方案 i）**：`INV_ADDR` 按 **64 B 行粒度（`Addr[31:6]`）** 同步清除 Main Cache 与 Staging Buffer 中对应行（邻居被驱逐仅代价 1 次 miss，硬件零复杂度）。
+- **防“幽灵表项复活”硬件锁存**：
+  - 执行 `INV_ADDR` 时，硬件锁存 `pending_inv_addr[31:6]`（**必须按 64B 行粒度匹配**，确保整条在飞 64B Refill 若包含被删半行则整体丢弃不写回 Tag/Data RAM，同时返回错误或触发重新直通读）。
+  - 执行 `INV_ALL`（如 WAN IP 变更，回应 G5）时，硬件递增 `flush_epoch[3:0]`，所有在飞 Refill 返回时比对发起时的 epoch，不等则直接丢弃。
+- **`CMD_DONE` 时序承诺（S12）**：无在飞 Refill 时 1~2 拍返回；存在在飞 Refill 时最坏等待当前 Refill 完成（≤ $L + 8$ cycles）。
 
 ---
 
-## 8. ASIC / SW 联合评审待拍板项（Open Items Checklist）
+## 5. 双核一致性、Punt 慢路径与 MMIO 接口（回应 G1~G5 / S1~S5 / `NOTICE.md`）
 
-1. **AXI4 Master 位宽与 Refill 拍数**：自定义 DataCache 下游 AXI4 Master 采用 **64-bit（8 拍完成 64B Refill）** 还是 **128-bit（4 拍完成）**？需与 SoC 主 Bus Matrix 位宽对齐。
-2. **N22 (Hart 2) D-Bus 接口形态**：N22 数据总线直连 **AHB-Lite** 进入定制 Cache 还是经桥接转 **AXI4**？
-3. **Data RAM 访问模式**：采用 **串行读（命中延迟 3 拍，省 75% Data RAM 动态功耗）** 还是 **并行读（命中延迟 2 拍）**？
-4. **SRAM Compiler 物理宏选型**：评估目标工艺下 16KB Data RAM（单 16KB 宏 vs 4×4KB Bank）与 1KB Tag RAM（128-bit 宽）的面积、长宽比与功耗。
-5. **Hart 0 (N45) 主表内存属性**：确认 N45 PMP/MMU 可将 256~384KB NAT 主表划为独立 **Non-Cacheable / Write-Through** 区间，以简化双核一致性驱动。
-6. **TCP / UDP 主表地址布局**：确认固件中 TCP 与 UDP NAT 表在 DDR 中是否连续排布（单组 `[NAT_BASE, +512KB)` 译码区间），以及是否需要按协议区分两套 `AGING_THRESH_TCP` / `AGING_THRESH_UDP`。
+### 5.1 显式硬件一致性协议（回应 `NOTICE.md` §5）
+
+`ref_code/u560_mifi/NOTICE.md` §5 证实软件移植时已移除 `nat_lock()`，全靠调用约定维持隐式一致性。本架构强制实施 **硬件级 Single-Writer 协议**：
+- **严禁原地修改**：`Valid == 1` 时 Core0 禁止原地改写 32B 表项字段，修改统一走“置 `Valid=0` → `INV_ADDR` 等 `CMD_DONE` → 延迟数 ms（RCU Free-List 队尾）→ 复用写新表项 → 最后置 `Valid=1`”。
+- **Core0 内存属性**：128 KB 热表区（`2^17` 对齐）在 Core0 N45 PMA 中划为 **1 条 NAPOT Non-Cacheable 规则**，彻底规避 N45 64B L1 D-Cache 写回引发的 False Sharing 与软件 Clean 遗漏。
+- **WAN IP 变更（G5）**：因采用现场计算 Checksum（D3），WAN IP 变更无需重建 Delta，Core0 更新全局 `WAN_IP_REG` 后发 1 次 `INV_ALL` 即可。
+
+### 5.2 Punt 慢路径与防重复建流机制（回应 G1 / G2 / G3）
+
+- **Punt 通道**：在 DDR 划分 Non-Cacheable **Punt Ring**（默认 256 描述符深，Core2 写 / Core0 读），Core2 写入描述符后通过硬件 **Doorbell / IPI 中断**（带中断合并阈值/超时）唤醒 Core0。
+- **防 SYN Flood 限速**：Punt 入口加令牌桶限速（如 2,000 pkt/s），超限或 Punt Ring 满时直接 Drop Newest 并计数，保护 Core0 LTE PS 实时性。
+- **防并发重复建流（G2）**：Core0 收到首包 Punt 后先在 UL 索引槽位或软件哈希表中置 `Pending` 态并去重，同流后续包在建表完成前由 Core0 队列缓发或合并，杜绝 UL 固定桶重复插入。
+- **组播/广播例外（G3）**：下行组播/广播需复制到多 LAN 口，统一 Punt 给 Core0 走软件复制（明确作为单播零拷贝的例外）。
+
+### 5.3 APB / AXI-Lite MMIO 寄存器映射表（`0x00 ~ 0x44`，回应 S1 / S3 / S5）
+
+APB 从口与 200 MHz 主时钟域间采用标准两级同步器（CDC 仅限 APB 边界，内部全同步）：
+
+| 偏移 | 寄存器名 | 权限 | 核心位域与功能 |
+| :---: | :--- | :---: | :--- |
+| `0x00` | `CTRL` | R/W | `[0]CACHE_EN [1]STAGING_EN [2]BYPASS_CONC_EN [3]CNT_CLR [31]SOFT_RST` |
+| `0x04` | `STATUS` | RO / W1C | `[0]CMD_BUSY [1]ERR_WR_PROT [2]PARITY_ERR [7:4]FLUSH_EPOCH` |
+| `0x08` | `PROMOTE_WIN` | R/W | `[15:0]` Staging 准入窗口 `X`（单位：1ms Tick） |
+| `0x0C` | `TICK_1MS` | R/W | `[15:0]` 1ms 基准（支持软件写值用于仿真加速） |
+| `0x10` | `TICK_10MS` | R/W | `[15:0]` 10ms 基准（供 FLT 老化时间比对） |
+| `0x14` | `CMD_ADDR` | R/W | 64B 对齐物理地址（`INV_ADDR`） |
+| `0x18` | `CMD_CTRL` | R/W | `OPCODE`（`INV_ADDR` / `INV_ALL`）+ `START` / `DONE[8]` |
+| `0x1C ~ 0x28` | `NAT_BASE / LIMIT / UL_BASE / WAN_IP` | R/W | 地址译码基址与全局 `WAN_IP` 寄存器 |
+| `0x2C` | `INT_EN` | R/W | `[0]ERR_WR_PROT_EN [1]PARITY_ERR_EN`（已与 `INT_STAT` 拆分） |
+| `0x30` | `INT_STAT` | R/W1C | 对应中断状态位 |
+| `0x34 ~ 0x40` | `PERF_CNT[0..3]` | RO | `Main_Hit` / `Stg_Promote` / `Stg_Expire` / `Bypass_Miss`（32-bit） |
+| `0x44` | `VERSION` | RO | 硬件/QEMU/驱动三方同源对齐版本号（如 `0x0002_0000`） |
+| `0x2000 ~ 0x3FFF` | `FLT_WINDOW` | RO | 8 KB FLT 映射窗口，供 Core0 定时批量扫描老化 |
+| `0x4000 ~ 0x7FFF` | `UL_IDX_WINDOW` | R/W | 12~16 KB 专用 UL 5 元组索引映射窗口（Core0 写 / Core2 读） |
+
+---
+
+## 6. ASIC PPA、SRAM 估算与物理实现（回应 M5）
+
+| 模块 | 实现形态 | 规格计算 | 容量 / 规模 | 备注 |
+| :--- | :--- | :--- | :---: | :--- |
+| **Core2 指令内存 (ILM)** | Single-Port SRAM | `16K × 32-bit` | **64 KB** | 零等待单周期取指 |
+| **Main Cache Data RAM** | Single-Port SRAM | `4 Ways × 64 Sets × 64B` | **16 KB** | 512 流；串行查表省 75% 动态功耗 |
+| **Main Cache Tag RAM** | Single-Port SRAM | `64 Sets × 4 Ways × 16-bit` | **1 KB** | 含 1b 奇偶校验，仅 Refill/INV 写 |
+| **Flow Liveness Table (FLT)** | Single-Port SRAM | `4096 × 16-bit` | **8 KB** | 10ms Tick，彻底替代双 FIFO |
+| **专用 UL 5 元组索引** | Single-Port SRAM | `4096 × 3B / 4B` | **12 ~ 16 KB** | 移出 DataCache，零容量争抢 |
+| **片上 Client 表** | SRAM / Flops | `64 × 16B`（或 `32 × 12B`） | **0.4 ~ 1 KB** | 消每包 ARP 查表与 lwIP 核心锁 |
+| **Staging + 并发队列 + 控制逻辑** | Flops + Std Cells | 32/64 项 Tag + 双队列 + FSM | **~2K FF + 15~25K Gates** | **RTL 规模修正为 1,500 ~ 2,200 行** |
+| **片上 SRAM 合计** | — | — | **101 ~ 106 KB** | 若 T0 实测活跃流 <200 可将 Data RAM 缩至 8KB（合计 93KB） |
+
+---
+
+## 7. 验证路线与现网资产复用（回应 S8 / S9 / S10 / `05_verify/`）
+
+三方（QEMU C 模型、Core0 驱动、Core2 固件）共用同一份 `nat_cache_spec.h` 并校验 `0x44 VERSION` 寄存器：
+
+1. **阶段 0 — FreeRTOS 全端口 Rx 抓包 + Python 周期级模型（回应 S8 / S9）**：
+   - 在临界区 `taskENTER_CRITICAL_FROM_ISR` 内**同时锁存时间戳与索引**（`ts = read_us(); idx = g_wr++`），退出临界区后再写入 32B 紧凑记录到 8MB 共享 DDR。
+   - 用 Python 周期级模型回放 `.bin` Trace，实测 **活跃流数 CDF（确认 256 vs 512 流收益）**、**Conflict Miss 占比（M4）**、`PROMOTE_WIN` 拐点及 $L=100/200/300$ 下的 300 Kpps 周期余量。
+2. **阶段 1 — QEMU 多核行为模型 + Unicorn 校验和差分回归**：
+   - QEMU 负责功能闭环、ABI 对拍、`INV_ADDR` 与在飞 Refill 竞态、FLT 老化与 RCU 删表验证。
+   - 直接复用 `ref_code/u560_mifi/05_verify/run_fast_nat_checksum_regressions.py` 的测试矩阵（UDP 0/FFFF、TCP 0、TTL 边界、IP/TCP 选项）及 Unicorn **“零读写 Payload”** 内存断言，作为 Core2 固件与 RTL 的等价性黄金基准。
+3. **阶段 2 — ZCU102 FPGA 原型（回应 S10）**：
+   - AXI 路径延迟注入上调至 **100 ~ 300 cycles**（对齐真实低速 DDR/PSRAM + 互联争用），避免得出过于乐观的命中率与延迟结论。
+4. **阶段 3 — ASIC 集成**：复用阶段 2 通过形式验证（`pending_inv_addr` 断言、Tag Parity 断言）与板级回归的 RTL，替换 Foundry SRAM Compiler 宏并接入 MBIST。
+
+---
+
+## 8. 仍需在评审会确认的 4 项工程边界
+
+1. **Cellular 侧收发直通路径（G6）**：下行 PDCP SDU 是否能由硬件/DTD 直接投递至 Core2 队列，还是仍需 Core0 逐包中断转交？
+2. **目标 DDR / PSRAM 最小突发宽度（D2）**：确认目标芯片外存最小突发为 64B（维持 A1：64B×2）还是 32B 无损（可切 A2：32B×1）。
+3. **AXI4 Master 位宽与 D-Bus 形态**：下游 AXI Master 走 64-bit（8 拍 64B）还是 128-bit（4 拍）；Core2 D-Bus 直连 AHB-Lite 还是转 AXI4。
+4. **量产合规清理（`NOTICE.md`）**：在 `ref_code/u560_mifi/` 补齐 Apache-2.0 `LICENSE` 并在 6 个派生文件头注明 NuttX 血统。

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 920" width="1280" height="920">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 940" width="1280" height="940">
   <defs>
     <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
@@ -12,274 +12,281 @@
     <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309" />
     </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6d28d9" />
+    </marker>
     <style>
       text { font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "DejaVu Sans", sans-serif; }
-      .sec-title { font-size: 14px; font-weight: 700; fill: #0f172a; }
-      .box-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
-      .box-title-sm { font-size: 12.5px; font-weight: 700; fill: #0f172a; }
-      .box-sub { font-size: 11px; fill: #334155; }
-      .box-note { font-size: 10px; fill: #475569; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title-sm { font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-size: 10.8px; fill: #334155; }
+      .box-note { font-size: 9.8px; fill: #475569; }
       .badge-text { font-size: 10.5px; font-weight: 700; fill: #ffffff; }
       .lbl-blue { font-size: 10.5px; font-weight: 700; fill: #1d4ed8; }
       .lbl-green { font-size: 10.5px; font-weight: 700; fill: #047857; }
       .lbl-amber { font-size: 10.5px; font-weight: 700; fill: #b45309; }
+      .lbl-purple { font-size: 10.5px; font-weight: 700; fill: #6d28d9; }
       .lbl-red { font-size: 10px; font-weight: 700; fill: #b91c1c; }
     </style>
   </defs>
 
   <!-- Canvas Background -->
-  <rect width="1280" height="920" fill="#ffffff" rx="10" />
+  <rect width="1280" height="940" fill="#ffffff" rx="10" />
 
   <!-- Header Banner -->
-  <rect x="20" y="14" width="1240" height="54" rx="8" fill="#0f172a" />
-  <text x="40" y="38" fill="#ffffff" font-size="18" font-weight="700">LTE Cat.4 MiFi SoC — NAT 硬件卸载与自定义 DataCache 总体架构图</text>
-  <text x="40" y="57" fill="#cbd5e1" font-size="11.5">N45 (Hart 0: PS+AP 控制面) + N45 (Hart 1: 独立 PHY) + N22 (Hart 2: Offload Core) + 16KB 4-Way 自定义总线级只读 NAT DataCache</text>
+  <rect x="20" y="14" width="1240" height="56" rx="8" fill="#0f172a" />
+  <text x="40" y="38" fill="#ffffff" font-size="18" font-weight="700">LTE Cat.4 MiFi SoC — NAT 硬件卸载与自定义 DataCache 总体架构图（V0.2）</text>
+  <text x="40" y="58" fill="#cbd5e1" font-size="11.5">Core0 (N45: PS+AP) + Core1 (N45: PHY) + Core2 (N22: Offload) + 32B 统一表项 (64B×2) + 8KB FLT + 专用 UL 索引 + 1KB Client 表</text>
   <!-- Legend Pills -->
-  <rect x="935" y="26" width="94" height="24" rx="12" fill="#1d4ed8" />
-  <text x="982" y="42" text-anchor="middle" class="badge-text">控制面 / MMIO</text>
-  <rect x="1038" y="26" width="98" height="24" rx="12" fill="#047857" />
-  <text x="1087" y="42" text-anchor="middle" class="badge-text">快路径 / Cache</text>
-  <rect x="1145" y="26" width="102" height="24" rx="12" fill="#b45309" />
-  <text x="1196" y="42" text-anchor="middle" class="badge-text">Bypass / DMA</text>
+  <rect x="860" y="27" width="90" height="24" rx="12" fill="#1d4ed8" />
+  <text x="905" y="43" text-anchor="middle" class="badge-text">控制面 / MMIO</text>
+  <rect x="958" y="27" width="94" height="24" rx="12" fill="#047857" />
+  <text x="1005" y="43" text-anchor="middle" class="badge-text">快路径 / Cache</text>
+  <rect x="1060" y="27" width="92" height="24" rx="12" fill="#6d28d9" />
+  <text x="1106" y="43" text-anchor="middle" class="badge-text">片上专用表</text>
+  <rect x="1160" y="27" width="88" height="24" rx="12" fill="#b45309" />
+  <text x="1204" y="43" text-anchor="middle" class="badge-text">Bypass / DMA</text>
 
   <!-- ==================== PART 1: SoC TOPOLOGY ==================== -->
-  <rect x="20" y="80" width="1240" height="412" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4" />
-  <rect x="34" y="90" width="295" height="24" rx="4" fill="#e2e8f0" />
-  <text x="44" y="106" class="sec-title">Part 1：SoC 多核拓扑与数据面 / 控制面划分</text>
+  <rect x="20" y="82" width="1240" height="414" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4" />
+  <rect x="34" y="92" width="330" height="24" rx="4" fill="#e2e8f0" />
+  <text x="44" y="108" class="sec-title">Part 1：SoC 多核拓扑与控制面 / 数据面划分（V0.2）</text>
 
-  <!-- N45 (Hart 1) PHY -->
-  <rect x="34" y="126" width="166" height="126" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6" />
-  <rect x="34" y="126" width="166" height="28" rx="7" fill="#64748b" />
-  <text x="117" y="145" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700">Andes N45 (Hart 1)</text>
-  <text x="117" y="174" text-anchor="middle" class="box-title-sm">独立 PHY 实时核</text>
-  <text x="117" y="194" text-anchor="middle" class="box-sub">• LTE/5G PHY 实时处理</text>
-  <text x="117" y="212" text-anchor="middle" class="box-sub">• 1ms TTI 物理隔离</text>
-  <text x="117" y="232" text-anchor="middle" class="box-note">无数据面中断与 Cache 污染</text>
+  <!-- Core1 (N45 PHY) -->
+  <rect x="34" y="128" width="156" height="132" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6" />
+  <rect x="34" y="128" width="156" height="28" rx="7" fill="#64748b" />
+  <text x="112" y="146" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Core1 (N45 — PHY)</text>
+  <text x="112" y="176" text-anchor="middle" class="box-title-sm">独立 PHY 实时核</text>
+  <text x="112" y="196" text-anchor="middle" class="box-sub">• LTE/5G PHY 实时处理</text>
+  <text x="112" y="214" text-anchor="middle" class="box-sub">• 1ms TTI 物理隔离</text>
+  <text x="112" y="236" text-anchor="middle" class="box-note">无数据面中断与缓存污染</text>
 
-  <!-- N45 (Hart 0) PS + AP -->
-  <rect x="216" y="126" width="308" height="156" rx="7" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.8" />
-  <rect x="216" y="126" width="308" height="28" rx="7" fill="#1d4ed8" />
-  <text x="370" y="145" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700">Andes N45 (Hart 0) — PS + AP 控制面主核</text>
-  <text x="228" y="173" class="box-sub">• LTE PS + light-AP 协议栈 (FreeRTOS)</text>
-  <text x="228" y="192" class="box-sub">• 慢路径：首包建链 / 路由 / DHCP / 防火墙</text>
-  <text x="228" y="211" class="box-sub">• NAT 主表唯一写者 (Single-Writer / NC 写)</text>
-  <text x="228" y="230" class="box-sub">• 响应 Aging/Eviction 中断并安全删表</text>
-  <text x="228" y="249" class="box-sub">• 预计算 Checksum Delta，RCU 延迟复用</text>
-  <text x="228" y="269" class="box-note">注：仅维护慢路径状态，彻底卸载高频包中断</text>
+  <!-- Core0 (N45 PS + AP) -->
+  <rect x="206" y="128" width="310" height="162" rx="7" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.8" />
+  <rect x="206" y="128" width="310" height="28" rx="7" fill="#1d4ed8" />
+  <text x="361" y="146" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Core0 (N45 — PS + AP 控制面主核)</text>
+  <text x="218" y="175" class="box-sub">• LTE PS + light-AP (FreeRTOS) + 慢路径 Punt 队列</text>
+  <text x="218" y="194" class="box-sub">• NAT/UL/Client 表唯一写者 (1 条 PMA NC 区间)</text>
+  <text x="218" y="213" class="box-sub">• Free-List 可逆置换端口分配 (0~15 静态, 16~4095 动态)</text>
+  <text x="218" y="232" class="box-sub">• 定时扫描 8KB FLT (10ms) 老化 + RCU 延迟复用</text>
+  <text x="218" y="251" class="box-sub">• 分片 / ICMP Error / SYN 控制包回落处理</text>
+  <text x="218" y="274" class="box-note">注：控制面冷元数据 nat_ctrl_meta[4096] 私有驻留 DDR</text>
 
   <!-- NAT Offload Subsystem Container -->
-  <rect x="628" y="116" width="616" height="202" rx="8" fill="#f0fdf4" stroke="#047857" stroke-width="1.8" stroke-dasharray="7,4" />
-  <text x="644" y="136" class="lbl-green" font-size="12">NAT 数据面卸载子系统（200 MHz 单时钟域，同源 Andes JTAG 调试链）</text>
+  <rect x="618" y="118" width="626" height="206" rx="8" fill="#f0fdf4" stroke="#047857" stroke-width="1.8" stroke-dasharray="7,4" />
+  <text x="634" y="138" class="lbl-green" font-size="12">NAT 数据面卸载子系统（200 MHz 单时钟域 · 描述符批量预取 · 现场 RFC 1624 校验和）</text>
 
-  <!-- Andes N22 (Hart 2) -->
-  <rect x="644" y="146" width="268" height="68" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.8" />
-  <rect x="644" y="146" width="268" height="24" rx="6" fill="#047857" />
-  <text x="778" y="162" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Andes N22 (Hart 2) — Offload Core</text>
-  <text x="778" y="185" text-anchor="middle" class="box-sub">RV32IMAC/EMAC（标准核，无 ACE 指令）</text>
-  <text x="778" y="203" text-anchor="middle" class="box-note">快路径查表 / 改包头 / 增量 Checksum (~20 cyc)</text>
+  <!-- Core2 (N22 Offload) -->
+  <rect x="634" y="148" width="260" height="72" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.8" />
+  <rect x="634" y="148" width="260" height="24" rx="6" fill="#047857" />
+  <text x="764" y="164" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700">Core2 (N22 — Offload Core)</text>
+  <text x="764" y="187" text-anchor="middle" class="box-sub">RV32IMAC · 纯 ACK 放行 · 描述符预取</text>
+  <text x="764" y="206" text-anchor="middle" class="box-note">TTL-1 / 现场增量 Checksum (~25 cyc) / UDP 0→FFFF</text>
 
-  <!-- Local ILM (64KB) -->
-  <rect x="962" y="146" width="268" height="68" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.5" />
-  <text x="1096" y="170" text-anchor="middle" class="box-title-sm">本地指令内存 ILM（64KB SRAM）</text>
-  <text x="1096" y="189" text-anchor="middle" class="box-sub">零等待单周期取指（无 I-Cache）</text>
-  <text x="1096" y="205" text-anchor="middle" class="box-note">裸机快路径卸载固件（16K × 32-bit）</text>
+  <!-- Local ILM + Client Table -->
+  <rect x="942" y="148" width="286" height="72" rx="6" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.6" />
+  <text x="1085" y="170" text-anchor="middle" class="box-title-sm">本地 ILM (64KB) + Client 表 (1KB)</text>
+  <text x="1085" y="189" text-anchor="middle" class="box-sub">ILM：单周期零等待取指 (无 I-Cache)</text>
+  <text x="1085" y="207" text-anchor="middle" class="lbl-purple">Client 表：LAN_IP / MAC / Iface / Gen (消 ARP 锁)</text>
 
-  <!-- Custom Bus-Level NAT DataCache -->
-  <rect x="644" y="238" width="356" height="68" rx="6" fill="#dcfce7" stroke="#047857" stroke-width="2" />
-  <text x="822" y="259" text-anchor="middle" class="box-title">自定义总线级只读 NAT DataCache</text>
-  <text x="822" y="277" text-anchor="middle" class="box-sub">16KB 4-Way (64B Line) + 32 项 Tag-Only Staging Buffer</text>
-  <text x="822" y="294" text-anchor="middle" class="box-note">地址硬 Bypass | 写保护 | 后台老化扫描器 | APB MMIO（详见 Part 2）</text>
+  <!-- Custom Bus-Level NAT DataCache + Dedicated SRAMs -->
+  <rect x="634" y="242" width="376" height="70" rx="6" fill="#dcfce7" stroke="#047857" stroke-width="2" />
+  <text x="822" y="262" text-anchor="middle" class="box-title">自定义 NAT DataCache + FLT + 专用 UL 索引</text>
+  <text x="822" y="280" text-anchor="middle" class="box-sub">16KB 4-Way (64B×2=512流) + 8KB FLT + 12~16KB UL 索引</text>
+  <text x="822" y="298" text-anchor="middle" class="box-note">Bypass/Refill 并发 | pending_inv 防复活 | Tag 奇偶 (详见 Part 2)</text>
 
   <!-- SG-DMA Engine -->
-  <rect x="1018" y="238" width="212" height="68" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.6" />
-  <text x="1124" y="259" text-anchor="middle" class="box-title-sm">SG-DMA (DW_axi_dmac)</text>
-  <text x="1124" y="277" text-anchor="middle" class="box-sub">LLI 链表：RNDIS 44B 拆包/拼接</text>
-  <text x="1124" y="294" text-anchor="middle" class="box-note">Payload 零拷贝搬运（Zero-Copy）</text>
+  <rect x="1026" y="242" width="202" height="70" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.6" />
+  <text x="1127" y="263" text-anchor="middle" class="box-title-sm">SG-DMA (DW_axi_dmac)</text>
+  <text x="1127" y="281" text-anchor="middle" class="box-sub">LLI 链表：RNDIS 44B 拆/拼</text>
+  <text x="1127" y="298" text-anchor="middle" class="box-note">单播零拷贝 (组播除外)</text>
 
   <!-- SoC AXI4 Interconnect -->
-  <rect x="34" y="348" width="1210" height="34" rx="5" fill="#1e293b" />
-  <text x="640" y="370" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="700">SoC 主 AXI4 Interconnect（Bus Matrix，64-bit / 128-bit）</text>
+  <rect x="34" y="352" width="1210" height="34" rx="5" fill="#1e293b" />
+  <text x="640" y="374" text-anchor="middle" fill="#ffffff" font-size="13.5" font-weight="700">SoC 主 AXI4 Interconnect（Bus Matrix，64-bit / 128-bit）</text>
 
   <!-- External Main Memory (DDR / PSRAM) -->
-  <rect x="34" y="404" width="546" height="76" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.8" />
-  <text x="307" y="422" text-anchor="middle" class="box-title-sm">外部主存（DDR / PSRAM）</text>
-  <rect x="46" y="429" width="260" height="42" rx="4" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.2" />
-  <text x="176" y="446" text-anchor="middle" class="lbl-blue">统一双向 NAT 主表 (256~384KB, 64B 对齐)</text>
-  <text x="176" y="462" text-anchor="middle" class="box-note">[NAT_BASE, +512KB) Cacheable · 仅 N22 读 / N45 写</text>
-  <rect x="318" y="429" width="250" height="42" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.2" />
-  <text x="443" y="446" text-anchor="middle" class="lbl-amber">数据包 Payload Buffer &amp; Ring 描述符</text>
-  <text x="443" y="462" text-anchor="middle" class="box-note">Non-Cacheable（硬 Bypass，防热表冲刷）</text>
+  <rect x="34" y="408" width="560" height="76" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.8" />
+  <text x="314" y="426" text-anchor="middle" class="box-title-sm">外部主存（DDR / PSRAM）</text>
+  <rect x="46" y="433" width="272" height="42" rx="4" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.2" />
+  <text x="182" y="450" text-anchor="middle" class="lbl-blue">32B 统一热表 (4096×32B = 128KB, 2¹⁷)</text>
+  <text x="182" y="466" text-anchor="middle" class="box-note">Core2 经 Cache 读 · Core0 PMA Non-Cacheable 写</text>
+  <rect x="330" y="433" width="252" height="42" rx="4" fill="#fef3c7" stroke="#b45309" stroke-width="1.2" />
+  <text x="456" y="450" text-anchor="middle" class="lbl-amber">Payload Buffer / Ring / Punt 队列</text>
+  <text x="456" y="466" text-anchor="middle" class="box-note">Non-Cacheable（硬 Bypass，防热表冲刷）</text>
 
   <!-- USB 2.0/3.0 Controller -->
-  <rect x="606" y="404" width="306" height="76" rx="6" fill="#ffffff" stroke="#475569" stroke-width="1.6" />
-  <text x="759" y="426" text-anchor="middle" class="box-title-sm">USB 2.0 / 3.0 控制器（LAN #1）</text>
-  <text x="759" y="445" text-anchor="middle" class="box-sub">RNDIS Data EP（44B 头聚合收发）</text>
-  <text x="759" y="463" text-anchor="middle" class="box-note">数据中断直连 N22 (Hart 2)，控制面交 N45</text>
+  <rect x="618" y="408" width="300" height="76" rx="6" fill="#ffffff" stroke="#475569" stroke-width="1.6" />
+  <text x="768" y="430" text-anchor="middle" class="box-title-sm">USB 2.0 / 3.0 控制器（LAN #1）</text>
+  <text x="768" y="449" text-anchor="middle" class="box-sub">RNDIS Data EP（解析 44B Offload 标志）</text>
+  <text x="768" y="467" text-anchor="middle" class="box-note">数据中断直连 Core2 (N22)，控制面交 Core0</text>
 
   <!-- Wi-Fi Controller -->
-  <rect x="938" y="404" width="306" height="76" rx="6" fill="#ffffff" stroke="#475569" stroke-width="1.6" />
-  <text x="1091" y="426" text-anchor="middle" class="box-title-sm">Wi-Fi 接口（SDIO / 片内 MAC，LAN #2）</text>
-  <text x="1091" y="445" text-anchor="middle" class="box-sub">802.11 / 以太网帧收发</text>
-  <text x="1091" y="463" text-anchor="middle" class="box-note">数据队列直连 SG-DMA 与 N22 快路径</text>
+  <rect x="944" y="408" width="300" height="76" rx="6" fill="#ffffff" stroke="#475569" stroke-width="1.6" />
+  <text x="1094" y="430" text-anchor="middle" class="box-title-sm">Wi-Fi 接口（SDIO / 片内 MAC，LAN #2）</text>
+  <text x="1094" y="449" text-anchor="middle" class="box-sub">802.11 / 以太网帧收发（主网 / 访客网）</text>
+  <text x="1094" y="467" text-anchor="middle" class="box-note">数据队列直连 SG-DMA 与 Core2 快路径</text>
 
   <!-- Part 1 Connections -->
-  <line x1="117" y1="252" x2="117" y2="346" stroke="#64748b" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
-  <text x="125" y="305" class="box-note">AXI Master</text>
+  <line x1="112" y1="260" x2="112" y2="350" stroke="#64748b" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
+  <text x="120" y="312" class="box-note">AXI Master</text>
 
-  <line x1="340" y1="282" x2="340" y2="346" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-  <text x="331" y="310" text-anchor="end" class="lbl-blue">写 DDR 主表</text>
-  <text x="331" y="326" text-anchor="end" class="lbl-blue">&amp; PDCP/MP_FIFO</text>
+  <line x1="335" y1="290" x2="335" y2="350" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+  <text x="326" y="316" text-anchor="end" class="lbl-blue">NC 写 128KB 热表</text>
+  <text x="326" y="332" text-anchor="end" class="lbl-blue">&amp; PDCP/Punt Ring</text>
 
-  <!-- Hart 0 to Custom Cache APB MMIO (clean wide gap x=524 to x=642) -->
-  <path d="M 524 268 L 642 268" fill="none" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-  <text x="580" y="258" text-anchor="middle" class="lbl-blue">APB / AXI-Lite</text>
-  <text x="580" y="284" text-anchor="middle" class="box-note">INV / QUERY / IRQ</text>
+  <!-- Core0 to Custom Cache APB MMIO (wide gap x=516 to x=632) -->
+  <path d="M 516 270 L 632 270" fill="none" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+  <text x="574" y="259" text-anchor="middle" class="lbl-blue">APB (2级CDC)</text>
+  <text x="574" y="286" text-anchor="middle" class="box-note">INV / FLT / UL写</text>
 
-  <!-- N22 to ILM -->
-  <line x1="912" y1="180" x2="960" y2="180" stroke="#047857" stroke-width="1.8" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-  <text x="936" y="172" text-anchor="middle" class="lbl-green">I-Bus</text>
+  <!-- Core2 to ILM/Client -->
+  <line x1="894" y1="184" x2="940" y2="184" stroke="#6d28d9" stroke-width="1.8" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
+  <text x="917" y="176" text-anchor="middle" class="lbl-purple">I/DLM</text>
 
-  <!-- N22 to Custom Cache -->
-  <line x1="756" y1="214" x2="756" y2="236" stroke="#047857" stroke-width="2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-  <text x="766" y="230" text-anchor="start" class="lbl-green">D-Bus (AHB-Lite/AXI)</text>
+  <!-- Core2 to Custom Cache -->
+  <line x1="752" y1="220" x2="752" y2="240" stroke="#047857" stroke-width="2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+  <text x="762" y="234" text-anchor="start" class="lbl-green">D-Bus (AHB-Lite/AXI)</text>
 
   <!-- Custom Cache to AXI -->
-  <line x1="822" y1="306" x2="822" y2="346" stroke="#047857" stroke-width="2.2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-  <text x="831" y="332" class="lbl-green">AXI4 Master (64B Refill / Bypass)</text>
+  <line x1="822" y1="312" x2="822" y2="350" stroke="#047857" stroke-width="2.2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+  <text x="831" y="337" class="lbl-green">AXI4 Master (64B Refill + 并发 Bypass)</text>
 
   <!-- SG-DMA to AXI -->
-  <line x1="1124" y1="306" x2="1124" y2="346" stroke="#b45309" stroke-width="2" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)" />
-  <text x="1133" y="332" class="lbl-amber">DMA AXI</text>
+  <line x1="1127" y1="312" x2="1127" y2="350" stroke="#b45309" stroke-width="2" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)" />
+  <text x="1136" y="337" class="lbl-amber">DMA AXI</text>
 
   <!-- AXI to DDR / USB / WiFi -->
-  <line x1="307" y1="382" x2="307" y2="402" stroke="#334155" stroke-width="2.2" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
-  <line x1="759" y1="382" x2="759" y2="402" stroke="#475569" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
-  <line x1="1091" y1="382" x2="1091" y2="402" stroke="#475569" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
+  <line x1="314" y1="386" x2="314" y2="406" stroke="#334155" stroke-width="2.2" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
+  <line x1="768" y1="386" x2="768" y2="406" stroke="#475569" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
+  <line x1="1094" y1="386" x2="1094" y2="406" stroke="#475569" stroke-width="1.8" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
 
 
-  <!-- ==================== PART 2: CUSTOM DATACACHE MICROARCHITECTURE ==================== -->
-  <rect x="20" y="506" width="1240" height="400" rx="8" fill="#f8fafc" stroke="#047857" stroke-width="1.6" />
-  <rect x="34" y="516" width="474" height="24" rx="4" fill="#dcfce7" />
-  <text x="44" y="532" class="sec-title" fill="#065f46">Part 2：自定义总线级只读 NAT DataCache 内部微架构（Blocking / Read-Only）</text>
+  <!-- ==================== PART 2: CUSTOM DATACACHE MICROARCHITECTURE (V0.2) ==================== -->
+  <rect x="20" y="510" width="1240" height="414" rx="8" fill="#f8fafc" stroke="#047857" stroke-width="1.6" />
+  <rect x="34" y="520" width="548" height="24" rx="4" fill="#dcfce7" />
+  <text x="44" y="536" class="sec-title" fill="#065f46">Part 2：V0.2 自定义 NAT DataCache 与片上专用表微架构（Read-Only + FLT + UL 独立 SRAM）</text>
 
   <!-- Left External Ports -->
-  <rect x="36" y="582" width="144" height="70" rx="6" fill="#dcfce7" stroke="#047857" stroke-width="1.8" />
-  <text x="108" y="608" text-anchor="middle" class="box-title-sm">N22 (Hart 2) D-Bus</text>
-  <text x="108" y="627" text-anchor="middle" class="box-sub">AHB-Lite / AXI4</text>
-  <text x="108" y="643" text-anchor="middle" class="box-note">顺序阻塞单请求</text>
+  <rect x="36" y="592" width="144" height="72" rx="6" fill="#dcfce7" stroke="#047857" stroke-width="1.8" />
+  <text x="108" y="618" text-anchor="middle" class="box-title-sm">Core2 (N22) D-Bus</text>
+  <text x="108" y="637" text-anchor="middle" class="box-sub">AHB-Lite / AXI4</text>
+  <text x="108" y="654" text-anchor="middle" class="box-note">读 NAT/UL/Client + Bypass</text>
 
-  <rect x="36" y="806" width="144" height="72" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8" />
-  <text x="108" y="831" text-anchor="middle" class="box-title-sm">N45 (Hart 0) 控制口</text>
-  <text x="108" y="850" text-anchor="middle" class="box-sub">APB / AXI-Lite Slave</text>
-  <text x="108" y="867" text-anchor="middle" class="box-note">寄存器 0x00 ~ 0x3C</text>
+  <rect x="36" y="818" width="144" height="74" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8" />
+  <text x="108" y="843" text-anchor="middle" class="box-title-sm">Core0 (N45) 控制口</text>
+  <text x="108" y="862" text-anchor="middle" class="box-sub">APB / AXI-Lite (2级CDC)</text>
+  <text x="108" y="879" text-anchor="middle" class="box-note">寄存器 0x00~0x44 + FLT/UL 窗</text>
 
   <!-- Right External Port -->
-  <rect x="1102" y="608" width="142" height="86" rx="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.8" />
-  <text x="1173" y="634" text-anchor="middle" class="box-title-sm">AXI4 Master 接口</text>
-  <text x="1173" y="654" text-anchor="middle" class="box-sub">64B Burst Refill</text>
-  <text x="1173" y="671" text-anchor="middle" class="box-sub">&amp; Bypass 单笔 R/W</text>
-  <text x="1173" y="687" text-anchor="middle" class="box-note">接 SoC AXI Interconnect</text>
+  <rect x="1096" y="608" width="148" height="92" rx="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.8" />
+  <text x="1170" y="632" text-anchor="middle" class="box-title-sm">AXI4 Master 接口</text>
+  <text x="1170" y="651" text-anchor="middle" class="box-sub">64B Refill + 并发 Bypass</text>
+  <text x="1170" y="669" text-anchor="middle" class="box-note">独立双响应队列 (M2, ~1K FF)</text>
+  <text x="1170" y="687" text-anchor="middle" class="box-note">接 SoC AXI Interconnect</text>
 
   <!-- Internal Module Boundary -->
-  <rect x="206" y="550" width="868" height="342" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,3" />
+  <rect x="206" y="554" width="862" height="356" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,3" />
 
   <!-- Address Decoder & Write Protect -->
-  <rect x="224" y="582" width="174" height="72" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.6" />
-  <text x="311" y="603" text-anchor="middle" class="box-title-sm">地址区间译码 &amp; 写保护</text>
-  <text x="311" y="621" text-anchor="middle" class="box-note">命中 [NAT_BASE, +512KB) 读</text>
-  <text x="311" y="638" text-anchor="middle" class="lbl-red">写 NAT 区间 → Bypass+ERR</text>
+  <rect x="222" y="590" width="184" height="82" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.6" />
+  <text x="314" y="611" text-anchor="middle" class="box-title-sm">地址译码 &amp; 写保护</text>
+  <text x="314" y="629" text-anchor="middle" class="box-note">• [NAT_BASE,+128K) 读 → Cache</text>
+  <text x="314" y="645" text-anchor="middle" class="lbl-purple">• [UL_IDX_BASE] 读 → 专用 UL</text>
+  <text x="314" y="661" text-anchor="middle" class="lbl-red">写保护区间 → Bypass+ERR</text>
 
-  <!-- Arbiter & Main FSM -->
-  <rect x="440" y="586" width="210" height="104" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.8" />
-  <text x="545" y="608" text-anchor="middle" class="box-title-sm">3 选 1 固定优先级仲裁 &amp; FSM</text>
-  <text x="454" y="628" class="box-sub">1. N22 查表请求（最高优先级）</text>
-  <text x="454" y="646" class="box-sub">2. N45 MMIO（INV / QUERY）</text>
-  <text x="454" y="664" class="box-sub">3. 后台老化扫描器（空闲周期）</text>
-  <text x="454" y="681" class="box-note">无 Write-Back / 无 Dirty / 无 MSHR</text>
+  <!-- Arbiter & Main FSM + pending_inv -->
+  <rect x="444" y="590" width="214" height="114" rx="6" fill="#ecfdf5" stroke="#047857" stroke-width="1.8" />
+  <text x="551" y="610" text-anchor="middle" class="box-title-sm">主控 FSM &amp; 竞态防护 (B5)</text>
+  <text x="456" y="629" class="box-sub">• 优先级：Core2 查表 &gt; Core0 INV</text>
+  <text x="456" y="647" class="box-sub">• Set 异或折叠哈希防冲突 (M4)</text>
+  <text x="456" y="665" class="lbl-red">• pending_inv_addr[31:6] (64B)</text>
+  <text x="456" y="683" class="lbl-red">• flush_epoch：在飞 Refill 命中丢弃</text>
+  <text x="456" y="698" class="box-note">无 Dirty / 无 Write-Back / 无双 FIFO</text>
 
-  <!-- Main Cache (16KB, 4-Way) -->
-  <rect x="692" y="582" width="362" height="90" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.8" />
-  <text x="873" y="602" text-anchor="middle" class="box-title-sm">Main Cache（16KB, 4-Way, 64 Sets × 64B Line）</text>
-  <rect x="706" y="610" width="334" height="24" rx="4" fill="#dcfce7" stroke="#047857" stroke-width="1" />
-  <text x="873" y="626" text-anchor="middle" class="box-note" fill="#065f46">Tag RAM (1KB): 64×4×32b [1b V | 1b Aged | 14b Tag | 16b TS]</text>
-  <rect x="706" y="640" width="334" height="24" rx="4" fill="#f0fdf4" stroke="#047857" stroke-width="1" />
-  <text x="873" y="656" text-anchor="middle" class="box-note" fill="#065f46">Data RAM (16KB): Single-Port SRAM · 串行查表省 75% 动态功耗</text>
+  <!-- Main Cache (16KB, 4-Way, 64B×2) -->
+  <rect x="694" y="588" width="356" height="92" rx="6" fill="#ffffff" stroke="#047857" stroke-width="1.8" />
+  <text x="872" y="608" text-anchor="middle" class="box-title-sm">Main Cache（16KB, 4-Way, 64B Line × 2 条目 = 512 流）</text>
+  <rect x="708" y="616" width="328" height="24" rx="4" fill="#dcfce7" stroke="#047857" stroke-width="1" />
+  <text x="872" y="632" text-anchor="middle" class="box-note" fill="#065f46">Tag RAM (1KB 单口): [V|Parity|2b RRIP|RegID|Tag] · 仅 Refill/INV 写</text>
+  <rect x="708" y="646" width="328" height="24" rx="4" fill="#f0fdf4" stroke="#047857" stroke-width="1" />
+  <text x="872" y="662" text-anchor="middle" class="box-note" fill="#065f46">Data RAM (16KB 单口): 64 Sets×4×64B · Addr[5] 半行选 32B</text>
 
-  <!-- Staging Buffer -->
-  <rect x="692" y="690" width="362" height="72" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.6" />
-  <text x="873" y="711" text-anchor="middle" class="box-title-sm">Staging Buffer（32 项全相联纯 Tag 幽灵表, Reg）</text>
-  <text x="873" y="730" text-anchor="middle" class="box-sub">[1b V | 26b Addr[31:6] | 16b TS]，约 1.1K~1.4K Flops</text>
-  <text x="873" y="749" text-anchor="middle" class="lbl-amber">ΔT ≤ PROMOTE_WIN 命中 → 64B Refill 晋升 Main Cache</text>
+  <!-- Staging Buffer (1ms Tick) -->
+  <rect x="694" y="696" width="356" height="68" rx="6" fill="#fffbeb" stroke="#b45309" stroke-width="1.6" />
+  <text x="872" y="716" text-anchor="middle" class="box-title-sm">Staging Buffer（32/64 项纯 Tag 幽灵表，1ms Tick）</text>
+  <text x="872" y="734" text-anchor="middle" class="box-sub">[1b V | Addr[31:6] | 16b Stg_TS]，防端口扫描与短流污染</text>
+  <text x="872" y="752" text-anchor="middle" class="lbl-amber">ΔT ≤ PROMOTE_WIN (50~500ms) 命中 → 64B Refill 晋升</text>
 
-  <!-- 16-bit Global Tick -->
-  <rect x="224" y="692" width="174" height="70" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
-  <text x="311" y="714" text-anchor="middle" class="box-title-sm">16-bit Global_Tick</text>
-  <text x="311" y="733" text-anchor="middle" class="box-sub">1ms / 10ms 粗粒度时钟</text>
-  <text x="311" y="750" text-anchor="middle" class="box-note">两级同步 + 补码减法防回绕</text>
+  <!-- Dual Timebase (1ms & 10ms) -->
+  <rect x="222" y="704" width="184" height="68" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
+  <text x="314" y="725" text-anchor="middle" class="box-title-sm">双时间基模块（B4）</text>
+  <text x="314" y="744" text-anchor="middle" class="box-sub">• Tick_1ms → Staging 准入窗口</text>
+  <text x="314" y="762" text-anchor="middle" class="lbl-blue">• Tick_10ms → FLT (量程 327.6s)</text>
 
-  <!-- Background Scrubber -->
-  <rect x="440" y="714" width="210" height="68" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5" />
-  <text x="545" y="735" text-anchor="middle" class="box-title-sm">后台空闲周期老化扫描器</text>
-  <text x="545" y="753" text-anchor="middle" class="box-sub">200MHz 下 1.3μs 扫完 256 Tag</text>
-  <text x="545" y="770" text-anchor="middle" class="box-note">Aged_Reported 标志位防刷屏</text>
+  <!-- Dedicated UL Index SRAM (B7) -->
+  <rect x="444" y="720" width="214" height="68" rx="6" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.6" />
+  <text x="551" y="740" text-anchor="middle" class="box-title-sm">专用 UL 5元组索引 SRAM（B7）</text>
+  <text x="551" y="758" text-anchor="middle" class="box-sub">12~16 KB (4096×3B/4B，独立窗口)</text>
+  <text x="551" y="775" text-anchor="middle" class="lbl-purple">不占 DataCache · 1 拍直读 Entry_Idx</text>
 
-  <!-- MMIO Control & Perf Counters (cleanly placed below Scrubber at y=804) -->
-  <rect x="224" y="804" width="352" height="74" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6" />
-  <text x="400" y="825" text-anchor="middle" class="box-title-sm">MMIO 控制寄存器 &amp; 32-bit 性能计数器</text>
-  <text x="400" y="844" text-anchor="middle" class="box-sub">INV_ADDR (双清) / QUERY_TS (查 Main) / PROMOTE_WIN</text>
-  <text x="400" y="863" text-anchor="middle" class="box-note">PERF_CNT: Main_Hit / Stg_Promote / Stg_Expire / Bypass_Miss</text>
+  <!-- Flow Liveness Table (FLT, 8KB) -->
+  <rect x="694" y="782" width="356" height="112" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.8" />
+  <text x="872" y="803" text-anchor="middle" class="box-title-sm">Flow Liveness Table — FLT（8 KB SRAM，B2/B3 闭环）</text>
+  <text x="872" y="823" text-anchor="middle" class="box-sub">• 4096 × 16-bit（Entry_Idx 直接索引，全覆盖所有流）</text>
+  <text x="872" y="842" text-anchor="middle" class="box-sub">• 每次查表（Hit/Miss、UL/DL）均打 Tick_10ms 时间戳</text>
+  <text x="872" y="861" text-anchor="middle" class="box-sub">• 彻底替代 Eviction/Aging FIFO，Core0 定时读 FLT 精准老化</text>
+  <text x="872" y="881" text-anchor="middle" class="lbl-blue">10ms×16b 安全量程 327.6s &gt; 120s 现网 TCP/UDP 超时</text>
 
-  <!-- Async Sync FIFOs (aligned with MMIO at y=804) -->
-  <rect x="692" y="804" width="362" height="74" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6" />
-  <text x="873" y="825" text-anchor="middle" class="box-title-sm">异步同步队列（Flip-Flop 实现，绝不反压数据面）</text>
-  <text x="873" y="844" text-anchor="middle" class="box-sub">• Eviction FIFO (16 深)：淘汰项 Addr + Last_Access_TS</text>
-  <text x="873" y="863" text-anchor="middle" class="box-sub">• Aging FIFO (16 深)：超时候选 Addr（满时 Drop Newest）</text>
+  <!-- MMIO Control & Perf Counters -->
+  <rect x="222" y="814" width="436" height="80" rx="6" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.6" />
+  <text x="440" y="835" text-anchor="middle" class="box-title-sm">MMIO 控制寄存器（0x00~0x44）&amp; 32-bit 性能计数器</text>
+  <text x="440" y="854" text-anchor="middle" class="box-sub">INV_ADDR (64B整行) / INV_ALL / 0x2C INT_EN / 0x30 INT_STAT / 0x44 VERSION</text>
+  <text x="440" y="874" text-anchor="middle" class="box-note">PERF_CNT: Main_Hit / Stg_Promote / Stg_Expire / Bypass_Miss / Parity_Err</text>
 
   <!-- Part 2 Connections -->
-  <line x1="180" y1="617" x2="222" y2="617" stroke="#047857" stroke-width="2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+  <line x1="180" y1="628" x2="220" y2="628" stroke="#047857" stroke-width="2" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
 
   <!-- Hard Bypass Path along top -->
-  <path d="M 311 582 L 311 562 L 1173 562 L 1173 606" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arr-amber)" />
-  <rect x="520" y="553" width="440" height="17" rx="3" fill="#fffbeb" />
-  <text x="740" y="565" text-anchor="middle" class="lbl-amber">Non-Cacheable 硬 Bypass 通道（数据包 Payload Buffer / Ring / DMA 寄存器）</text>
+  <path d="M 314 590 L 314 568 L 1170 568 L 1170 606" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#arr-amber)" />
+  <rect x="510" y="559" width="450" height="17" rx="3" fill="#fffbeb" />
+  <text x="735" y="571" text-anchor="middle" class="lbl-amber">Non-Cacheable 硬 Bypass 并发通道（描述符预取 / Payload Buffer / DMA 寄存器）</text>
 
-  <!-- Decoder to Arbiter -->
-  <line x1="398" y1="624" x2="438" y2="624" stroke="#047857" stroke-width="2" marker-end="url(#arr-green)" />
-  <text x="418" y="616" text-anchor="middle" class="lbl-green">NAT</text>
+  <!-- Decoder to Arbiter (NAT) -->
+  <line x1="406" y1="624" x2="442" y2="624" stroke="#047857" stroke-width="2" marker-end="url(#arr-green)" />
+  <text x="424" y="616" text-anchor="middle" class="lbl-green">NAT</text>
+
+  <!-- Decoder to Dedicated UL Index SRAM -->
+  <path d="M 406 656 L 424 656 L 424 754 L 442 754" fill="none" stroke="#6d28d9" stroke-width="1.8" marker-end="url(#arr-purple)" />
 
   <!-- Arbiter to Main Cache -->
-  <line x1="650" y1="624" x2="690" y2="624" stroke="#047857" stroke-width="1.8" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+  <line x1="658" y1="626" x2="692" y2="626" stroke="#047857" stroke-width="1.8" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
 
   <!-- Arbiter to Staging Buffer -->
-  <path d="M 650 668 L 672 668 L 672 724 L 690 724" fill="none" stroke="#b45309" stroke-width="1.8" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)" />
+  <path d="M 658 672 L 676 672 L 676 728 L 692 728" fill="none" stroke="#b45309" stroke-width="1.8" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)" />
+
+  <!-- Arbiter to FLT (Timestamp Stamp on every lookup) -->
+  <path d="M 658 690 L 668 690 L 668 814 L 692 814" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arr-blue)" />
 
   <!-- Main Cache to AXI4 Master -->
-  <line x1="1054" y1="642" x2="1100" y2="642" stroke="#334155" stroke-width="2" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
+  <line x1="1050" y1="642" x2="1094" y2="642" stroke="#334155" stroke-width="2" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)" />
 
   <!-- Staging Miss Direct Read to AXI4 Master -->
-  <path d="M 1054 726 L 1173 726 L 1173 696" fill="none" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-amber)" />
-  <text x="1152" y="742" text-anchor="middle" class="box-note">单笔直通读</text>
+  <path d="M 1050 730 L 1170 730 L 1170 702" fill="none" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-amber)" />
+  <text x="1150" y="746" text-anchor="middle" class="box-note">单笔直通读</text>
 
-  <!-- Global Tick to Scrubber & Arbiter -->
-  <path d="M 398 727 L 418 727 L 418 748 L 438 748" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />
-  <path d="M 418 727 L 418 666 L 438 666" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />
+  <!-- Dual Timebase to Staging & FLT (routed cleanly at y=798) -->
+  <path d="M 314 772 L 314 798 L 692 798" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#arr-slate)" />
+  <rect x="462" y="789" width="196" height="14" rx="2" fill="#ffffff" />
+  <text x="560" y="800" text-anchor="middle" class="box-note">Tick_1ms→Staging / Tick_10ms→FLT</text>
 
-  <!-- Scrubber to Arbiter -->
-  <line x1="545" y1="714" x2="545" y2="692" stroke="#1d4ed8" stroke-width="1.6" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+  <!-- MMIO Regs to FLT (Core0 read/scan) -->
+  <line x1="658" y1="854" x2="692" y2="854" stroke="#1d4ed8" stroke-width="1.8" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
 
-  <!-- Scrubber to Aging FIFO -->
-  <path d="M 650 752 L 672 752 L 672 824 L 690 824" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arr-blue)" />
+  <!-- MMIO Regs to Arbiter (INV CMD) -->
+  <path d="M 432 814 L 432 686 L 442 686" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arr-blue)" />
 
-  <!-- Main Cache Eviction to Eviction FIFO -->
-  <path d="M 1054 660 L 1066 660 L 1066 842 L 1056 842" fill="none" stroke="#1d4ed8" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#arr-blue)" />
-
-  <!-- Async FIFO to MMIO Regs -->
-  <line x1="692" y1="846" x2="578" y2="846" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arr-blue)" />
-  <text x="635" y="838" text-anchor="middle" class="lbl-blue">FIFO 读出 / IRQ</text>
-
-  <!-- MMIO Regs to Arbiter (CMD) routed cleanly along x=428 -->
-  <path d="M 428 804 L 428 680 L 438 680" fill="none" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arr-blue)" />
-
-  <!-- N45 Control Port to MMIO Regs -->
-  <line x1="180" y1="842" x2="222" y2="842" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+  <!-- Core0 Control Port to MMIO Regs -->
+  <line x1="180" y1="854" x2="220" y2="854" stroke="#1d4ed8" stroke-width="2" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
 </svg>
