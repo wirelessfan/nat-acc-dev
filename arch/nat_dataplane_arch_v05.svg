@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820">
+  <defs>
+    <style>
+      .title { font-family: 'DejaVu Sans', sans-serif; font-size: 20px; font-weight: bold; fill: #0F172A; }
+      .subtitle { font-family: 'DejaVu Sans', sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'DejaVu Sans', sans-serif; font-size: 13px; font-weight: bold; fill: #1E293B; }
+      .box-title { font-family: 'DejaVu Sans', sans-serif; font-size: 11.8px; font-weight: bold; fill: #0F172A; }
+      .box-sub { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; fill: #334155; }
+      .badge { font-family: 'DejaVu Sans', sans-serif; font-size: 11px; font-weight: bold; fill: #FFFFFF; }
+      .lbl-sm { font-family: 'DejaVu Sans', sans-serif; font-size: 9.8px; font-weight: bold; fill: #1E40AF; }
+      .tl-txt { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; font-weight: bold; fill: #FFFFFF; }
+      .tl-dark { font-family: 'DejaVu Sans', sans-serif; font-size: 10px; font-weight: bold; fill: #0F172A; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="820" fill="#F8FAFC"/>
+
+  <!-- Header -->
+  <rect x="20" y="14" width="1240" height="64" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="40" y="42" class="title">U380 LTE Cat.4 MiFi — V0.5 Dual Lightweight DMA + Zero-Cache Data-Plane Relay</text>
+  <text x="40" y="64" class="subtitle">0 KB HW DataCache  |  Ch1 32B Prefetch Engine Hides 100% DDR Latency (DAE Ping-Pong)  |  Ch0 SG-DMA Zero-Copy Relay</text>
+  <rect x="1010" y="25" width="230" height="42" rx="8" fill="#059669"/>
+  <text x="1125" y="43" text-anchor="middle" class="badge">~215 cyc/pkt (L Hidden!)</text>
+  <text x="1125" y="59" text-anchor="middle" class="badge">100% Immune to Flow Thrash</text>
+
+  <!-- Top Strip: N45 Control Plane -->
+  <rect x="20" y="90" width="1240" height="86" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
+  <text x="38" y="111" class="sec-title">Control Plane &amp; LTE Modem (Andes N45 — Undisturbed by &gt;99% Data Traffic)</text>
+  <rect x="38" y="120" width="760" height="46" rx="7" fill="#FFFFFF" stroke="#3B82F6"/>
+  <text x="52" y="139" class="box-title">Core0 (N45 PS+AP Control): OID / SDIO Mgmt / DHCP / ARP / First-Pkt Setup / TTL&lt;=1 Punt / 30s Aging</text>
+  <text x="52" y="156" class="box-sub">Sole Writer to DDR 128 KB Hot Table (NC PMA, RCU Grace = 25 us)  |  Clears FLT[idx]=0 on Delete</text>
+  <rect x="816" y="120" width="426" height="46" rx="7" fill="#FFFFFF" stroke="#64748B"/>
+  <text x="830" y="139" class="box-title">Core1 (N45 LTE Cat.4 PHY — 1 ms TTI Protected)</text>
+  <text x="830" y="156" class="box-sub">150 Mbps DL / 50 Mbps UL  |  Isolated from USB/SDIO Interrupts</text>
+
+  <!-- Middle Left: Peripheral I/O -->
+  <rect x="20" y="190" width="224" height="352" rx="10" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.3"/>
+  <text x="36" y="213" class="sec-title">Peripheral I/O Ports</text>
+
+  <rect x="34" y="226" width="196" height="88" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="46" y="247" class="box-title">USB Host (RNDIS)</text>
+  <text x="46" y="265" class="box-sub">• 44B RNDIS_PACKET_MSG</text>
+  <text x="46" y="281" class="box-sub">• 4~16 pkt Bulk agg</text>
+  <text x="46" y="297" class="box-sub">• 150 us flush timer</text>
+
+  <rect x="34" y="328" width="196" height="88" rx="7" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="46" y="349" class="box-title">Wi-Fi SoC (SDIO)</text>
+  <text x="46" y="367" class="box-sub">• SDIO hdr + 802.3</text>
+  <text x="46" y="383" class="box-sub">• Direct SDIO&lt;-&gt;RNDIS</text>
+  <text x="46" y="399" class="box-sub">  L2 bridge (0 NAT)</text>
+
+  <rect x="34" y="430" width="196" height="96" rx="7" fill="#FFFFFF" stroke="#059669" stroke-width="1.3"/>
+  <text x="46" y="451" class="box-title">Cellular DPU (DTD)</text>
+  <text x="46" y="469" class="box-sub">• Pure IP DTD chain</text>
+  <text x="46" y="485" class="box-sub">• UL stripped headers</text>
+  <text x="46" y="501" class="box-sub">• DL direct to N22</text>
+
+  <!-- Middle Center: Core2 (N22) Two-Phase Engine + 512 B Ping-Pong TCM -->
+  <rect x="266" y="190" width="540" height="352" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+  <text x="284" y="213" class="sec-title">Core2: Andes N22 @ 200 MHz — Two-Phase DAE Pipeline (No Stall!)</text>
+
+  <!-- Phase 1 Box -->
+  <rect x="282" y="226" width="246" height="148" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="294" y="247" class="box-title">Phase 1: Compute &amp; Kick Ch1</text>
+  <text x="294" y="266" class="box-sub">1. Unwrap RNDIS / SDIO / DTD</text>
+  <text x="294" y="282" class="box-sub">   into Batch (k = 4~8 pkt_meta)</text>
+  <text x="294" y="298" class="box-sub">2. Compute 12-bit entry_idx[0..7]:</text>
+  <text x="294" y="314" class="box-sub">   DL: 14b port_gen | UL: SRAM idx</text>
+  <text x="294" y="330" class="box-sub">3. Write IDX_PACK[0..3] (16 B)</text>
+  <text x="294" y="346" class="box-sub" style="font-weight:bold; fill:#7C3AED;">   -&gt; Kick Ch1 for Batch N+1!</text>
+
+  <!-- Phase 2 Box -->
+  <rect x="544" y="226" width="246" height="148" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.4"/>
+  <text x="556" y="247" class="box-title">Phase 2: Rewrite &amp; Kick Ch0</text>
+  <text x="556" y="266" class="box-sub">1. Read Batch N from 1-cyc TCM</text>
+  <text x="556" y="282" class="box-sub">   (ZERO DDR load stalls!)</text>
+  <text x="556" y="298" class="box-sub">2. Check Valid, port_gen, client_gen</text>
+  <text x="556" y="314" class="box-sub">3. Rewrite L3/L4 + csum, write FLT</text>
+  <text x="556" y="330" class="box-sub">4. Build RNDIS/SDIO/DTD header</text>
+  <text x="556" y="346" class="box-sub" style="font-weight:bold; fill:#D97706;">   -&gt; Kick Ch0 SG-DMA Gather!</text>
+
+  <!-- Ping-Pong TCM + Functional SRAM Strip -->
+  <rect x="282" y="388" width="508" height="138" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+  <text x="296" y="408" class="box-title">N22 TCM (64 KB) + Functional SRAM (22.6~26.6 KB) | 0 KB Cache</text>
+
+  <!-- Ping-Pong Highlight -->
+  <rect x="296" y="420" width="166" height="92" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="379" y="438" text-anchor="middle" class="box-title">512 B Ping-Pong TCM</text>
+  <rect x="306" y="446" width="146" height="24" rx="4" fill="#EDE9FE" stroke="#8B5CF6"/>
+  <text x="379" y="462" text-anchor="middle" class="box-sub">Ping [8x32B]: N22 Phase 2</text>
+  <rect x="306" y="476" width="146" height="24" rx="4" fill="#DDD6FE" stroke="#7C3AED"/>
+  <text x="379" y="492" text-anchor="middle" class="box-sub">Pong [8x32B]: Ch1 Filling</text>
+
+  <rect x="474" y="420" width="146" height="92" rx="6" fill="#F8FAFC" stroke="#94A3B8"/>
+  <text x="547" y="440" text-anchor="middle" class="box-title">FLT + UL Index</text>
+  <text x="547" y="458" text-anchor="middle" class="box-sub">FLT: 8 KB (0=sentinel)</text>
+  <text x="547" y="475" text-anchor="middle" class="box-sub">UL Idx: 12~16 KB</text>
+  <text x="547" y="492" text-anchor="middle" class="box-sub">Client 1K + Static 128B</text>
+
+  <rect x="632" y="420" width="144" height="92" rx="6" fill="#F8FAFC" stroke="#94A3B8"/>
+  <text x="704" y="440" text-anchor="middle" class="box-title">Hdr Pool &amp; Policer</text>
+  <text x="704" y="458" text-anchor="middle" class="box-sub">SRAM Hdr + pkt_meta</text>
+  <text x="704" y="475" text-anchor="middle" class="box-sub">200 Kpps LAN Policer</text>
+  <text x="704" y="492" text-anchor="middle" class="box-sub">count==1: sync bypass</text>
+
+  <!-- Middle Right: Dual Lightweight DMA Sidekicks + DDR -->
+  <rect x="828" y="190" width="432" height="352" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="844" y="213" class="sec-title">Dual Lightweight DMA Sidekicks + DDR</text>
+
+  <!-- DMA Ch1 -->
+  <rect x="844" y="226" width="400" height="92" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="858" y="246" class="box-title">DMA Ch1: 32B Table-Prefetch Engine (~3-4K gates)</text>
+  <text x="858" y="264" class="box-sub">• Fixed 32B Gather: DDR[base + idx*32] -&gt; Contiguous N22 TCM</text>
+  <text x="858" y="280" class="box-sub">• AXI4 Read-Only Master, Outstanding &gt;= 4, High QoS Priority</text>
+  <text x="858" y="296" class="box-sub">• Minimal 16B IDX_PACK FIFO (no 32B linked-list descriptors!)</text>
+
+  <!-- DMA Ch0 -->
+  <rect x="844" y="330" width="400" height="92" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="858" y="350" class="box-title">DMA Ch0: Data-Plane SG-DMA (DW_axi_dmac)</text>
+  <text x="858" y="368" class="box-sub">• Zero-copy Scatter-Gather: [SRAM New Hdr + DDR Payload]</text>
+  <text x="858" y="384" class="box-sub">• Feeds USB RNDIS Bulk / SDIO Wi-Fi / Cellular DTD queues</text>
+  <text x="858" y="400" class="box-sub" style="font-weight:bold; fill:#B45309;">• HW Per-Client Stats Accumulator: 64x24B = 1.5 KB (R2-05)</text>
+
+  <!-- DDR Box -->
+  <rect x="844" y="434" width="400" height="94" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.3"/>
+  <text x="858" y="454" class="box-title">DDR4 / LPDDR (Payloads + 204 KB Hot/Control)</text>
+  <text x="858" y="472" class="box-sub">• NAT Hot Table: 4096 x 32B = 128 KB (NC PMA, Core0 Write / Ch1 Read)</text>
+  <text x="858" y="488" class="box-sub">• Zero-Copy Packet Payloads (In-Place, read/written by Ch0 SG-DMA)</text>
+  <text x="858" y="504" class="box-sub">• nat_ctrl_meta (64 KB) + Punt Ring (4 KB) + Desc Rings (8 KB)</text>
+
+  <!-- Connecting Arrows -->
+  <line x1="244" y1="310" x2="262" y2="310" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)" marker-start="url(#arr-blue)"/>
+  <line x1="806" y1="270" x2="840" y2="270" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#arr-purple)" marker-start="url(#arr-purple)"/>
+  <line x1="806" y1="372" x2="840" y2="372" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <line x1="540" y1="190" x2="540" y2="170" stroke="#64748B" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arr-slate)"/>
+  <text x="550" y="185" class="lbl-sm" style="fill:#475569;">Slow Path Only (&lt;1% Punt)</text>
+
+  <!-- Bottom Section: Visual Ping-Pong Pipeline Timing Diagram -->
+  <rect x="20" y="558" width="1240" height="246" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="40" y="582" class="sec-title">Ping-Pong Two-Stage Execution Timeline (Batch = 8 pkts, L = 300 cyc, AXI Out = 4) — 100% DDR Latency Hidden!</text>
+
+  <!-- Swimlane Labels -->
+  <text x="40" y="622" class="box-title">N22 Core (200 MHz)</text>
+  <text x="40" y="672" class="box-title">DMA Ch1 (32B Gather)</text>
+  <text x="40" y="722" class="box-title">DMA Ch0 (SG-DMA)</text>
+
+  <!-- Swimlane Track Lines -->
+  <line x1="200" y1="618" x2="1240" y2="618" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="200" y1="668" x2="1240" y2="668" stroke="#E2E8F0" stroke-width="1"/>
+  <line x1="200" y1="718" x2="1240" y2="718" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- Batch 0 Timeline -->
+  <rect x="200" y="600" width="90" height="34" rx="5" fill="#7C3AED"/>
+  <text x="245" y="621" text-anchor="middle" class="tl-txt">B0 Ph1</text>
+
+  <rect x="292" y="650" width="140" height="34" rx="5" fill="#8B5CF6"/>
+  <text x="362" y="671" text-anchor="middle" class="tl-txt">Ch1 Fetch B0 -&gt; Ping</text>
+
+  <!-- Batch 1 Ph1 starts immediately! -->
+  <rect x="292" y="600" width="90" height="34" rx="5" fill="#7C3AED"/>
+  <text x="337" y="621" text-anchor="middle" class="tl-txt">B1 Ph1</text>
+
+  <!-- Batch 0 Ph2 runs in TCM (0 stall) while Ch1 fetches B1 -> Pong! -->
+  <rect x="436" y="600" width="270" height="34" rx="5" fill="#059669"/>
+  <text x="571" y="621" text-anchor="middle" class="tl-txt">B0 Phase 2 (1-cyc TCM Ping, ~1520 cyc)</text>
+
+  <rect x="436" y="650" width="140" height="34" rx="5" fill="#A78BFA"/>
+  <text x="506" y="671" text-anchor="middle" class="tl-txt">Ch1 Fetch B1 -&gt; Pong</text>
+
+  <!-- Batch 2 Ph1 + B1 Ph2 + Ch0 B0 -->
+  <rect x="710" y="600" width="90" height="34" rx="5" fill="#7C3AED"/>
+  <text x="755" y="621" text-anchor="middle" class="tl-txt">B2 Ph1</text>
+
+  <rect x="710" y="700" width="170" height="34" rx="5" fill="#D97706"/>
+  <text x="795" y="721" text-anchor="middle" class="tl-txt">Ch0 Move B0 Payload</text>
+
+  <rect x="804" y="600" width="270" height="34" rx="5" fill="#10B981"/>
+  <text x="939" y="621" text-anchor="middle" class="tl-txt">B1 Phase 2 (1-cyc TCM Pong, ~1520 cyc)</text>
+
+  <rect x="804" y="650" width="140" height="34" rx="5" fill="#8B5CF6"/>
+  <text x="874" y="671" text-anchor="middle" class="tl-txt">Ch1 Fetch B2 -&gt; Ping</text>
+
+  <rect x="1078" y="600" width="160" height="34" rx="5" fill="#059669"/>
+  <text x="1158" y="621" text-anchor="middle" class="tl-txt">B3 Ph1 + B2 Ph2 ...</text>
+
+  <rect x="1078" y="700" width="160" height="34" rx="5" fill="#D97706"/>
+  <text x="1158" y="721" text-anchor="middle" class="tl-txt">Ch0 Move B1 Payload</text>
+
+  <!-- Latency-Hidden Callout Bar -->
+  <rect x="240" y="752" width="900" height="36" rx="6" fill="#ECFDF5" stroke="#10B981" stroke-width="1.3"/>
+  <text x="690" y="774" text-anchor="middle" class="tl-dark" style="fill:#065F46;">Ch1 Fetch (~440 cyc) &lt;&lt; N22 Phase 2 (~1520 cyc)  =&gt;  Effective ~215 cyc/pkt (6.5% @ 60 Kpps, 32.2% @ 300 Kpps P4 Thrash!)</text>
+</svg>
