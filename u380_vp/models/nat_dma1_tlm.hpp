@@ -3,8 +3,8 @@
  * @file nat_dma1_tlm.hpp
  * @brief DMA1 (NATDMA) TLM-2.0 Model — 32B Fixed-Size NAT Hot-Table Prefetch Engine.
  *
- * Strictly implements nat_prefetch_dma_regs_t (0x00..0x20) from nat_dataplane_spec_v06_2.h:
- *   - Unpacks up to 8 x 12-bit entry_idx from idx_pack[0..3]
+ * Strictly implements nat_prefetch_dma_regs_t (0x00..0x20) from nat_dataplane_spec_v06_3.h:
+ *   - Unpacks up to 8 x 14-bit entry_idx from idx_pack[0..3]
  *   - Issues pipelined 32B AXI4 RO bursts with configurable AXI Outstanding >= 4
  *   - Writes contiguous 32B entries to tcm_dst_base (DLM Slave or Local SRAM per Gate G7)
  *   - Pulses irq_done (IRQ1) and emits Perfetto trace spans
@@ -19,7 +19,7 @@
 #include <cstring>
 #include <sstream>
 
-#include "nat_dataplane_spec_v06_2.h"
+#include "nat_dataplane_spec_v06_3.h"
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
 

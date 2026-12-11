@@ -1,9 +1,9 @@
 #pragma once
 /**
  * @file core2_n22_stub.hpp
- * @brief Core2 (Andes N22 @ 200 MHz) V0.6.1 Behavioral Pipeline Model / ISS Mount Point.
+ * @brief Core2 (Andes N22 @ 200 MHz) V0.6.3 Behavioral Pipeline Model / ISS Mount Point.
  *
- * V0.6.1 Upgrade: Parameterized N-Set x M-Way SoA Software Elephant-Flow Cache (default 16x4=64)
+ * V0.6.3 Upgrade: Parameterized N-Set x M-Way SoA Software Elephant-Flow Cache (default 16x4=64)
  *   - S1: Batch deduplication + local SoA lookup
  *   - M == 0 (warm iperf/Speedtest/FTP/Netdisk): 0 DMA1 kicks, 0 IRQ1, 0 HyperRAM NAT reads!
  *   - M >= 1 (cold / mixed / P4): Snapshot set_inv_gen BEFORE kicking DMA1, overlap S2 + Hit S3
@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "nat_dataplane_spec_v06_2.h"
+#include "nat_dataplane_spec_v06_3.h"
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
 

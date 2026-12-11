@@ -1,23 +1,23 @@
 /**
- * @file nat_dataplane_spec_v06_2.h
- * @brief U380 5G NR RedCap MiFi — V0.6.2 Unified Data-Plane Relay + Dual Lightweight DMA
- *        + 8,192 Flows / 16 Shared Clients (Wi-Fi + USB + Eth) / Parameterized SoA SW Cache
+ * @file nat_dataplane_spec_v06_3.h
+ * @brief U380 5G NR RedCap MiFi — V0.6.3 Unified Data-Plane Relay + Dual Lightweight DMA
+ *        (G1 Sign-Off Ready: Closes V0.6.2 Review P0 + 3 MAJOR + Companion Sync)
  *
- * Key V0.6.2 Upgrades (on top of V0.6 G1 Sign-Off Baseline):
- *   - [8,192 Flows]   NAT_MAX_FLOWS = 8192U (13-bit entry_idx, 256 KB off-chip hot table)
- *                     15-bit WAN Port [32768..65535] = 13-bit perm13(idx) | 2-bit port_gen
- *                     Exact mod-8192 inverse: 2653 * 6645 = 17,629,185 = 2152 * 8192 + 1
- *   - [DMA1 14-bit]   NAT_CH1_IDX_MASK = 0x3FFFU (RTL decodes 14-bit idx, zero rework up to 16K)
- *   - [16 Clients]    NAT_MAX_CLIENTS = 16U shared quota (USB + Ethernet + Wi-Fi; 256B Client + 384B Stats)
- *                     Added DP_PORT_ETHERNET for 1-port Ethernet LAN + Local Bridge
- *   - [SW Cache]      Parameterized N-Set x M-Way SoA Elephant-Flow Cache (default 16x4=64 slots, 2,496 B),
- *                     Dual Admission (batch>=2 OR FLT<=20ms, len>=256B), Dead-Slot-First + 1-bit Clock,
- *                     lock-free Shared SRAM set_inv_gen[SETS].
- *   - [Multi-PDN]     Reserved NAT_FLAG_PDN_ID_SHIFT [5:4] for future multi-PDN / IMS bypass.
+ * Key V0.6.3 Fixes:
+ *   - [P0]      Cap NAT_SW_ELEPHANT_SETS <= 32U (max 128 slots = 4,992 B); DLM USB Ping moved
+ *               to 0x2000 in u380_mem_map.hpp with compile-time layout static_assert.
+ *   - [MAJOR-1] Added nat_core0_invalidate_set() with release barrier: MANDATORY for EVERY
+ *               Core0 mutation to nat_hot_entry_t (delete, reuse, AND in-place updates such as
+ *               flags / ESTABLISHED / client_idx / client_gen / port_gen / pdn_id).
+ *   - [MAJOR-2] Eliminated all V0.6/V0.6.1 drift across u380_vp skeleton & companion docs.
+ *   - [MAJOR-3] Defined 2-Choice UL 5-tuple index slot (ul_hash_slot_t, 4096 x 2-Way = 32 KB)
+ *               and explicit overflow path (UL_SLOT_FLAG_OVERFLOW -> next_idx chain <= 4 hops).
+ *   - [MEDIUM]  15-bit WAN port span [32768..65535] flagged under Gate G2 for Modem/CGNAT
+ *               port-domain confirmation (note: 32768..49151 overlaps IANA registered range).
  */
 
-#ifndef U380_NAT_DATAPLANE_SPEC_V06_2_H
-#define U380_NAT_DATAPLANE_SPEC_V06_2_H
+#ifndef U380_NAT_DATAPLANE_SPEC_V06_3_H
+#define U380_NAT_DATAPLANE_SPEC_V06_3_H
 
 #include <stdint.h>
 #include <stddef.h>
@@ -35,13 +35,20 @@ extern "C" {
 #define NAT_DATA_CACHE_KB             0U      /* 0 KB Hardware DataCache — replaced by SW Cache + Ch1 */
 #define NAT_MAX_FLOWS                 8192U   /* 13-bit entry_idx (0..8191), 256 KB DDR hot table */
 #define NAT_ENTRY_IDX_MASK            0x1FFFU
-#define NAT_MAX_CLIENTS               16U     /* 16 shared quota: USB + Ethernet + Wi-Fi (max 14 if wired on) */
+#define NAT_MAX_CLIENTS               16U     /* 16 shared quota: USB + Ethernet + Wi-Fi */
 #define NAT_MAX_STATIC_RULES          16U
+
+/* V0.6.3 [MAJOR-3]: 2-Choice UL 5-Tuple Hash Index (4096 buckets x 2 ways x 4B = 32 KB SRAM) */
+#define NAT_UL_BUCKETS                4096U
+#define NAT_UL_BUCKET_MASK            0xFFFU
+#define NAT_UL_BUCKET_WAYS            2U
+#define NAT_UL_MAX_CHAIN_LEN          4U      /* Max off-chip next_idx overflow hops */
 
 #define NAT_CH1_BATCH_MAX             8U      /* Max 32B NAT entries per Ch1 prefetch sub-batch */
 #define NAT_CH1_AXI_OUTSTANDING       4U      /* Minimum AXI outstanding reads for full L hiding */
-#define NAT_CH1_IDX_MASK              0x3FFFU /* RTL decodes 14-bit idx in idx_pack[4] (future-proof to 16K) */
+#define NAT_CH1_IDX_MASK              0x3FFFU /* RTL decodes 14-bit idx in idx_pack[4] (up to 16K) */
 
+/* Gate G2: Confirm 32768..65535 port domain with Modem/CGNAT (32768..49151 is IANA registered) */
 #define NAT_WAN_PORT_BASE             32768U  /* 15-bit dynamic span: 32768..65535 */
 #define NAT_WAN_PORT_SPAN             32768U  /* 8192 flows x 4 port_gen */
 #define NAT_LAN_POLICER_PPS_MAX       200000U /* LAN Rx Ring Policer ceiling (R2-06) */
@@ -49,12 +56,12 @@ extern "C" {
 #define DP_AGG_MAX_PKTS               16U     /* Max frames per RNDIS agg (= 2 x 8-pkt Ch1 sub-batch) */
 #define DP_AGG_TIMEOUT_US             150U    /* Flush timer to bound Ping/interactive latency */
 
-/* V0.6.2: Parameterized N-Set x M-Way SoA SW Elephant-Flow Local Cache (default 16x4 = 64 slots) */
+/* V0.6.3 [P0]: Parameterized N-Set x M-Way SoA SW Elephant-Flow Local Cache (capped <= 32 sets) */
 #ifndef NAT_SW_ELEPHANT_SETS
-#define NAT_SW_ELEPHANT_SETS          16U     /* Power-of-2: e.g. 8 (32 slots), 16 (64 slots), 32 (128 slots) */
+#define NAT_SW_ELEPHANT_SETS          16U     /* Tunable power-of-2 in [1, 32]: 8(32), 16(64), 32(128) */
 #endif
 #ifndef NAT_SW_ELEPHANT_WAYS
-#define NAT_SW_ELEPHANT_WAYS          4U      /* Power-of-2 in [1, 8]: default 4-way */
+#define NAT_SW_ELEPHANT_WAYS          4U      /* Tunable power-of-2 in [1, 8]: default 4-way */
 #endif
 #define NAT_SW_ELEPHANT_SLOTS         (NAT_SW_ELEPHANT_SETS * NAT_SW_ELEPHANT_WAYS)
 #define NAT_SW_ELEPHANT_PROMOTE_MIN   2U      /* Fast admission: appears >=2x in same 16KB batch */
@@ -90,8 +97,9 @@ _Static_assert((NAT_WAN_PORT_BASE + NAT_WAN_PORT_SPAN) <= 65536U,
                "WAN port range must fit within uint16_t [0..65535]");
 _Static_assert((DP_AGG_MAX_PKTS % NAT_CH1_BATCH_MAX) == 0U,
                "DP_AGG_MAX_PKTS must be an integer multiple of NAT_CH1_BATCH_MAX");
-_Static_assert((NAT_SW_ELEPHANT_SETS & (NAT_SW_ELEPHANT_SETS - 1U)) == 0U,
-               "NAT_SW_ELEPHANT_SETS must be a power of 2");
+_Static_assert((NAT_SW_ELEPHANT_SETS >= 1U) && (NAT_SW_ELEPHANT_SETS <= 32U) &&
+               ((NAT_SW_ELEPHANT_SETS & (NAT_SW_ELEPHANT_SETS - 1U)) == 0U),
+               "NAT_SW_ELEPHANT_SETS must be a power of 2 in [1, 32] to fit DLM [0x0200..0x1FFF]");
 _Static_assert((NAT_SW_ELEPHANT_WAYS >= 1U) && (NAT_SW_ELEPHANT_WAYS <= 8U) &&
                ((NAT_SW_ELEPHANT_WAYS & (NAT_SW_ELEPHANT_WAYS - 1U)) == 0U),
                "NAT_SW_ELEPHANT_WAYS must be a power of 2 in [1, 8]");
@@ -127,7 +135,7 @@ typedef enum {
     DP_PORT_CELL_DTD    = 0U,
     DP_PORT_USB_RNDIS   = 1U,
     DP_PORT_SDIO_WIFI   = 2U,
-    DP_PORT_ETHERNET    = 3U,           /* V0.6.2: 1-port Ethernet LAN (native 14B Eth frame) */
+    DP_PORT_ETHERNET    = 3U,           /* 1-port Ethernet LAN (native 14B Eth frame) */
     DP_PORT_CORE0_SLOW  = 4U
 } dp_port_id_t;
 
@@ -135,7 +143,7 @@ typedef enum {
 #define PKT_META_FLAG_LOCAL_BRIDGE    (1U << 1)
 #define PKT_META_FLAG_HDR_IN_SRAM     (1U << 2)
 #define PKT_META_FLAG_PUNT_CORE0      (1U << 3)
-#define PKT_META_FLAG_SW_CACHE_HIT    (1U << 4)  /* V0.6.1+: Hit in N22 SW elephant cache */
+#define PKT_META_FLAG_SW_CACHE_HIT    (1U << 4)  /* Hit in N22 SW elephant cache */
 
 typedef struct __attribute__((packed, aligned(16))) {
     uint32_t ddr_payload_addr;  /* Zero-copy DDR payload pointer */
@@ -190,7 +198,7 @@ typedef struct __attribute__((packed, aligned(32))) {
     uint32_t remote_ip;         /* 0x08 */
     uint32_t rsvd0;             /* 0x0C..0x0F: Reserved (0); csum deltas removed per D3/V05-02 */
     uint32_t ul_hash_key;       /* 0x10 */
-    uint16_t next_idx;          /* 0x14: 0xFFFF = end */
+    uint16_t next_idx;          /* 0x14: 0xFFFF = end (used by UL 2-Choice overflow chain <=4) */
     uint16_t rsvd1;             /* 0x16 */
     uint32_t rsvd2[2];          /* 0x18..0x1F */
 } nat_hot_entry_t;
@@ -207,9 +215,52 @@ typedef struct __attribute__((aligned(32))) {
 _Static_assert(sizeof(nat_tcm_pingpong_t) == 512, "nat_tcm_pingpong_t must be 512 bytes");
 
 /* ============================================================================
- * 5. Parameterized SoA Software Elephant-Flow Local Cache (in N22 DLM)
- *    - Zero alignment padding waste: 16x4 (64 slots) = 2,496 B; 8x4 (32 slots) = 1,248 B
- *    - Lock-free coherence via Shared SRAM set_inv_gen[SETS] (Core0++, N22 check)
+ * 5. V0.6.3 [MAJOR-3]: 2-Choice UL 5-Tuple Hash Index Slot (4 B) & Overflow Spec
+ *    - Shared SRAM: 4096 buckets x 2 ways x 4 B = 32 KB (8,192 on-chip slots, alpha=1.0)
+ *    - Bit layout: [31:16] tag16 | [15:3] entry_idx (13b) | [2] rsvd | [1] OVERFLOW | [0] VALID
+ *    - Overflow rule: When BOTH b1 & b2 (all 4 on-chip slots) are full (~2% at 8192 flows),
+ *      Core0 attaches new entry to b1.slot[0]'s off-chip nat_hot_entry_t.next_idx chain
+ *      (max NAT_UL_MAX_CHAIN_LEN=4 hops) and sets UL_SLOT_FLAG_OVERFLOW on b1.slot[0].
+ * ============================================================================ */
+#define UL_SLOT_FLAG_VALID            (1U << 0)
+#define UL_SLOT_FLAG_OVERFLOW         (1U << 1)
+#define UL_SLOT_IDX_SHIFT             3U
+#define UL_SLOT_TAG_SHIFT             16U
+
+typedef uint32_t ul_hash_slot_t;
+
+typedef struct __attribute__((aligned(8))) {
+    ul_hash_slot_t way[NAT_UL_BUCKET_WAYS];
+} ul_hash_bucket_t;
+
+_Static_assert(sizeof(ul_hash_bucket_t) == 8, "ul_hash_bucket_t must be 8 bytes (2 x 4B)");
+
+static inline ul_hash_slot_t nat_ul_slot_pack(uint16_t tag16, uint16_t entry_idx, uint8_t flags) {
+    return ((uint32_t)tag16 << UL_SLOT_TAG_SHIFT) |
+           (((uint32_t)(entry_idx & NAT_ENTRY_IDX_MASK)) << UL_SLOT_IDX_SHIFT) |
+           ((uint32_t)(flags & 0x3U));
+}
+
+static inline int nat_ul_slot_is_valid(ul_hash_slot_t s) {
+    return (s & UL_SLOT_FLAG_VALID) != 0U;
+}
+
+static inline int nat_ul_slot_has_overflow(ul_hash_slot_t s) {
+    return (s & UL_SLOT_FLAG_OVERFLOW) != 0U;
+}
+
+static inline uint16_t nat_ul_slot_tag(ul_hash_slot_t s) {
+    return (uint16_t)(s >> UL_SLOT_TAG_SHIFT);
+}
+
+static inline uint16_t nat_ul_slot_idx(ul_hash_slot_t s) {
+    return (uint16_t)((s >> UL_SLOT_IDX_SHIFT) & NAT_ENTRY_IDX_MASK);
+}
+
+/* ============================================================================
+ * 6. Parameterized SoA Software Elephant-Flow Local Cache (in N22 DLM)
+ *    - Zero alignment padding: 8x4=1,248 B, 16x4=2,496 B, 32x4=4,992 B (fits DLM 0x0200..0x1FFF)
+ *    - Lock-free coherence via Shared SRAM set_inv_gen[SETS]
  *    - Eviction: Priority 1 Dead-Slot-First, Priority 2 1-bit Clock (Second-Chance)
  * ============================================================================ */
 typedef struct __attribute__((aligned(32))) {
@@ -226,9 +277,27 @@ typedef struct __attribute__((aligned(32))) {
     volatile uint32_t set_inv_gen[NAT_SW_ELEPHANT_SETS];
 } nat_sw_cache_inv_ctrl_t;
 
+/**
+ * [V0.6.3 MAJOR-1 MANDATORY CONTRACT]
+ * Core0 (Single-Writer) MUST call nat_core0_invalidate_set() after EVERY mutation to
+ * nat_hot_entry_t[entry_idx] — including:
+ *   1. Flow deletion / aging
+ *   2. Slot reuse after RCU grace period
+ *   3. ANY in-place field update (flags, ESTABLISHED, client_idx, client_gen, port_gen, pdn_id)
+ */
+static inline void nat_core0_invalidate_set(
+    nat_sw_cache_inv_ctrl_t *inv_ctrl,
+    uint16_t entry_idx
+) {
+    uint32_t set = entry_idx & (NAT_SW_ELEPHANT_SETS - 1U);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    inv_ctrl->set_inv_gen[set] = inv_ctrl->set_inv_gen[set] + 1U;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+
 /* ============================================================================
- * 6. Functional On-Chip Tables (Frozen Offsets per NB-3, 16-Client Quota)
- *    - Client Table: 16 x 16 B = 256 B (can reside directly in N22 DLM / SRAM)
+ * 7. Functional On-Chip Tables (Frozen Offsets per NB-3, 16-Client Quota)
+ *    - Client Table: 16 x 16 B = 256 B
  *    - DMA2 Stats:   16 x 24 B = 384 B (4-bit client_idx hardware accumulator)
  * ============================================================================ */
 typedef struct __attribute__((packed, aligned(16))) {
@@ -265,7 +334,7 @@ typedef struct __attribute__((packed, aligned(8))) {
 _Static_assert(sizeof(dma_client_stats_t) == 24, "dma_client_stats_t must be 24 bytes");
 
 /* ============================================================================
- * 7. Inline Helpers: 15-bit WAN Port Codec (8192 Flows), SoA SW Cache & Ch1 Kick
+ * 8. Inline Helpers: 15-bit WAN Port Codec (8192 Flows), SoA SW Cache & Ch1 Kick
  * ============================================================================ */
 static inline uint16_t nat_perm13(uint16_t idx) {
     return (uint16_t)((((uint32_t)idx * NAT_PERM13_A) & NAT_ENTRY_IDX_MASK) ^ NAT_PERM13_B);
@@ -289,7 +358,6 @@ static inline int nat_decode_wan_port(uint16_t wan_port, uint16_t *out_idx, uint
     return 0;
 }
 
-/* Dual admission check: (pkt_len >= 256B) AND (batch_freq >= 2 OR re-seen in FLT <= 20ms) */
 static inline int nat_sw_cache_should_promote(
     uint32_t batch_freq,
     uint16_t flt_prev_tick_10ms,
@@ -309,7 +377,6 @@ static inline int nat_sw_cache_should_promote(
     return 0;
 }
 
-/* Lock-free N-Set x M-Way SoA lookup (~10-12 cyc for 4-way, sets 1-bit Clock ref on hit) */
 static inline const nat_hot_entry_t *nat_sw_cache_lookup(
     nat_sw_elephant_cache_t *cache,
     const nat_sw_cache_inv_ctrl_t *inv_ctrl,
@@ -318,20 +385,20 @@ static inline const nat_hot_entry_t *nat_sw_cache_lookup(
     uint32_t set     = entry_idx & (NAT_SW_ELEPHANT_SETS - 1U);
     uint8_t  vmask   = cache->valid_mask[set];
     uint32_t cur_gen = inv_ctrl->set_inv_gen[set];
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
 
     for (uint32_t w = 0; w < NAT_SW_ELEPHANT_WAYS; w++) {
         uint8_t bit = (uint8_t)(1U << w);
         if ((vmask & bit) &&
             cache->tag_idx[set][w] == entry_idx &&
             cache->cached_gen[set][w] == cur_gen) {
-            cache->ref_mask[set] |= bit; /* 1-bit Clock second-chance mark */
+            cache->ref_mask[set] |= bit;
             return &cache->data[set][w];
         }
     }
     return NULL;
 }
 
-/* Insert/Promote with Priority 1: Dead-Slot-First, Priority 2: 1-bit Clock (Second-Chance) */
 static inline void nat_sw_cache_insert(
     nat_sw_elephant_cache_t *cache,
     const nat_sw_cache_inv_ctrl_t *inv_ctrl,
@@ -342,6 +409,7 @@ static inline void nat_sw_cache_insert(
     uint32_t set     = entry_idx & (NAT_SW_ELEPHANT_SETS - 1U);
     uint8_t  vmask   = cache->valid_mask[set];
     uint32_t cur_gen = inv_ctrl->set_inv_gen[set];
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
 
     if (gen_snapshot != cur_gen) {
         return;
@@ -408,4 +476,4 @@ static inline void nat_ch1_kick_batch(
 }
 #endif
 
-#endif /* U380_NAT_DATAPLANE_SPEC_V06_2_H */
+#endif /* U380_NAT_DATAPLANE_SPEC_V06_3_H */

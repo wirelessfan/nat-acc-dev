@@ -3,7 +3,7 @@
  * @file core0_n45_stub.hpp
  * @brief Core0 (Andes N45: PS + AP Control Plane) Stub / ISS Mount Point.
  *
- * Day-1 behavior: populates 128 KB NAT Hot Table in HyperRAM and 1 KB Client Table in SRAM
+ * Day-1 behavior: populates 256 KB NAT Hot Table in HyperRAM and 256 B Client Table in SRAM
  * as the Single-Writer (Core0), then idles without disturbing Core2 (N22).
  *
  * TODO (Phase 2): Replace this stub with RISC-V VP++ RV64GC/RV32GC ISS running real FreeRTOS ELF.
@@ -15,7 +15,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "nat_dataplane_spec_v06_2.h"
+#include "nat_dataplane_spec_v06_3.h"
 #include "u380_mem_map.hpp"
 
 namespace u380 {
@@ -44,7 +44,7 @@ private:
     }
 
     void boot_init_thread() {
-        /* 1. Seed sample Client 0 (USB RNDIS host) in On-Chip 1 KB Client Table */
+        /* 1. Seed sample Client 0 (USB RNDIS host) in On-Chip 256 B Client Table */
         nat_client_entry_t cli{};
         cli.lan_ip     = 0xC0A8010CU; /* 192.168.1.12 */
         cli.client_gen = 1U;
@@ -52,7 +52,7 @@ private:
         cli.dst_port   = DP_PORT_USB_RNDIS;
         axi_write(ONCHIP_SRAM_BASE + SRAM_CLIENT_OFFSET, &cli, sizeof(cli));
 
-        /* 2. Seed sample valid 32B NAT Hot Entries in 128 KB HyperRAM table */
+        /* 2. Seed sample valid 32B NAT Hot Entries in 256 KB HyperRAM table */
         for (uint16_t idx = 0; idx < 64U; ++idx) {
             nat_hot_entry_t e{};
             e.flags       = NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED | (NAT_PROTO_TCP << NAT_FLAG_PROTO_SHIFT);

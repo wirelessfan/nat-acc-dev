@@ -4,7 +4,7 @@
  * @brief DMA2 (Data-Plane SG-DMA, DW_axi_dmac style) TLM-2.0 Model.
  *
  * Moves 16 KB Ping/Pong payload between DTCM/LLRAM and HyperRAM/DDR,
- * optionally accumulating 64 x 24B per-client stats (R2-05), and asserts IRQ2.
+ * optionally accumulating 16 x 24B per-client stats (R2-05), and asserts IRQ2.
  */
 
 #include <systemc>
