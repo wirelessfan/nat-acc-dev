@@ -1,0 +1,75 @@
+#pragma once
+/**
+ * @file u380_mem_map.hpp
+ * @brief U380 5G NR RedCap MiFi SoC — Unified 32-bit Virtual Platform Memory Map & IRQ Table
+ *
+ * Aligns strictly with nat_dataplane_spec_v06.h (V0.6.1 SSOT).
+ */
+
+#include <cstdint>
+
+namespace u380 {
+
+/* ============================================================================
+ * 1. On-Chip Memory Regions
+ * ============================================================================ */
+constexpr uint32_t N22_ILM_BASE          = 0x0000'0000U;
+constexpr uint32_t N22_ILM_SIZE          = 64U * 1024U;   /* 64 KB N22 Instruction Local Mem */
+
+constexpr uint32_t N22_DLM_BASE          = 0x1000'0000U;
+constexpr uint32_t N22_DLM_SIZE          = 64U * 1024U;   /* 64 KB N22 Data Local Mem (Gate G7) */
+constexpr uint32_t N22_NAT_PP_OFFSET     = 0x0000'0000U;  /* 512 B DMA1 Ping-Pong (2 x 8 x 32B) */
+constexpr uint32_t N22_SW_CACHE_OFFSET   = 0x0000'0200U;  /* ~1.4 KB 32-Slot Elephant Flow Cache */
+constexpr uint32_t N22_USB_PING_OFFSET   = 0x0000'1000U;  /* 16 KB USB/DTD Ping Buffer */
+constexpr uint32_t N22_USB_PONG_OFFSET   = 0x0000'5000U;  /* 16 KB USB/DTD Pong Buffer */
+
+constexpr uint32_t ONCHIP_SRAM_BASE      = 0x2000'0000U;
+constexpr uint32_t ONCHIP_SRAM_SIZE      = 64U * 1024U;   /* 64 KB Shared On-Chip SRAM */
+constexpr uint32_t SRAM_FLT_OFFSET       = 0x0000'0000U;  /* 16 KB FLT (8192 x 2B) */
+constexpr uint32_t SRAM_UL_IDX_OFFSET    = 0x0000'4000U;  /* 32 KB UL 5-Tuple Hash Index (8192 flows) */
+constexpr uint32_t SRAM_CLIENT_OFFSET    = 0x0000'C000U;  /* 256 B Client Table (16 x 16B) */
+constexpr uint32_t SRAM_STATIC_OFFSET    = 0x0000'C100U;  /* 128 B Static Rules (16 x 8B) */
+constexpr uint32_t SRAM_DMA_STAT_OFFSET  = 0x0000'C200U;  /* 384 B DMA2 Per-Client Stats (16 x 24B) */
+constexpr uint32_t SRAM_SW_INV_GEN_OFF   = 0x0000'C400U;  /* 64 B Lock-free set_inv_gen[16] */
+constexpr uint32_t SRAM_PP_FALLBACK_OFF  = 0x0000'C600U;  /* 512 B Fallback Ping-Pong (G7=0) */
+
+/* ============================================================================
+ * 2. Off-Chip HyperRAM / DDR Regions
+ * ============================================================================ */
+constexpr uint32_t HYPERRAM_BASE         = 0x4000'0000U;
+constexpr uint32_t HYPERRAM_SIZE         = 8U * 1024U * 1024U; /* 8 MB HyperRAM / DDR */
+constexpr uint32_t DDR_NAT_HOT_BASE      = HYPERRAM_BASE + 0x0000'0000U; /* 128 KB (4096 x 32B) */
+constexpr uint32_t DDR_NAT_HOT_SIZE      = 256U * 1024U;  /* 8192 x 32B */
+constexpr uint32_t DDR_PKT_POOL_BASE     = HYPERRAM_BASE + 0x0010'0000U; /* uni-netbuf Payload Pool */
+
+/* ============================================================================
+ * 3. Peripheral MMIO Regions (4 KB stride)
+ * ============================================================================ */
+constexpr uint32_t DMA1_NAT_MMIO_BASE    = 0x5000'0000U;  /* DMA1 (NATDMA, 0x24 bytes) */
+constexpr uint32_t DMA2_SG_MMIO_BASE     = 0x5001'0000U;  /* DMA2 (DW_axi_dmac SG-DMA) */
+constexpr uint32_t USB_RNDIS_MMIO_BASE   = 0x5002'0000U;  /* USB RNDIS Device Controller */
+constexpr uint32_t SDIO_WIFI_MMIO_BASE   = 0x5003'0000U;  /* SDIO Wi-Fi Host Controller */
+constexpr uint32_t CELL_DTD_MMIO_BASE    = 0x5004'0000U;  /* Cellular DPU / DTD Engine */
+constexpr uint32_t TRACE_MMIO_BASE       = 0x5005'0000U;  /* Virtual Perfetto Trace Marker Reg */
+constexpr uint32_t MMIO_REG_WINDOW_SIZE  = 0x0000'1000U;
+
+/* ============================================================================
+ * 4. Interrupt IDs (PLIC) & AXI QoS Priorities (Higher = Higher Priority)
+ * ============================================================================ */
+enum IrqId : uint32_t {
+    IRQ_DMA1_NAT_DONE  = 1U,
+    IRQ_DMA2_SG_DONE   = 2U,
+    IRQ_USB_RNDIS_RX   = 3U,
+    IRQ_SDIO_WIFI_RX   = 4U,
+    IRQ_CELL_DTD_RX    = 5U,
+    IRQ_CELL_IMS_HIPRI = 6U,
+};
+
+enum AxiQos : uint8_t {
+    QOS_DMA2_SGDMA = 4U,
+    QOS_N22_CORE   = 8U,
+    QOS_DMA1_NAT   = 12U,  /* Higher than DMA2 to flatten HyperRAM L_p99 */
+    QOS_CELL_PHY   = 15U,
+};
+
+}  // namespace u380
