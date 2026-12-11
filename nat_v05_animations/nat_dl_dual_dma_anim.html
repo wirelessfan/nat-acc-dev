@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>U380 V0.5 NAT 双轻量 DMA 流水线动画（上行 / 下行）</title>
+<style>
+  :root {
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
+    --border: #E2E8F0;
+    --text: #0F172A;
+    --muted: #64748B;
+    --emerald: #0F766E;
+    --emerald-bg: #ECFDF5;
+    --emerald-bd: #6EE7B7;
+    --indigo: #4F46E5;
+    --indigo-bg: #EEF2FF;
+    --purple: #7C3AED;
+    --purple-bg: #F5F3FF;
+    --amber: #D97706;
+    --amber-bg: #FFFBEB;
+    --rose: #E11D48;
+    --rose-bg: #FFF1F2;
+    --dark-box: #0F172A;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+    padding: 16px;
+  }
+  .container { max-width: 1240px; margin: 0 auto; }
+
+  /* Header */
+  .top-header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+  }
+  .eyebrow { font-size: 13px; font-weight: 700; color: var(--emerald); letter-spacing: 0.3px; }
+  .main-title { font-size: 24px; font-weight: 800; color: var(--text); margin-top: 2px; }
+  .mode-tabs { display: flex; gap: 8px; background: #E2E8F0; padding: 4px; border-radius: 10px; }
+  .mode-tab {
+    border: none; background: transparent; padding: 7px 14px; border-radius: 8px;
+    font-size: 13px; font-weight: 700; color: #475569; cursor: pointer; transition: all 0.2s;
+  }
+  .mode-tab.active { background: #FFFFFF; color: var(--emerald); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+
+  /* Step Pill Bar & Controls */
+  .control-bar {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 14px; margin-bottom: 12px; display: flex; flex-wrap: wrap;
+    align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .step-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .pill {
+    border: 1px solid var(--border); background: #F1F5F9; color: #64748B;
+    padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 700;
+    cursor: pointer; transition: all 0.25s;
+  }
+  .pill:hover { border-color: #94A3B8; color: var(--text); }
+  .pill.active-1 { background: #0F766E; color: #FFF; border-color: #0F766E; }
+  .pill.active-2 { background: #7C3AED; color: #FFF; border-color: #7C3AED; }
+  .pill.active-3 { background: #2563EB; color: #FFF; border-color: #2563EB; }
+  .pill.active-4 { background: #E11D48; color: #FFF; border-color: #E11D48; }
+  .pill.active-5 { background: #6D28D9; color: #FFF; border-color: #6D28D9; }
+  .pill.active-6 { background: #D97706; color: #FFF; border-color: #D97706; }
+
+  .playback { display: flex; align-items: center; gap: 6px; }
+  .btn {
+    border: 1px solid var(--border); background: #FFFFFF; color: var(--text);
+    padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .btn:hover { background: #F1F5F9; }
+  .btn-primary { background: var(--emerald); color: #FFF; border-color: var(--emerald); }
+  .btn-primary:hover { background: #0D9488; }
+  .speed-sel {
+    border: 1px solid var(--border); background: #FFF; border-radius: 8px;
+    padding: 5px 8px; font-size: 12px; font-weight: 600; color: var(--text);
+  }
+
+  /* Narrative Banner */
+  .narration {
+    background: linear-gradient(90deg, #F0FDFA, #EEF2FF);
+    border: 1px solid #99F6E4; border-radius: 10px; padding: 10px 14px;
+    margin-bottom: 12px; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 10px;
+  }
+  .narration-text { font-size: 13.5px; font-weight: 600; color: #0F172A; }
+  .narration-badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .status-chip {
+    font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    background: #FFFFFF; border: 1px solid var(--border); color: #334155;
+  }
+  .chip-n45 { background: #ECFDF5; border-color: #6EE7B7; color: #065F46; }
+  .chip-irq { background: #FFF1F2; border-color: #FDA4AF; color: #BE123C; animation: pulseIrq 0.9s infinite; }
+
+  @keyframes pulseIrq {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.45); transform: scale(1); }
+    50% { box-shadow: 0 0 0 6px rgba(225, 29, 72, 0); transform: scale(1.04); }
+  }
+  @keyframes flowMove {
+    0% { background-position: 0% 50%; }
+    100% { background-position: 200% 50%; }
+  }
+
+  /* Main Architecture Grid */
+  .arch-grid {
+    display: grid; grid-template-columns: 1.25fr 1.15fr 1.1fr; gap: 12px; margin-bottom: 12px;
+  }
+  @media (max-width: 960px) { .arch-grid { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--card); border: 1.5px solid var(--border); border-radius: 12px;
+    padding: 12px; transition: all 0.25s; position: relative;
+  }
+  .panel-title {
+    font-size: 13px; font-weight: 800; color: var(--text); margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .tag-sm {
+    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+    background: #F1F5F9; color: #475569;
+  }
+
+  /* N22 Task Scheduler Cards */
+  .task-box {
+    border: 1.5px solid var(--border); border-radius: 9px; padding: 9px 10px;
+    margin-bottom: 8px; background: #F8FAFC; transition: all 0.25s;
+  }
+  .task-box.hi-active {
+    background: #ECFDF5; border-color: #10B981; box-shadow: 0 0 0 3px rgba(16,185,129,0.15);
+  }
+  .task-box.lo-active {
+    background: #EFF6FF; border-color: #3B82F6; box-shadow: 0 0 0 3px rgba(59,130,246,0.18);
+  }
+  .task-box.irq-active {
+    background: #FFF1F2; border-color: #E11D48; box-shadow: 0 0 0 3px rgba(225,29,72,0.2);
+  }
+  .task-hdr { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 800; }
+  .task-state {
+    font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+    background: #E2E8F0; color: #475569;
+  }
+  .state-run { background: #059669; color: #FFF; }
+  .state-lo { background: #2563EB; color: #FFF; }
+  .state-irq { background: #E11D48; color: #FFF; }
+  .state-wait { background: #CBD5E1; color: #334155; }
+  .task-desc { font-size: 11.5px; color: #334155; margin-top: 4px; }
+
+  /* On-Chip Compute & TCM */
+  .sub-card {
+    border: 1.5px solid var(--border); border-radius: 9px; padding: 8px 10px;
+    margin-bottom: 8px; background: #F8FAFC; transition: all 0.25s;
+  }
+  .sub-card.lit-teal { background: #F0FDFA; border-color: #0D9488; }
+  .sub-card.lit-purple { background: #F5F3FF; border-color: #7C3AED; }
+  .sub-card.lit-amber { background: #FFFBEB; border-color: #D97706; }
+  .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 11.5px; }
+  .tcm-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .tcm-slot {
+    border: 1px dashed #94A3B8; border-radius: 7px; padding: 6px 8px; font-size: 11px;
+    background: #FFFFFF; transition: all 0.25s;
+  }
+  .tcm-slot.filling { border-style: solid; border-color: #7C3AED; background: #EDE9FE; color: #5B21B6; font-weight: 700; }
+  .tcm-slot.ready { border-style: solid; border-color: #059669; background: #D1FAE5; color: #065F46; font-weight: 700; }
+
+  /* DMA Sidekicks */
+  .dma-bar-wrap {
+    height: 8px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin-top: 6px;
+  }
+  .dma-bar {
+    height: 100%; width: 0%; border-radius: 999px; transition: width 0.55s ease;
+  }
+  .dma-bar.ch1-run {
+    background: linear-gradient(90deg, #7C3AED, #A78BFA, #7C3AED);
+    background-size: 200% 100%; animation: flowMove 1.1s linear infinite;
+  }
+  .dma-bar.ch1-done { background: #059669; }
+  .dma-bar.ch0-run {
+    background: linear-gradient(90deg, #D97706, #FBBF24, #D97706);
+    background-size: 200% 100%; animation: flowMove 1.1s linear infinite;
+  }
+  .dma-bar.ch0-done { background: #059669; }
+
+  /* Packet Header Field Inspector (Matches User PPT Style!) */
+  .pkt-panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; margin-bottom: 12px;
+  }
+  .pkt-sub { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+  .hdr-row-lbl { font-size: 11px; font-weight: 700; color: #475569; margin: 6px 0 4px; display: flex; justify-content: space-between; }
+  .field-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fld {
+    background: #1E293B; color: #F8FAFC; border-radius: 7px; padding: 6px 9px;
+    min-width: 72px; border: 1.5px solid #1E293B; transition: all 0.3s;
+  }
+  .fld.dim { background: #94A3B8; border-color: #94A3B8; color: #F8FAFC; opacity: 0.72; }
+  .fld.key-hit { border-color: #10B981; box-shadow: 0 0 0 2px rgba(16,185,129,0.28); }
+  .fld.changed { background: #0F172A; border-color: #059669; box-shadow: 0 0 0 2px rgba(5,150,105,0.3); }
+  .fld-k { font-size: 9.5px; color: #94A3B8; display: block; }
+  .fld.dim .fld-k { color: #E2E8F0; }
+  .fld-v { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11.5px; font-weight: 700; }
+  .val-old { color: #FB7185; text-decoration: line-through; margin-right: 4px; }
+  .val-new { color: #34D399; }
+  .payload-box {
+    flex: 1; min-width: 220px; background: #F1F5F9; border: 1px dashed #94A3B8;
+    border-radius: 7px; padding: 6px 10px; font-size: 11px; color: #475569;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+
+  /* 4-Lane Synchronized Timeline */
+  .timeline-panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .tl-grid { position: relative; margin-top: 8px; }
+  .tl-lane {
+    display: grid; grid-template-columns: 175px 1fr; align-items: center;
+    gap: 10px; margin-bottom: 7px;
+  }
+  @media (max-width: 680px) { .tl-lane { grid-template-columns: 115px 1fr; } }
+  .tl-lbl { font-size: 11.5px; font-weight: 700; color: #334155; }
+  .tl-track {
+    position: relative; height: 26px; background: #F1F5F9; border-radius: 6px;
+    overflow: hidden; border: 1px solid #E2E8F0;
+  }
+  .tl-seg {
+    position: absolute; top: 2px; bottom: 2px; border-radius: 5px;
+    font-size: 10px; font-weight: 700; color: #FFF; display: flex;
+    align-items: center; justify-content: center; white-space: nowrap; overflow: hidden;
+    padding: 0 6px; opacity: 0.35; transition: opacity 0.25s, transform 0.25s;
+  }
+  .tl-seg.on { opacity: 1; box-shadow: 0 1px 4px rgba(0,0,0,0.18); }
+  .tl-cursor {
+    position: absolute; top: -4px; bottom: -4px; width: 2.5px; background: #E11D48;
+    pointer-events: none; transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 5;
+  }
+  .tl-cursor::after {
+    content: ""; position: absolute; top: -4px; left: -4px;
+    width: 10px; height: 10px; border-radius: 50%; background: #E11D48;
+  }
+  .csum-strip {
+    display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; padding-top: 8px;
+    border-top: 1px solid #F1F5F9; align-items: center; justify-content: space-between;
+  }
+  .csum-pill {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700;
+    padding: 4px 10px; border-radius: 8px; border: 1.5px solid #93C5FD; background: #EFF6FF; color: #1E40AF;
+  }
+  .csum-pill.tcp { border-color: #C4B5FD; background: #F5F3FF; color: #5B21B6; }
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- Header -->
+  <div class="top-header">
+    <div>
+      <div class="eyebrow" id="eyebrowText">背景 03 NAT + 双轻量 DMA 动画（V0.5）</div>
+      <h1 class="main-title" id="mainTitle">NAT 上行（UL）：片上检索 → Ch1 预取 → N22 任务切换 → IRQ 替换</h1>
+    </div>
+    <div class="mode-tabs" id="modeTabs" style="display:none">
+      <button class="mode-tab active" data-mode="ul">动画 1：NAT 上行（RNDIS → DTD）</button>
+      <button class="mode-tab" data-mode="dl">动画 2：NAT 下行（DTD → RNDIS）</button>
+    </div>
+  </div>
+
+  <!-- Step Pills & Playback -->
+  <div class="control-bar">
+    <div class="step-pills" id="stepPills">
+      <button class="pill" data-step="0">① 入栈 &amp; 片内计算</button>
+      <button class="pill" data-step="1">② 启动 Ch1 预取</button>
+      <button class="pill" data-step="2">③ N22 切低优任务</button>
+      <button class="pill" data-step="3">④ 数据回 TCM &amp; IRQ</button>
+      <button class="pill" data-step="4">⑤ 1-cyc 替换 &amp; FLT</button>
+      <button class="pill" data-step="5">⑥ Ch0 SG-DMA 出栈</button>
+    </div>
+    <div class="playback">
+      <button class="btn" id="btnPrev">⏮ 上一步</button>
+      <button class="btn btn-primary" id="btnPlay">⏸ 暂停</button>
+      <button class="btn" id="btnNext">⏭ 下一步</button>
+      <button class="btn" id="btnReset">↺ 重置</button>
+      <select class="speed-sel" id="speedSel" aria-label="播放速度">
+        <option value="2600">0.7x 讲解</option>
+        <option value="1800" selected>1.0x 标准</option>
+        <option value="1100">1.5x 快速</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Live Narrative Banner -->
+  <div class="narration">
+    <div class="narration-text" id="narrationText"></div>
+    <div class="narration-badges">
+      <span class="status-chip" id="cycleChip">有效单包：~215 cyc</span>
+      <span class="status-chip chip-n45">Core0/1 (N45)：0 中断免打扰</span>
+      <span class="status-chip" id="irqChip">IRQ：空闲</span>
+    </div>
+  </div>
+
+  <!-- Main 3-Column Hardware + RTOS Architecture Stage -->
+  <div class="arch-grid">
+    <!-- Col 1: N22 Core RTOS Tasks & IRQ -->
+    <div class="panel" id="panelN22">
+      <div class="panel-title">
+        <span>Core2: Andes N22 (200 MHz) 任务与中断</span>
+        <span class="tag-sm">高低双任务 + IRQ</span>
+      </div>
+      <div class="task-box" id="taskHi">
+        <div class="task-hdr">
+          <span>高优先级任务：NAT Phase 1 / Phase 2</span>
+          <span class="task-state" id="taskHiState">READY</span>
+        </div>
+        <div class="task-desc" id="taskHiDesc">等待数据包批次到达</div>
+      </div>
+      <div class="task-box" id="taskLo">
+        <div class="task-hdr">
+          <span>低优先级任务：驱动适配 / SDIO↔RNDIS 桥接</span>
+          <span class="task-state" id="taskLoState">PREEMPTED</span>
+        </div>
+        <div class="task-desc" id="taskLoDesc">趁 DMA Ch1 访问 DDR 的 440 cyc 空档干活，零空转！</div>
+      </div>
+      <div class="task-box" id="taskIrq">
+        <div class="task-hdr">
+          <span>本地中断控制器 (PLIC / CLIC)</span>
+          <span class="task-state" id="taskIrqState">IDLE</span>
+        </div>
+        <div class="task-desc" id="taskIrqDesc">监听 CH1_DONE_IRQ（表项到位）与 CH0_DONE_IRQ（搬移完成）</div>
+      </div>
+    </div>
+
+    <!-- Col 2: On-Chip Lookup/Compute & 512 B Ping-Pong TCM -->
+    <div class="panel" id="panelSram">
+      <div class="panel-title">
+        <span>片内检索 / 计算 &amp; 512 B Ping-Pong TCM</span>
+        <span class="tag-sm">0 KB 硬件 Cache</span>
+      </div>
+      <div class="sub-card" id="lookupCard">
+        <div class="task-hdr">
+          <span id="lookupTitle">片上 5 元组索引 (12~16 KB SRAM)</span>
+          <span class="tag-sm" id="lookupBadge">1~2 cyc</span>
+        </div>
+        <div class="task-desc mono" id="lookupDetail">hash(192.168.1.12:51333 -> 8.8.8.8:443, TCP) => entry_idx = 42</div>
+      </div>
+      <div class="sub-card" id="tcmCard">
+        <div class="task-hdr">
+          <span>512 B 乒乓缓冲 (2 × 8 × 32 B)</span>
+          <span class="tag-sm" id="tcmBadge">1 cyc TCM</span>
+        </div>
+        <div class="tcm-slots">
+          <div class="tcm-slot" id="slotPing">Ping [0..7]<br><span id="pingTxt">空闲</span></div>
+          <div class="tcm-slot" id="slotPong">Pong [0..7]<br><span id="pongTxt">上一批处理中</span></div>
+        </div>
+      </div>
+      <div class="sub-card" id="fltCard">
+        <div class="task-hdr">
+          <span>FLT (8 KB) &amp; 静态规则表 (128 B)</span>
+          <span class="tag-sm" id="fltBadge">R2-04 / R2-03</span>
+        </div>
+        <div class="task-desc mono" id="fltDetail">FLT[42] = 0x04A2 (HW Tick_10ms)</div>
+      </div>
+    </div>
+
+    <!-- Col 3: Dual Lightweight DMA Sidekicks & DDR -->
+    <div class="panel" id="panelDma">
+      <div class="panel-title">
+        <span>双轻量 DMA 小弟 &amp; DDR4 热表</span>
+        <span class="tag-sm">Ch1 预取 + Ch0 搬移</span>
+      </div>
+      <div class="sub-card" id="ch1Card">
+        <div class="task-hdr">
+          <span>DMA Ch1：32B 定长表项预取引擎</span>
+          <span class="tag-sm" id="ch1Badge">IDLE</span>
+        </div>
+        <div class="task-desc mono" id="ch1Detail">IDX_PACK = [42, ...], AXI Out=4 (L=300 cyc)</div>
+        <div class="dma-bar-wrap"><div class="dma-bar" id="ch1Bar"></div></div>
+      </div>
+      <div class="sub-card" id="ch0Card">
+        <div class="task-hdr">
+          <span>DMA Ch0：数据面 SG-DMA + 1.5 KB 统计</span>
+          <span class="tag-sm" id="ch0Badge">IDLE</span>
+        </div>
+        <div class="task-desc mono" id="ch0Detail">Gather [SRAM 新头 + DDR Payload 1460B]</div>
+        <div class="dma-bar-wrap"><div class="dma-bar" id="ch0Bar"></div></div>
+      </div>
+      <div class="sub-card" id="ddrCard">
+        <div class="task-hdr">
+          <span>DDR4 128 KB 热表 (NC PMA)</span>
+          <span class="tag-sm" id="ddrStats">Client#12: 0 pkts</span>
+        </div>
+        <div class="task-desc mono" id="ddrDetail">hot_table[42]: port_gen=2, client_gen=1, wan=17046</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Packet Header Field Inspector (Matches Uploaded PPT Style) -->
+  <div class="pkt-panel">
+    <div class="panel-title" style="margin-bottom:4px;">
+      <span id="pktPanelTitle">包头逐字段放大（十六进制 / 点分十进制原样；红 = 旧值，绿 = 改写后）</span>
+      <span class="tag-sm" id="pktPathTag">RNDIS (44B+14B) → DTD (纯 IP)</span>
+    </div>
+    <div class="hdr-row-lbl">
+      <span id="l2Label">外设与以太网头（片上 SRAM 零拷贝拆/拼）</span>
+      <span id="l2Hint">Payload 1460 B 全程留在 DDR 原缓冲，零 memcpy</span>
+    </div>
+    <div class="field-row" id="l2Row"></div>
+
+    <div class="hdr-row-lbl">
+      <span>IPv4 20B</span>
+      <span id="ipHint">② 命中后绿框；⑤ 替换源/目的 IP 与 TTL</span>
+    </div>
+    <div class="field-row" id="ipRow"></div>
+
+    <div class="hdr-row-lbl">
+      <span>TCP 20B</span>
+      <span id="tcpHint">③ NAT44 只改客户端侧端口（14-bit port_gen 编解码），服务端 443 永不变</span>
+    </div>
+    <div class="field-row" id="tcpRow"></div>
+
+    <div class="csum-strip">
+      <div>
+        <span class="csum-pill" id="ipCsumPill">IPv4 校验和 (RFC 1624)：0x9124</span>
+        <span class="csum-pill tcp" id="tcpCsumPill">TCP 校验和 (伪头+段)：0xBE13</span>
+      </div>
+      <span class="pkt-sub" style="margin:0;">逐字段增量更新：~(~HC + ~m + m')，Ch0 SG-DMA 硬件累加每客户端流量</span>
+    </div>
+  </div>
+
+  <!-- 4-Lane Synchronized Execution Timeline -->
+  <div class="timeline-panel">
+    <div class="panel-title" style="margin-bottom:2px;">
+      <span>实时并行时序图（体现 N22 高/低优先级任务切换、Ch1/Ch0 并发与中断抢占）</span>
+      <span class="tag-sm" id="tlPhaseTag">Step 1 / 6</span>
+    </div>
+    <div class="tl-grid" id="tlGrid">
+      <div class="tl-cursor" id="tlCursor" style="left: 195px;"></div>
+      <div class="tl-lane">
+        <div class="tl-lbl">N22 高优任务 (NAT)</div>
+        <div class="tl-track">
+          <div class="tl-seg" data-s="0" style="left:1%; width:15%; background:#0F766E;">① 片内算 idx</div>
+          <div class="tl-seg" data-s="1" style="left:17%; width:12%; background:#7C3AED;">② 踢 Ch1</div>
+          <div class="tl-seg" data-s="4" style="left:65%; width:18%; background:#6D28D9;">⑤ 1-cyc 替换</div>
+          <div class="tl-seg" data-s="5" style="left:84%; width:14%; background:#D97706;">⑥ 踢 Ch0</div>
+        </div>
+      </div>
+      <div class="tl-lane">
+        <div class="tl-lbl">N22 低优任务 (适配)</div>
+        <div class="tl-track">
+          <div class="tl-seg" data-s="2" style="left:30%; width:26%; background:#2563EB;">③ 趁 DDR 延时切去跑 SDIO/RNDIS 适配（零空转！）</div>
+        </div>
+      </div>
+      <div class="tl-lane">
+        <div class="tl-lbl">DMA Ch1 (32B 预取)</div>
+        <div class="tl-track">
+          <div class="tl-seg" data-s="1" style="left:22%; width:7%; background:#8B5CF6;">启动</div>
+          <div class="tl-seg" data-s="2" style="left:29%; width:27%; background:#7C3AED;">后台 AXI Out=4 拉 8×32B -&gt; TCM</div>
+          <div class="tl-seg" data-s="3" style="left:57%; width:8%; background:#E11D48;">④ IRQ!</div>
+        </div>
+      </div>
+      <div class="tl-lane">
+        <div class="tl-lbl">DMA Ch0 (SG-DMA)</div>
+        <div class="tl-track">
+          <div class="tl-seg" data-s="5" style="left:86%; width:13%; background:#D97706;">⑥ 零拷贝出栈+IRQ</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Check URL hash or query param so standalone PPT attachments can default to UL or DL
+  const params = new URLSearchParams(window.location.search);
+  let mode = "dl";
+  let step = 0;
+  let playing = true;
+  let timer = null;
+  let speedMs = 1800;
+  let dmaPkts = 128;
+  let dmaBytes = 192000;
+
+  const DATA = {
+    ul: {
+      eyebrow: "背景 03 NAT + 双轻量 DMA 动画（V0.5 上行）",
+      title: "NAT 上行（UL）：片上 5 元组索引 → Ch1 预取 → N22 切低优任务 → IRQ 替换",
+      pathTag: "USB RNDIS 聚合包 (44B+14B) → 拆封改写 → Cellular DTD (纯 IP)",
+      lookupTitle: "片上 5 元组索引 (12~16 KB SRAM)",
+      lookupBadge: "1~2 cyc 命中",
+      lookupDetail: "hash(192.168.1.12:51333 -> 8.8.8.8:443, TCP) => entry_idx = 42",
+      ddrDetail: "hot_table[42]: port_gen=2, client_gen=1, wan_port=17046",
+      l2Before: [
+        { k: "RNDIS 44B", v: "MSG_PKT (剥离)", dim: false },
+        { k: "dmac", v: "020000000001", dim: false },
+        { k: "smac", v: "02000000000C", dim: false },
+        { k: "type", v: "0800", dim: false }
+      ],
+      l2After: [
+        { k: "Cellular DTD", v: "ptr->DDR_IP (0拷贝)", changed: true },
+        { k: "L2剥离", v: "RNDIS+ETH 已剥离", dim: true }
+      ],
+      ipFields: [
+        { k: "ver/ihl", v: "45" }, { k: "tos", v: "00" }, { k: "len", v: "05DC" },
+        { k: "id", v: "1234" }, { k: "frag", v: "0000" },
+        { k: "ttl", v: "64", vNew: "63", key: true },
+        { k: "proto", v: "06", key: true },
+        { k: "csum", v: "0x9124", vNew: "0xC83A" },
+        { k: "sip 源地址", v: "192.168.1.12", vNew: "100.64.8.3", key: true },
+        { k: "dip 目的地址", v: "8.8.8.8", key: true }
+      ],
+      tcpFields: [
+        { k: "sport 源端口", v: "51333", vNew: "17046 (idx42|g2)", key: true },
+        { k: "dport 目的端口", v: "443 (HTTPS)", key: true },
+        { k: "seq", v: "00001000" }, { k: "ack", v: "00002000" },
+        { k: "off/flg", v: "5018" }, { k: "win", v: "2000" },
+        { k: "csum", v: "0xBE13", vNew: "0x4A91" }, { k: "urg", v: "0000" }
+      ],
+      ipCsumOld: "0x9124", ipCsumNew: "0xC83A",
+      tcpCsumOld: "0xBE13", tcpCsumNew: "0x4A91",
+      steps: [
+        "① 入栈 & 片内检索：N22 高优任务拆解 RNDIS 聚合包，1~2 cyc 查片上 5 元组索引，直接命中 entry_idx = 42（零 DDR 指针追逐）。",
+        "② 启动 DMA Ch1：N22 将本批 8 个 12-bit 索引写入 Ch1 的 IDX_PACK[0..3]（16B）并置 START，Ch1 并发发出 AXI Out=4 读 DDR 热表。",
+        "③ N22 转向低优任务（掩盖延时）：Ch1 在后台拉取 DDR 32B 表项期间（~440 cyc），N22 主动让出高优任务，切去执行 SDIO↔RNDIS 适配，CPU 零空转！",
+        "④ 数据回 TCM & 触发 IRQ：8×32B 表项落入 512 B TCM Ping 区，Ch1 发出 CH1_DONE_IRQ 硬件中断，抢占低优任务，瞬间唤醒 N22 高优任务。",
+        "⑤ 1-cyc TCM 校验与替换：N22 零停顿读 TCM 热表，校验 client_gen=1，原地将 sip/sport 改为 100.64.8.3:17046（14-bit 编码），更新 RFC 1624 校验和与 FLT[42]。",
+        "⑥ 启动 Ch0 SG-DMA 出栈：N22 填好 Cellular DTD 描述符并踢动 Ch0，零拷贝直指 DDR 原 Payload 发出，Ch0 硬件累加 Client#12 统计并报 CH0_DONE_IRQ。"
+      ]
+    },
+    dl: {
+      eyebrow: "背景 03 NAT + 双轻量 DMA 动画（V0.5 下行）",
+      title: "NAT 下行（DL）：14-bit 端口反解 → Ch1 预取 → N22 切低优任务 → IRQ 还原",
+      pathTag: "Cellular DTD (纯 IP) → 14-bit 反解还原 → USB RNDIS 聚合包 (SG-DMA 拼头)",
+      lookupTitle: "14-bit 可逆端口解码器（免 Hash 表！）",
+      lookupBadge: "5 条指令 O(1)",
+      lookupDetail: "dport=17046 -> off=7046 -> gen=2, perm12_inv(1761) => entry_idx = 42",
+      ddrDetail: "hot_table[42]: port_gen=2 (匹配!), client#12 -> 192.168.1.12:51333",
+      l2Before: [
+        { k: "Cellular DTD", v: "ptr->DDR_IP (入栈)", dim: false }
+      ],
+      l2After: [
+        { k: "RNDIS 44B", v: "SRAM 新头 (拼装)", changed: true },
+        { k: "dmac", v: "02000000000C", changed: true },
+        { k: "smac", v: "020000000001", changed: true },
+        { k: "type", v: "0800", changed: true }
+      ],
+      ipFields: [
+        { k: "ver/ihl", v: "45" }, { k: "tos", v: "00" }, { k: "len", v: "05DC" },
+        { k: "id", v: "1234" }, { k: "frag", v: "0000" },
+        { k: "ttl", v: "63", vNew: "62", key: true },
+        { k: "proto", v: "06", key: true },
+        { k: "csum", v: "0xE795", vNew: "0x227F" },
+        { k: "dip 目的地址", v: "100.64.8.3", vNew: "192.168.1.12", key: true },
+        { k: "sip 源地址", v: "8.8.8.8", key: true }
+      ],
+      tcpFields: [
+        { k: "sport 源端口", v: "443 (HTTPS)", key: true },
+        { k: "dport 目的端口", v: "17046 (idx42|g2)", vNew: "51333", key: true },
+        { k: "seq", v: "00001000" }, { k: "ack", v: "00002000" },
+        { k: "off/flg", v: "5018" }, { k: "win", v: "2000" },
+        { k: "csum", v: "0x3FC9", vNew: "0xB34B" }, { k: "urg", v: "0000" }
+      ],
+      ipCsumOld: "0xE795", ipCsumNew: "0x227F",
+      tcpCsumOld: "0x3FC9", tcpCsumNew: "0xB34B",
+      steps: [
+        "① 入栈 & 14-bit 算术反解：N22 高优任务收到 Cellular DTD，先查 16 条静态表未命中，用 5 条指令反解 dport=17046 直接算出 idx=42、port_gen=2（零 Hash 表）。",
+        "② 启动 DMA Ch1：N22 将本批 8 个 idx 写入 Ch1 的 IDX_PACK[0..3] 并置 START，Ch1 以 AXI Out=4 并发从 DDR 预取 8×32B 热表项。",
+        "③ N22 转向低优任务（掩盖延时）：Ch1 后台等 DDR 期间，N22 立刻切去跑低优任务（如组装上一批 RNDIS 聚合包 / SDIO 本地桥接），彻底隐藏 L=300 cyc！",
+        "④ 数据回 TCM & 触发 IRQ：32B 热表落入 512 B TCM Ping 区，Ch1 发出 CH1_DONE_IRQ 中断，抢占低优任务，唤醒 N22 高优任务进入 Phase 2。",
+        "⑤ 1-cyc TCM 校验与还原：N22 校验 entry.port_gen==2（防 R2-01 错投）与 client_gen==1，从片上 Client 表取出 192.168.1.12 与 MAC，原地还原 IP/Port 并更新 FLT[42]。",
+        "⑥ 启动 Ch0 SG-DMA 出栈：N22 在片上 SRAM 构造 44B RNDIS + 14B Eth 新头，踢动 Ch0 零拷贝拼装 [SRAM 新头 + DDR 原 Payload] 聚合发往 USB，并累加 Client#12 统计。"
+      ]
+    }
+  };
+
+  const CURSOR_PCT = [8, 23, 43, 61, 74, 92];
+
+  function renderFields(containerId, fields, stepIdx) {
+    const el = document.getElementById(containerId);
+    const isReplace = stepIdx >= 4;
+    const isLookup = stepIdx === 0 || stepIdx === 1;
+    el.innerHTML = fields.map((f) => {
+      let cls = "fld";
+      if (f.dim) cls += " dim";
+      if (isLookup && f.key) cls += " key-hit";
+      if (isReplace && f.vNew) cls += " changed";
+      if (!f.key && !f.vNew && stepIdx === 0) cls += " dim";
+      let valHtml = `<span class="fld-v">${f.v}</span>`;
+      if (isReplace && f.vNew) {
+        valHtml = `<span class="fld-v"><span class="val-old">${f.v}</span><span class="val-new">${f.vNew}</span></span>`;
+      }
+      return `<div class="${cls}"><span class="fld-k">${f.k}</span>${valHtml}</div>`;
+    }).join("");
+  }
+
+  function render() {
+    const d = DATA[mode];
+    document.getElementById("eyebrowText").textContent = d.eyebrow;
+    document.getElementById("mainTitle").textContent = d.title;
+    document.getElementById("pktPathTag").textContent = d.pathTag;
+    document.getElementById("lookupTitle").textContent = d.lookupTitle;
+    document.getElementById("lookupBadge").textContent = d.lookupBadge;
+    document.getElementById("lookupDetail").textContent = d.lookupDetail;
+    document.getElementById("ddrDetail").textContent = d.ddrDetail;
+    document.getElementById("narrationText").textContent = d.steps[step];
+    document.getElementById("tlPhaseTag").textContent = `Step ${step + 1} / 6`;
+
+    // Mode tabs
+    document.querySelectorAll(".mode-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === mode);
+    });
+
+    // Step pills
+    document.querySelectorAll(".pill").forEach((p, idx) => {
+      p.className = "pill" + (idx === step ? ` active-${step + 1}` : "");
+    });
+
+    // N22 Tasks & IRQ state
+    const taskHi = document.getElementById("taskHi");
+    const taskLo = document.getElementById("taskLo");
+    const taskIrq = document.getElementById("taskIrq");
+    const hiSt = document.getElementById("taskHiState");
+    const loSt = document.getElementById("taskLoState");
+    const irqSt = document.getElementById("taskIrqState");
+    const irqChip = document.getElementById("irqChip");
+
+    taskHi.className = "task-box";
+    taskLo.className = "task-box";
+    taskIrq.className = "task-box";
+    irqChip.className = "status-chip";
+
+    if (step === 0 || step === 1) {
+      taskHi.classList.add("hi-active");
+      hiSt.className = "task-state state-run"; hiSt.textContent = "RUNNING";
+      loSt.className = "task-state state-wait"; loSt.textContent = "READY";
+      irqSt.className = "task-state"; irqSt.textContent = "IDLE";
+      irqChip.textContent = "IRQ：空闲";
+      document.getElementById("taskHiDesc").textContent = step === 0
+        ? (mode === "ul" ? "Phase 1：拆 RNDIS 聚合包 + 查片上 5 元组索引 => idx=42" : "Phase 1：收 DTD + 14-bit 端口反解 => idx=42, port_gen=2")
+        : "Phase 1：打包 8×12b idx 写入 Ch1 IDX_PACK[0..3]，置位 START 后主动挂起让出 CPU";
+    } else if (step === 2) {
+      taskLo.classList.add("lo-active");
+      hiSt.className = "task-state state-wait"; hiSt.textContent = "BLOCKED (等Ch1)";
+      loSt.className = "task-state state-lo"; loSt.textContent = "RUNNING!";
+      irqSt.className = "task-state"; irqSt.textContent = "ARMED";
+      irqChip.textContent = "IRQ：等待 CH1_DONE";
+      document.getElementById("taskHiDesc").textContent = "已让出 CPU，等待 Ch1 拉完 8×32B 表项后的中断唤醒";
+      document.getElementById("taskLoDesc").textContent = "正在执行低优任务：SDIO↔RNDIS 本地桥接 / 协议头预处理（DDR 延时 100% 隐藏！）";
+    } else if (step === 3) {
+      taskIrq.classList.add("irq-active");
+      hiSt.className = "task-state state-run"; hiSt.textContent = "WOKEN UP";
+      loSt.className = "task-state state-wait"; loSt.textContent = "PREEMPTED";
+      irqSt.className = "task-state state-irq"; irqSt.textContent = "CH1_DONE_IRQ!";
+      irqChip.className = "status-chip chip-irq";
+      irqChip.textContent = "⚡ CH1_DONE_IRQ 触发！";
+      document.getElementById("taskIrqDesc").textContent = "DMA Ch1 置 STATUS.DONE=1 触发中断 -> 抢占低优任务，恢复高优任务 Phase 2";
+    } else if (step === 4) {
+      taskHi.classList.add("hi-active");
+      hiSt.className = "task-state state-run"; hiSt.textContent = "RUNNING (Ph2)";
+      loSt.className = "task-state state-wait"; loSt.textContent = "READY";
+      irqSt.className = "task-state"; irqSt.textContent = "CLEARED";
+      irqChip.textContent = "IRQ：已响应清零";
+      document.getElementById("taskHiDesc").textContent = "Phase 2：1 周期直读 TCM Ping 表项，零停顿完成校验、包头改写与 FLT[42] 刷新";
+    } else {
+      taskHi.classList.add("hi-active");
+      taskIrq.classList.add("irq-active");
+      hiSt.className = "task-state state-run"; hiSt.textContent = "KICK CH0";
+      loSt.className = "task-state state-wait"; loSt.textContent = "READY";
+      irqSt.className = "task-state state-irq"; irqSt.textContent = "CH0_DONE_IRQ";
+      irqChip.className = "status-chip chip-irq";
+      irqChip.textContent = "⚡ CH0_DONE_IRQ 完成！";
+      document.getElementById("taskHiDesc").textContent = "构造目标外设协议头并踢动 Ch0 SG-DMA，随即转入下一批 Batch N+1";
+      document.getElementById("taskIrqDesc").textContent = "Ch0 SG-DMA 完成零拷贝发送 + 1.5 KB 每客户端硬件统计累加";
+    }
+
+    // SRAM / TCM / FLT highlights
+    document.getElementById("lookupCard").className = "sub-card" + (step === 0 ? " lit-teal" : "");
+    document.getElementById("tcmCard").className = "sub-card" + ((step >= 2 && step <= 4) ? " lit-purple" : "");
+    document.getElementById("fltCard").className = "sub-card" + (step === 4 ? " lit-teal" : "");
+    document.getElementById("fltDetail").textContent = step >= 4
+      ? "FLT[42] <= 0x04A3 (1 cyc 刷新完成!)"
+      : "FLT[42] = 0x04A2 (待 Phase 2 更新)";
+
+    const slotPing = document.getElementById("slotPing");
+    const pingTxt = document.getElementById("pingTxt");
+    slotPing.className = "tcm-slot";
+    if (step <= 1) { pingTxt.textContent = "待 Ch1 填充"; }
+    else if (step === 2) { slotPing.classList.add("filling"); pingTxt.textContent = "Ch1 写入中 (4/8)..."; }
+    else if (step === 3) { slotPing.classList.add("ready"); pingTxt.textContent = "8×32B 已到位 ✓"; }
+    else if (step === 4) { slotPing.classList.add("ready"); pingTxt.textContent = "N22 1-cyc 读取中"; }
+    else { pingTxt.textContent = "已消费，切 Pong"; }
+
+    // DMA Ch1 & Ch0 progress bars
+    const ch1Card = document.getElementById("ch1Card");
+    const ch1Bar = document.getElementById("ch1Bar");
+    const ch1Badge = document.getElementById("ch1Badge");
+    ch1Card.className = "sub-card";
+    ch1Bar.className = "dma-bar";
+    if (step === 0) { ch1Bar.style.width = "0%"; ch1Badge.textContent = "IDLE"; }
+    else if (step === 1) { ch1Card.classList.add("lit-purple"); ch1Bar.classList.add("ch1-run"); ch1Bar.style.width = "30%"; ch1Badge.textContent = "START!"; }
+    else if (step === 2) { ch1Card.classList.add("lit-purple"); ch1Bar.classList.add("ch1-run"); ch1Bar.style.width = "82%"; ch1Badge.textContent = "AXI Out=4 拉取中"; }
+    else if (step === 3) { ch1Card.classList.add("lit-teal"); ch1Bar.classList.add("ch1-done"); ch1Bar.style.width = "100%"; ch1Badge.textContent = "DONE -> IRQ"; }
+    else { ch1Bar.classList.add("ch1-done"); ch1Bar.style.width = "100%"; ch1Badge.textContent = "已就绪 (下批待命)"; }
+
+    const ch0Card = document.getElementById("ch0Card");
+    const ch0Bar = document.getElementById("ch0Bar");
+    const ch0Badge = document.getElementById("ch0Badge");
+    ch0Card.className = "sub-card";
+    ch0Bar.className = "dma-bar";
+    if (step < 5) {
+      ch0Bar.style.width = "0%"; ch0Badge.textContent = "IDLE";
+    } else {
+      ch0Card.classList.add("lit-amber"); ch0Bar.classList.add("ch0-run"); ch0Bar.style.width = "100%";
+      ch0Badge.textContent = "SG-DMA 零拷贝发出!";
+      dmaPkts += 1; dmaBytes += 1500;
+    }
+    document.getElementById("ddrStats").textContent = `Client#12: ${dmaPkts} pkts / ${(dmaBytes / 1024).toFixed(1)} KB`;
+
+    // Packet L2/IP/TCP fields
+    const l2List = step >= 5 ? d.l2After : d.l2Before;
+    const l2Row = document.getElementById("l2Row");
+    l2Row.innerHTML = l2List.map((f) =>
+      `<div class="fld${f.dim ? " dim" : ""}${f.changed ? " changed" : ""}"><span class="fld-k">${f.k}</span><span class="fld-v">${f.v}</span></div>`
+    ).join("") + `<div class="payload-box"><span>payload 1460 B（全程留在 DDR 原缓冲）</span><strong>${step === 5 ? "Ch0 SG-DMA 零拷贝拼装发出 ✓" : "零 memcpy"}</strong></div>`;
+
+    renderFields("ipRow", d.ipFields, step);
+    renderFields("tcpRow", d.tcpFields, step);
+
+    document.getElementById("ipCsumPill").textContent = step >= 4
+      ? `IPv4 校验和 (RFC 1624)：${d.ipCsumOld} → ${d.ipCsumNew}`
+      : `IPv4 校验和 (RFC 1624)：${d.ipCsumOld}`;
+    document.getElementById("tcpCsumPill").textContent = step >= 4
+      ? `TCP 校验和 (伪头+段)：${d.tcpCsumOld} → ${d.tcpCsumNew}`
+      : `TCP 校验和 (伪头+段)：${d.tcpCsumOld}`;
+
+    // Timeline segments & moving cursor
+    document.querySelectorAll(".tl-seg").forEach((seg) => {
+      const s = Number(seg.dataset.s);
+      seg.classList.toggle("on", s <= step);
+    });
+    const gridW = document.getElementById("tlGrid").clientWidth || 1000;
+    const labelW = window.innerWidth <= 680 ? 125 : 185;
+    const trackW = Math.max(100, gridW - labelW);
+    const cursorX = labelW + (trackW * CURSOR_PCT[step]) / 100;
+    document.getElementById("tlCursor").style.left = `${cursorX}px`;
+  }
+
+  function startTimer() {
+    clearInterval(timer);
+    if (!playing) return;
+    timer = setInterval(() => {
+      step = (step + 1) % 6;
+      render();
+    }, speedMs);
+  }
+
+  document.querySelectorAll(".mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      mode = btn.dataset.mode;
+      step = 0;
+      render();
+      startTimer();
+    });
+  });
+
+  document.querySelectorAll(".pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      step = Number(pill.dataset.step);
+      playing = false;
+      clearInterval(timer);
+      document.getElementById("btnPlay").textContent = "▶ 播放";
+      render();
+    });
+  });
+
+  document.getElementById("btnPlay").addEventListener("click", () => {
+    playing = !playing;
+    document.getElementById("btnPlay").textContent = playing ? "⏸ 暂停" : "▶ 播放";
+    if (playing) startTimer(); else clearInterval(timer);
+  });
+
+  document.getElementById("btnPrev").addEventListener("click", () => {
+    playing = false; clearInterval(timer);
+    document.getElementById("btnPlay").textContent = "▶ 播放";
+    step = (step + 5) % 6;
+    render();
+  });
+
+  document.getElementById("btnNext").addEventListener("click", () => {
+    playing = false; clearInterval(timer);
+    document.getElementById("btnPlay").textContent = "▶ 播放";
+    step = (step + 1) % 6;
+    render();
+  });
+
+  document.getElementById("btnReset").addEventListener("click", () => {
+    step = 0; playing = true;
+    document.getElementById("btnPlay").textContent = "⏸ 暂停";
+    render();
+    startTimer();
+  });
+
+  document.getElementById("speedSel").addEventListener("change", (e) => {
+    speedMs = Number(e.target.value);
+    if (playing) startTimer();
+  });
+
+  window.addEventListener("resize", render);
+  render();
+  startTimer();
+})();
+</script>
+</body>
+</html>
