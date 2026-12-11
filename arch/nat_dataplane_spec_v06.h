@@ -1,6 +1,6 @@
 /**
  * @file nat_dataplane_spec_v06.h
- * @brief U380 LTE Cat.4 MiFi — V0.6 Unified Data-Plane Relay + Dual Lightweight DMA Spec
+ * @brief U380 5G NR RedCap MiFi — V0.6 Unified Data-Plane Relay + Dual Lightweight DMA Spec
  *        (G1 Sign-Off Candidate: Fixes V05-01 ~ V05-04 + All 6 Non-Blockers)
  *
  * Key V0.6 Fixes:
