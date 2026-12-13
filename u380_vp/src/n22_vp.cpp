@@ -628,7 +628,8 @@ struct N22V093RingCtrl {
     uint32_t fw_static_fast_rejects;
     uint32_t fw_static_mask_hits;
     uint32_t fw_dma_err_count;
-    uint32_t rsvd[10];
+    uint32_t ul_pool_base;
+    uint32_t rsvd[9];
 
     N22RxDesc   ul_ring[V093_RX_RING_SIZE];
     N22RxDesc   dl_ring[V093_RX_RING_SIZE];
@@ -678,7 +679,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
     std::vector<bool>     pkt_done;
     sc_core::sc_time epoch;
 
-    /* Hardware-monitored active/idle accounting (via N22LocalBus DLM hook 0x15F0) */
+    /* Hardware-monitored active/idle & per-packet accounting (DLM hooks 0x15F0/0x15F4) */
     bool boot_done = false;
     bool is_active = false;
     sc_core::sc_time active_enter_ts;
@@ -687,17 +688,30 @@ struct FwBidiReplayHost : sc_core::sc_module {
     double active_enter_mmio_ns = 0.0;
     uint64_t active_enter_ilm = 0;
 
+    int cur_pkt_idx = -1;
+    sc_core::sc_time cur_pkt_ts;
+    uint64_t cur_pkt_ilm = 0;
+    double cur_pkt_dlm_ns = 0.0;
+    double cur_pkt_mmio_ns = 0.0;
+    double cur_pkt_dma_poll_ns = 0.0;
+
     double total_active_ns = 0.0;
     double total_active_dma_poll_ns = 0.0;
     double total_active_dlm_ns = 0.0;
     double total_active_mmio_ns = 0.0;
     uint64_t total_active_ilm = 0;
 
+    bool have_first_active = false;
+    double first_active_us = 0.0;
+    double last_active_exit_us = 0.0;
     bool have_first_start = false;
     double first_pkt_start_us = 0.0;
     double last_pkt_done_us = 0.0;
-    bool feeder_finished = false;
     bool abi_ok = false;
+    bool addr_err = false;
+
+    uint32_t max_ul_ddr_slot = 0U;
+    uint32_t min_dl_ddr_slot = 0xFFFFFFFFU;
 
     uint32_t fw_dl_preemptions = 0;
     uint32_t fw_dma2_pipelined = 0;
@@ -720,8 +734,23 @@ struct FwBidiReplayHost : sc_core::sc_module {
           pkt_dlm_cycles(bidi_ref.packets.size(), 0.0), pkt_mmio_cycles(bidi_ref.packets.size(), 0.0),
           pkt_dma_poll_cycles(bidi_ref.packets.size(), 0.0), pkt_cpu_busy_us(bidi_ref.packets.size(), 0.0),
           pkt_done(bidi_ref.packets.size(), false) {
-        SC_THREAD(feeder_thread);
+        SC_THREAD(boot_thread);
+        SC_THREAD(ul_feeder_thread);
+        SC_THREAD(dl_feeder_thread);
         SC_THREAD(reaper_thread);
+    }
+
+    void close_cur_pkt(sc_core::sc_time ts) {
+        if (cur_pkt_idx < 0 || size_t(cur_pkt_idx) >= bidi.packets.size()) return;
+        const size_t i = size_t(cur_pkt_idx);
+        if (ts > cur_pkt_ts) {
+            pkt_cpu_busy_us[i] += (ts - cur_pkt_ts).to_seconds() * 1e6;
+        }
+        pkt_ilm_fetches[i]     += uint32_t(stats.ilm_fetches - cur_pkt_ilm);
+        pkt_dlm_cycles[i]      += (stats.dlm_delay_ns - cur_pkt_dlm_ns) / period_ns;
+        pkt_mmio_cycles[i]     += (stats.mmio_delay_ns - cur_pkt_mmio_ns) / period_ns;
+        pkt_dma_poll_cycles[i] += (stats.dma_poll_ns - cur_pkt_dma_poll_ns) / period_ns;
+        cur_pkt_idx = -1;
     }
 
     void handle_active_flag(uint32_t flag, sc_core::sc_time ts) {
@@ -733,7 +762,12 @@ struct FwBidiReplayHost : sc_core::sc_module {
             active_enter_dlm_ns = stats.dlm_delay_ns;
             active_enter_mmio_ns = stats.mmio_delay_ns;
             active_enter_ilm = stats.ilm_fetches;
+            if (!have_first_active) {
+                first_active_us = (ts - epoch).to_seconds() * 1e6;
+                have_first_active = true;
+            }
         } else if (flag == 0U && is_active) {
+            close_cur_pkt(ts);
             is_active = false;
             if (ts > active_enter_ts) {
                 total_active_ns += (ts - active_enter_ts).to_seconds() * 1e9;
@@ -742,11 +776,13 @@ struct FwBidiReplayHost : sc_core::sc_module {
             total_active_dlm_ns += (stats.dlm_delay_ns - active_enter_dlm_ns);
             total_active_mmio_ns += (stats.mmio_delay_ns - active_enter_mmio_ns);
             total_active_ilm += (stats.ilm_fetches - active_enter_ilm);
+            last_active_exit_us = (ts - epoch).to_seconds() * 1e6;
         }
     }
 
     void handle_pkt_start(uint32_t pkt_idx, sc_core::sc_time ts) {
         if (!boot_done || pkt_idx >= bidi.packets.size()) return;
+        close_cur_pkt(ts);
         auto& p = bidi.packets[pkt_idx];
         const auto arr = epoch + sc_core::sc_time(double(p.arrival_us), sc_core::SC_US);
         p.start = ts;
@@ -755,9 +791,16 @@ struct FwBidiReplayHost : sc_core::sc_module {
             first_pkt_start_us = (ts - epoch).to_seconds() * 1e6;
             have_first_start = true;
         }
+        cur_pkt_idx         = int(pkt_idx);
+        cur_pkt_ts          = ts;
+        cur_pkt_ilm         = stats.ilm_fetches;
+        cur_pkt_dlm_ns      = stats.dlm_delay_ns;
+        cur_pkt_mmio_ns     = stats.mmio_delay_ns;
+        cur_pkt_dma_poll_ns = stats.dma_poll_ns;
     }
 
-    void feeder_thread() {
+    void boot_thread() {
+        static_assert(sizeof(N22V093RingCtrl) == 1536U, "N22V093RingCtrl must be 1536 B (0x1800..0x1E00)");
         static_assert(sizeof(N22V093RingCtrl) <= 0x800U, "N22V093RingCtrl overflows DLM 0x1800..0x2000");
         auto* ctrl = reinterpret_cast<volatile N22V093RingCtrl*>(dlm.raw_ptr() + 0x1800U);
         std::memset(dlm.raw_ptr() + 0x1800U, 0, sizeof(N22V093RingCtrl));
@@ -767,12 +810,13 @@ struct FwBidiReplayHost : sc_core::sc_module {
         /* Populate static configuration BEFORE Core0 signals ready */
         ctrl->wan_ip              = bidi.wan_ip;
         ctrl->dtd_depth           = bidi.timing.depth;
+        ctrl->ul_pool_base        = bidi.ul_pool_base();
         ctrl->dl_pool_base        = bidi.dl_pool_base();
         ctrl->static_rule_count   = uint32_t(bidi.static_rules.size());
         ctrl->static_rule_gen     = 1U;
         ctrl->inject_dma2_err_idx = (inject_dma2_err >= 0) ? uint32_t(inject_dma2_err) : 0xFFFFFFFFU;
 
-        /* Wire CellularDtdTlm directly to SRAM native ring counters */
+        /* Wire CellularDtdTlm directly to DLM native ring counters */
         bidi.dtd_pkt_idx_ptr = &ctrl->dtd_doorbell_pkt_idx;
         bidi.dtd_retired_ptr = &ctrl->dtd_retired_cnt;
 
@@ -797,54 +841,79 @@ struct FwBidiReplayHost : sc_core::sc_module {
         boot_done = true;
         epoch = sc_core::sc_time_stamp();
         std::cout << "[VP++ Bidi FW Boot] ready_at_us=" << (epoch.to_seconds() * 1e6)
-                  << " abi=BID3 boot_ilm_fetches=" << stats.ilm_fetches
+                  << " abi=BID3 ul_pool=0x" << std::hex << bidi.ul_pool_base()
+                  << " dl_pool=0x" << bidi.dl_pool_base() << std::dec
+                  << " boot_ilm_fetches=" << stats.ilm_fetches
                   << " boot_dlm_cycles=" << (stats.dlm_delay_ns / period_ns)
                   << " boot_mmio_cycles=" << (stats.mmio_delay_ns / period_ns) << "\n";
         PerfettoTracer::instance().add_instant(TraceLane::N22_CORE2, "FW_Bidi_V093_Start", "replay",
                                                epoch.to_seconds() * 1e9);
         fw_booted_ev.notify(sc_core::SC_ZERO_TIME);
+    }
 
-        /* Pure RX Hardware Feeder: zero arbitration, zero DTD credit checks, zero slot math */
+    /* Independent UL RX Hardware Feeder (never blocks DL when UL ring is full) */
+    void ul_feeder_thread() {
+        wait(fw_booted_ev);
+        if (!abi_ok) return;
+        auto* ctrl = reinterpret_cast<volatile N22V093RingCtrl*>(dlm.raw_ptr() + 0x1800U);
+
         for (size_t i = 0; i < bidi.packets.size(); ++i) {
             const auto& p = bidi.packets[i];
+            if (p.dir != 'U') continue;
             const auto arr = epoch + sc_core::sc_time(double(p.arrival_us), sc_core::SC_US);
             if (arr > sc_core::sc_time_stamp()) {
                 wait(arr - sc_core::sc_time_stamp());
             }
-            const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
-            if (p.dir == 'U') {
-                while ((ctrl->ul_prod - ctrl->ul_cons) >= V093_RX_RING_SIZE) {
-                    wait(sc_core::sc_time(20.0, sc_core::SC_NS));
-                }
-                const uint32_t slot = ctrl->ul_prod & V093_RX_RING_MASK;
-                std::memcpy(dlm.raw_ptr() + N22_USB_PING_OFFSET + slot * V093_RX_SLOT_BYTES,
-                            p.frame.data(), p.frame.size());
-                ctrl->ul_ring[slot].pkt_idx       = uint32_t(i);
-                ctrl->ul_ring[slot].frame_len     = uint32_t(p.frame.size());
-                ctrl->ul_ring[slot].arrival_us_lo = uint32_t(p.arrival_us);
-                ctrl->ul_ring[slot].now_tick      = now_tick;
-                ctrl->ul_prod = ctrl->ul_prod + 1U;
-            } else {
-                while ((ctrl->dl_prod - ctrl->dl_cons) >= V093_RX_RING_SIZE) {
-                    wait(sc_core::sc_time(20.0, sc_core::SC_NS));
-                }
-                const uint32_t slot = ctrl->dl_prod & V093_RX_RING_MASK;
-                std::memcpy(dlm.raw_ptr() + N22_USB_PONG_OFFSET + slot * V093_RX_SLOT_BYTES,
-                            p.frame.data(), p.frame.size());
-                ctrl->dl_ring[slot].pkt_idx       = uint32_t(i);
-                ctrl->dl_ring[slot].frame_len     = uint32_t(p.frame.size());
-                ctrl->dl_ring[slot].arrival_us_lo = uint32_t(p.arrival_us);
-                ctrl->dl_ring[slot].now_tick      = now_tick;
-                ctrl->dl_prod = ctrl->dl_prod + 1U;
+            while ((ctrl->ul_prod - ctrl->ul_cons) >= V093_RX_RING_SIZE) {
+                wait(sc_core::sc_time(20.0, sc_core::SC_NS));
             }
+            const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
+            const uint32_t slot = ctrl->ul_prod & V093_RX_RING_MASK;
+            std::memcpy(dlm.raw_ptr() + N22_USB_PING_OFFSET + slot * V093_RX_SLOT_BYTES,
+                        p.frame.data(), p.frame.size());
+            ctrl->ul_ring[slot].pkt_idx       = uint32_t(i);
+            ctrl->ul_ring[slot].frame_len     = uint32_t(p.frame.size());
+            ctrl->ul_ring[slot].arrival_us_lo = uint32_t(p.arrival_us);
+            ctrl->ul_ring[slot].now_tick      = now_tick;
+            ctrl->ul_prod = ctrl->ul_prod + 1U;
         }
-        feeder_finished = true;
+    }
+
+    /* Independent DL RX Hardware Feeder (never blocked by UL ring backpressure) */
+    void dl_feeder_thread() {
+        wait(fw_booted_ev);
+        if (!abi_ok) return;
+        auto* ctrl = reinterpret_cast<volatile N22V093RingCtrl*>(dlm.raw_ptr() + 0x1800U);
+
+        for (size_t i = 0; i < bidi.packets.size(); ++i) {
+            const auto& p = bidi.packets[i];
+            if (p.dir != 'D') continue;
+            const auto arr = epoch + sc_core::sc_time(double(p.arrival_us), sc_core::SC_US);
+            if (arr > sc_core::sc_time_stamp()) {
+                wait(arr - sc_core::sc_time_stamp());
+            }
+            while ((ctrl->dl_prod - ctrl->dl_cons) >= V093_RX_RING_SIZE) {
+                wait(sc_core::sc_time(20.0, sc_core::SC_NS));
+            }
+            const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
+            const uint32_t slot = ctrl->dl_prod & V093_RX_RING_MASK;
+            std::memcpy(dlm.raw_ptr() + N22_USB_PONG_OFFSET + slot * V093_RX_SLOT_BYTES,
+                        p.frame.data(), p.frame.size());
+            ctrl->dl_ring[slot].pkt_idx       = uint32_t(i);
+            ctrl->dl_ring[slot].frame_len     = uint32_t(p.frame.size());
+            ctrl->dl_ring[slot].arrival_us_lo = uint32_t(p.arrival_us);
+            ctrl->dl_ring[slot].now_tick      = now_tick;
+            ctrl->dl_prod = ctrl->dl_prod + 1U;
+        }
     }
 
     void reaper_thread() {
         wait(fw_booted_ev);
         if (!abi_ok) return;
         auto* ctrl = reinterpret_cast<volatile N22V093RingCtrl*>(dlm.raw_ptr() + 0x1800U);
+        const uint32_t ul_base = bidi.ul_pool_base();
+        const uint32_t dl_base = bidi.dl_pool_base();
+        const uint32_t dl_end  = dl_base + bidi.dl_pool_bytes();
 
         while (bidi.completed < bidi.packets.size()) {
             if (ctrl->comp_prod == ctrl->comp_cons) {
@@ -875,6 +944,28 @@ struct FwBidiReplayHost : sc_core::sc_module {
                     pkt_dma1[pkt_idx]       = d1k;
                     pkt_done[pkt_idx]       = true;
                     ++bidi.completed;
+
+                    if (out_len > 0U && act != 7U) {
+                        if (!is_dl) {
+                            if (ddr_slot < ul_base || ddr_slot >= dl_base ||
+                                ((ddr_slot - ul_base) % V093_RX_SLOT_BYTES) != 0U) {
+                                std::cerr << "[VP++ Bidi FW AddrCheck] UL ddr_slot=0x" << std::hex << ddr_slot
+                                          << " out of expected [0x" << ul_base << ", 0x" << dl_base << ")\n" << std::dec;
+                                addr_err = true;
+                            } else if (ddr_slot > max_ul_ddr_slot) {
+                                max_ul_ddr_slot = ddr_slot;
+                            }
+                        } else {
+                            if (ddr_slot < dl_base || ddr_slot >= dl_end ||
+                                ((ddr_slot - dl_base) % V093_RX_SLOT_BYTES) != 0U) {
+                                std::cerr << "[VP++ Bidi FW AddrCheck] DL ddr_slot=0x" << std::hex << ddr_slot
+                                          << " out of expected [0x" << dl_base << ", 0x" << dl_end << ")\n" << std::dec;
+                                addr_err = true;
+                            } else if (ddr_slot < min_dl_ddr_slot) {
+                                min_dl_ddr_slot = ddr_slot;
+                            }
+                        }
+                    }
 
                     if (is_dl) {
                         if (out_len > 0U && ddr_slot >= HYPERRAM_BASE &&
@@ -960,7 +1051,6 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
         << std::fixed << std::setprecision(6);
     const auto us = [](sc_core::sc_time tm) { return tm.to_seconds() * 1e6; };
     constexpr char digits[] = "0123456789abcdef";
-    const double avg_busy_us = bidi.completed ? (host.total_active_ns * 1e-3 / double(bidi.completed)) : 0.0;
     for (size_t i = 0; i < bidi.packets.size(); ++i) {
         const auto& p = bidi.packets[i];
         const bool ok = host.pkt_done[i];
@@ -972,22 +1062,24 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
             << (p.overflow_hit ? 1 : 0) << '\t';
         for (uint8_t b : p.out_l3) out << digits[b >> 4] << digits[b & 15];
         out << '\t' << host.pkt_instret[i] << '\t' << host.pkt_cycles[i]
-            << '\t' << host.pkt_dma1[i] << '\t' << 0
-            << '\t' << 0.0 << '\t' << 0.0
-            << '\t' << 0.0 << '\t' << avg_busy_us << '\n';
+            << '\t' << host.pkt_dma1[i] << '\t' << host.pkt_ilm_fetches[i]
+            << '\t' << host.pkt_dlm_cycles[i] << '\t' << host.pkt_mmio_cycles[i]
+            << '\t' << host.pkt_dma_poll_cycles[i] << '\t' << host.pkt_cpu_busy_us[i] << '\n';
     }
     PerfettoTracer::instance().dump_json(trace);
 
     const double cpu_busy_us = host.total_active_ns * 1e-3;
     const double dma_poll_us = host.total_active_dma_poll_ns * 1e-3;
     const double compute_us  = (cpu_busy_us > dma_poll_us) ? (cpu_busy_us - dma_poll_us) : 0.0;
-    const double span_us = (host.last_pkt_done_us > host.first_pkt_start_us)
-                               ? (host.last_pkt_done_us - host.first_pkt_start_us)
-                               : 1e-6;
-    const double idle_us = (span_us > cpu_busy_us) ? (span_us - cpu_busy_us) : 0.0;
+    const double win_start_us = host.have_first_active
+                                    ? std::min(host.first_active_us, host.first_pkt_start_us)
+                                    : host.first_pkt_start_us;
+    const double win_end_us   = std::max(host.last_pkt_done_us, host.last_active_exit_us);
+    const double span_us      = (win_end_us > win_start_us) ? (win_end_us - win_start_us) : 1e-6;
+    const double idle_us      = (span_us > cpu_busy_us) ? (span_us - cpu_busy_us) : 0.0;
     const double cpu_util_pct = std::min(100.0, (cpu_busy_us / span_us) * 100.0);
     const double cpu_headroom_pct = std::max(0.0, 100.0 - cpu_util_pct);
-    const bool all_done = (bidi.completed == bidi.packets.size()) && (bidi.ul_submitted == bidi.ul_retired);
+    const bool all_done = !host.addr_err && (bidi.completed == bidi.packets.size()) && (bidi.ul_submitted == bidi.ul_retired);
     std::cout << "[VP++ Bidi FW Replay] " << (finished && all_done ? "halt status=0" : "FAILED/INCOMPLETE")
               << " completed=" << bidi.completed << "/" << bidi.packets.size()
               << " dtd_events=" << bidi.dtd_events
@@ -1004,6 +1096,8 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
               << " dma2_pipelined=" << host.fw_dma2_pipelined
               << " static_fast_rejects=" << host.fw_static_fast_rejects
               << " static_mask_hits=" << host.fw_static_mask_hits
+              << " max_ul_ddr_slot=0x" << std::hex << host.max_ul_ddr_slot
+              << " min_dl_ddr_slot=0x" << (host.min_dl_ddr_slot == 0xFFFFFFFFU ? 0U : host.min_dl_ddr_slot) << std::dec
               << " total_fetched=" << instructions.fetched
               << " total_minstret=" << cpu.csrs.instret.reg.val
               << " elapsed=" << sc_core::sc_time_stamp() << "\n";

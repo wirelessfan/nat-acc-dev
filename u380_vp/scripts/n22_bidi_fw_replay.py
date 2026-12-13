@@ -139,6 +139,26 @@ def build_depth65_scenario():
     return flows, [], packets, expected
 
 
+def build_ul_burst_dl_unblocked_scenario(ul_burst: int = 32):
+    """P1-4 regression: 32 UL burst packets at t=0 (saturating the 8-slot UL ring under DTD=30us/depth=1)
+    plus a DL packet arriving at t=1us. Independent UL/DL feeder threads must deliver DL immediately."""
+    flows = [(i, i & 3, f"192.168.1.{10 + i}", 50000 + i, f"198.51.100.{10 + i}", 443, 6) for i in range(16)]
+    packets = []
+    expected = []
+    for k in range(ul_burst):
+        idx, gen, lip, lp, rip, rp, _ = flows[k % 16]
+        wp = encode_wan_port(idx, gen)
+        l3 = tcp_packet(lip, lp, rip, rp, f"UB{k:02d}".encode() + b"U" * 196)
+        packets.append(("U", 0, eth_frame(l3)))
+        expected.append(("U", None, expected_snat(l3, WAN_IP, wp)))
+    idx, gen, lip, lp, rip, rp, _ = flows[0]
+    wp = encode_wan_port(idx, gen)
+    dl_l3 = tcp_packet(rip, rp, WAN_IP, wp, b"DL_PRIO" + b"D" * 193)
+    packets.append(("D", 1, dl_l3))
+    expected.append(("D", None, expected_dnat(dl_l3, lip, lp)))
+    return flows, [], packets, expected
+
+
 def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480, static_rule_count: int = 0):
     """5G NR RedCap bidirectional peak: DL 220 Mbps + UL 110 Mbps = 330 Mbps (2:1 DL:UL, 16 flows)."""
     if pkt_bytes < 40:
@@ -232,7 +252,8 @@ def run_once(
         r"dtd_events=(\d+)\s+n45_events=(\d+)\s+dl_preemptions=(\d+)\s+"
         r"cpu_busy_us=([0-9.]+)\s+compute_us=([0-9.]+)\s+dma_poll_us=([0-9.]+)\s+idle_us=([0-9.]+)\s+"
         r"span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)\s+"
-        r"dma2_pipelined=(\d+)\s+static_fast_rejects=(\d+)\s+static_mask_hits=(\d+)",
+        r"dma2_pipelined=(\d+)\s+static_fast_rejects=(\d+)\s+static_mask_hits=(\d+)\s+"
+        r"max_ul_ddr_slot=(0x[0-9a-fA-F]+)\s+min_dl_ddr_slot=(0x[0-9a-fA-F]+)",
         proc.stdout,
     )
     if not m_summary:
@@ -250,6 +271,8 @@ def run_once(
     dma2_pipelined = int(m_summary.group(11))
     static_fast_rejects = int(m_summary.group(12))
     static_mask_hits = int(m_summary.group(13))
+    max_ul_ddr_slot = int(m_summary.group(14), 16)
+    min_dl_ddr_slot = int(m_summary.group(15), 16)
 
     raw_tsv = res_path.read_bytes()
     tsv_sha256 = hashlib.sha256(raw_tsv).hexdigest()
@@ -397,6 +420,8 @@ def run_once(
         "dma2_pipelined": dma2_pipelined,
         "static_fast_rejects": static_fast_rejects,
         "static_mask_hits": static_mask_hits,
+        "max_ul_ddr_slot": f"0x{max_ul_ddr_slot:08x}",
+        "min_dl_ddr_slot": f"0x{min_dl_ddr_slot:08x}",
         "mean_total_cycles_per_pkt": round((cpu_busy_us * n22_mhz) / max(len(expected), 1), 1),
         "tsv_sha256": tsv_sha256,
     }
@@ -468,12 +493,31 @@ def main() -> int:
             raise RuntimeError(f"Contention check FAILED: expected DL preemption & queueing under DTD=15us/d1, got {r_slow}")
         if r_deep["dtd_events"] != 66 or r_deep["n45_events"] != 66:
             raise RuntimeError(f"Depth-65 check FAILED: expected 66 UL events (reaching slot 64), got {r_deep}")
-        out = {"dtd3_d2": r_fast, "dtd15_d1": r_slow, "dtd3_d65_slot64": r_deep}
+        if r_deep["max_ul_ddr_slot"] != "0x40120000" or r_deep["min_dl_ddr_slot"] != "0x40120800":
+            raise RuntimeError(
+                f"Depth-65 address boundary check FAILED: expected UL slot64=0x40120000 / DL slot0=0x40120800, "
+                f"got UL={r_deep['max_ul_ddr_slot']} DL={r_deep['min_dl_ddr_slot']}"
+            )
+        b_flows, b_rules, b_pkts, b_exp = build_ul_burst_dl_unblocked_scenario(32)
+        r_burst = run_once(vp, elf, folder, b_flows, b_rules, b_pkts, b_exp,
+                           args.n22_mhz, 30.0, 1, args.sim_us, "ul_burst32_dl_unblocked")
+        if r_burst["dl_p99_us"] >= 30.0 or r_burst["dl_preemptions"] == 0:
+            raise RuntimeError(
+                f"UL-burst DL-unblocked check FAILED: DL was blocked by full UL ring "
+                f"(dl_p99_us={r_burst['dl_p99_us']}, dl_preemptions={r_burst['dl_preemptions']})"
+            )
+        out = {
+            "dtd3_d2": r_fast,
+            "dtd15_d1": r_slow,
+            "dtd3_d65_slot64": r_deep,
+            "ul_burst32_dl_unblocked": r_burst,
+        }
         (folder / "report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
         print(json.dumps(out, indent=2))
         print(
             f"PASS [N22 Bidi FW contention/{args.opt}] dtd15_d1 max_queue={r_slow['max_queue_us']}us "
-            f"dl_preemptions={r_slow['dl_preemptions']} d65_slot64_verified=66UL+10DL!"
+            f"dl_preemptions={r_slow['dl_preemptions']} d65_slot64={r_deep['max_ul_ddr_slot']}/{r_deep['min_dl_ddr_slot']} "
+            f"ul_burst32_dl_p99={r_burst['dl_p99_us']}us!"
         )
         return 0
 
@@ -540,7 +584,7 @@ def main() -> int:
     freqs = [200.0, 225.0, 250.0]
     results = []
     for sz in sizes:
-        flows, static_rules, packets, expected = build_redcap_330_sized(sz, args.packets)
+        flows, static_rules, packets, expected = build_redcap_330_sized(sz, args.packets, args.static_rules)
         target_pps = 330e6 / (sz * 8.0)
         for mhz in freqs:
             rep = run_once(
@@ -550,6 +594,7 @@ def main() -> int:
             )
             budget_cyc = (mhz * 1e6) / target_pps
             rep["pkt_bytes"] = sz
+            rep["static_rules"] = args.static_rules
             rep["target_pps"] = round(target_pps, 1)
             rep["budget_cycles_per_pkt"] = round(budget_cyc, 1)
             rep["sustains_330mbps"] = bool(
@@ -560,7 +605,7 @@ def main() -> int:
             )
             results.append(rep)
             print(
-                f"  [{sz:4d}B @ {mhz:3.0f}MHz] out={rep['total_mbps']:6.2f} Mbps "
+                f"  [{sz:4d}B @ {mhz:3.0f}MHz s={args.static_rules:2d}] out={rep['total_mbps']:6.2f} Mbps "
                 f"(UL={rep['ul_mbps']:6.2f} DL={rep['dl_mbps']:6.2f}) | "
                 f"cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f}/{budget_cyc:6.1f} | "
                 f"util={rep['cpu_util_pct']:5.1f}% headroom={rep['cpu_headroom_pct']:5.1f}% | "

@@ -58,6 +58,7 @@ struct BidiReplay {
     sc_core::sc_event dtd_done;
 
     /* Non-overlapping HyperRAM packet pool partitioning for UL and DL */
+    uint32_t ul_pool_base()  const { return DDR_PKT_POOL_BASE; }
     uint32_t ul_pool_bytes() const { return uint32_t(timing.depth) * slot_bytes; }
     uint32_t dl_pool_base()  const { return DDR_PKT_POOL_BASE + ul_pool_bytes(); }
     uint32_t dl_pool_bytes() const { return dl_slots * slot_bytes; }

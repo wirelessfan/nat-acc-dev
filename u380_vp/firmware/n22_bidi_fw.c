@@ -66,7 +66,7 @@ void *memset(void *dst, int v, size_t n) {
 #define DLM_RING_CTRL_ADDR      (N22_DLM_BASE + 0x1800U)     /* V0.9.3 Native Ring Control Block (1-cycle DLM) */
 
 #define DDR_NAT_HOT_BASE        0x40000000U
-#define DDR_PKT_POOL_BASE       0x40080000U
+#define DDR_PKT_POOL_DEFAULT    0x40100000U /* Fallback if ctrl->ul_pool_base == 0 */
 
 #define DMA1_NAT_MMIO_BASE      0x50000000U
 #define DMA2_SG_MMIO_BASE       0x50010000U
@@ -144,16 +144,17 @@ typedef struct {
     volatile uint32_t fw_static_fast_rejects;/* 0x4C */
     volatile uint32_t fw_static_mask_hits;   /* 0x50 */
     volatile uint32_t fw_dma_err_count;      /* 0x54 */
-    volatile uint32_t rsvd[10];              /* 0x58..0x7F (pad header to 128 B) */
+    volatile uint32_t ul_pool_base;          /* 0x58: UL HyperRAM pool base (0x40100000) */
+    volatile uint32_t rsvd[9];               /* 0x5C..0x7F (pad header to 128 B) */
 
     volatile n22_rx_desc_t   ul_ring[RX_RING_SIZE];
     volatile n22_rx_desc_t   dl_ring[RX_RING_SIZE];
     volatile n22_comp_desc_t comp_ring[COMP_RING_SIZE];
 } n22_v093_ring_ctrl_t;
 
-/* DLM-Resident Static Rule Fast-Reject Cache (144 B at 0x1000_1600) */
+/* DLM-Resident Static Rule Fast-Reject Cache (168 B at 0x1000_1600, 256-bit port bitmask) */
 typedef struct {
-    uint32_t          port_mask[2];
+    uint32_t          port_mask[8];
     uint32_t          valid_count;
     uint32_t          synced_gen;
     nat_static_rule_t rules[NAT_MAX_STATIC_RULES];
@@ -207,7 +208,7 @@ static inline void put32(uint8_t *p, uint32_t v) {
 }
 
 static inline uint32_t static_port_bit(uint16_t port) {
-    return ((uint32_t)port ^ ((uint32_t)port >> 6)) & 63U;
+    return ((uint32_t)port ^ ((uint32_t)port >> 8)) & 255U;
 }
 
 static void sync_static_fast_cache(nat_static_fast_cache_t *sc,
@@ -215,24 +216,21 @@ static void sync_static_fast_cache(nat_static_fast_cache_t *sc,
     if (count > NAT_MAX_STATIC_RULES) count = NAT_MAX_STATIC_RULES;
     const volatile nat_static_rule_t *sram_rules =
         (const volatile nat_static_rule_t *)SRAM_STATIC_ADDR;
-    uint32_t mask0 = 0U, mask1 = 0U;
+    for (uint32_t w = 0U; w < 8U; ++w) sc->port_mask[w] = 0U;
     uint32_t valid = 0U;
     for (uint32_t i = 0U; i < count; ++i) {
         nat_static_rule_t r = sram_rules[i];
         if (r.flags & 1U) {
             sc->rules[valid++] = r;
             uint32_t b = static_port_bit(r.wan_port);
-            if (b < 32U) mask0 |= (1U << b);
-            else mask1 |= (1U << (b - 32U));
+            sc->port_mask[b >> 5] |= (1U << (b & 31U));
         }
     }
-    sc->port_mask[0] = mask0;
-    sc->port_mask[1] = mask1;
     sc->valid_count = valid;
     sc->synced_gen  = gen;
 }
 
-static inline uint32_t hash_feed(uint32_t v, uint32_t nbytes, uint32_t s) {
+static inline __attribute__((always_inline)) uint32_t hash_feed(uint32_t v, uint32_t nbytes, uint32_t s) {
     for (int i = (int)nbytes - 1; i >= 0; --i) {
         s = (s ^ ((v >> (8 * i)) & 0xFFU)) * 16777619U;
     }
@@ -753,10 +751,14 @@ int main(void) {
     /* Sync initial static rules into DLM fast-reject cache */
     sync_static_fast_cache(static_cache, ctrl->static_rule_count, ctrl->static_rule_gen);
 
+    _Static_assert(sizeof(nat_static_fast_cache_t) <= 0x200U, "Static cache overflows DLM 0x1600..0x1800");
+    _Static_assert(sizeof(n22_v093_ring_ctrl_t) == 1536U, "RingCtrl size must stay 1536 B (0x1800..0x1E00)");
     uint32_t wan_ip       = ctrl->wan_ip;
     uint32_t dtd_depth    = ctrl->dtd_depth;
+    uint32_t ul_pool_base = ctrl->ul_pool_base;
     uint32_t dl_pool_base = ctrl->dl_pool_base;
     if (dtd_depth == 0U) dtd_depth = 2U;
+    if (ul_pool_base == 0U) ul_pool_base = DDR_PKT_POOL_DEFAULT;
 
     uint32_t ul_read_idx  = 0U;
     uint32_t dl_read_idx  = 0U;
@@ -875,7 +877,7 @@ int main(void) {
             if (!pick_dl) {
                 ddr_slot = (pkt_idx == ctrl->inject_dma2_err_idx)
                     ? 0xFFFF0000U
-                    : (DDR_PKT_POOL_BASE + (ul_submitted % dtd_depth) * RX_SLOT_BYTES);
+                    : (ul_pool_base + (ul_submitted % dtd_depth) * RX_SLOT_BYTES);
                 ul_submitted++;
                 ctrl->fw_ul_submitted = ul_submitted;
             } else {
