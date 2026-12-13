@@ -1,4 +1,10 @@
 """Reproduce the UL queue, N22 scheduling and saturation comparison."""
+import sys
+from pathlib import Path as _Path
+_U380_ROOT = _Path(__file__).resolve().parent.parent
+for _sub in ("tools", "scripts"):
+    if str(_U380_ROOT / _sub) not in sys.path:
+        sys.path.insert(0, str(_U380_ROOT / _sub))
 import csv
 import json
 from pathlib import Path

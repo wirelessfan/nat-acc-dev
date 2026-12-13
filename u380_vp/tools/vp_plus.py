@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_vp import BUILD
 
 REVISION = "89f0c8e2d34b060229514e9f36d441ced1f35774"

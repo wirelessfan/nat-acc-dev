@@ -1,4 +1,10 @@
 """Boot a bare-metal N22 ELF with VP++ or run the V0.8.1 boot regression."""
+import sys
+from pathlib import Path as _Path
+_U380_ROOT = _Path(__file__).resolve().parent.parent
+for _sub in ("tools", "scripts"):
+    if str(_U380_ROOT / _sub) not in sys.path:
+        sys.path.insert(0, str(_U380_ROOT / _sub))
 import argparse
 import json
 import math

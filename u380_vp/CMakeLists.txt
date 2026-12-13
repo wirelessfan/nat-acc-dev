@@ -21,8 +21,8 @@ add_executable(u380_vp
 
 target_include_directories(u380_vp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/models
-    ${CMAKE_CURRENT_SOURCE_DIR}/cores
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/models
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/cores
 )
 
 target_compile_options(u380_vp PRIVATE -Wall -Wextra)
@@ -78,7 +78,7 @@ if(VPPP_SRC)
         target_link_libraries(n22_iss PUBLIC "${BOOST_ROOT}/lib/libboost_iostreams-mt.a")
         target_compile_definitions(n22_iss PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN __always_inline=inline)
         target_compile_options(n22_iss PRIVATE -Wa,-mbig-obj -O1)
-        target_link_options(u380_vp PRIVATE "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/vp_mingw.ld")
+        target_link_options(u380_vp PRIVATE "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/tools/vp_mingw.ld")
     else()
         find_package(Boost REQUIRED COMPONENTS iostreams)
         target_link_libraries(n22_iss PUBLIC Boost::iostreams)

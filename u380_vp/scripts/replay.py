@@ -1,4 +1,10 @@
 """NATACC V0.7. Build, replay Ethernet packets, verify DTD output and report timing."""
+import sys
+from pathlib import Path as _Path
+_U380_ROOT = _Path(__file__).resolve().parent.parent
+for _sub in ("tools", "scripts"):
+    if str(_U380_ROOT / _sub) not in sys.path:
+        sys.path.insert(0, str(_U380_ROOT / _sub))
 import argparse
 from collections import Counter
 import csv

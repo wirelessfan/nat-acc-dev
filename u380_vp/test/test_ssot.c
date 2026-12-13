@@ -1,0 +1,100 @@
+#include "nat_dataplane_spec_v06_3.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    /* 1. Exhaustive 32,768 / 32,768 bijective WAN port round-trip test (8192 flows x 4 port_gen) */
+    static uint8_t seen[NAT_WAN_PORT_SPAN];
+    memset(seen, 0, sizeof(seen));
+
+    for (uint32_t idx = 0; idx < NAT_MAX_FLOWS; idx++) {
+        for (uint32_t gen = 0; gen < 4U; gen++) {
+            uint16_t wp = nat_encode_wan_port((uint16_t)idx, (uint8_t)gen);
+            assert(wp >= NAT_WAN_PORT_BASE);
+            uint32_t off = (uint32_t)(wp - NAT_WAN_PORT_BASE);
+            assert(off < NAT_WAN_PORT_SPAN);
+            assert(seen[off] == 0U);
+            seen[off] = 1U;
+
+            uint16_t dec_idx = 0;
+            uint8_t dec_gen = 0;
+            assert(nat_decode_wan_port(wp, &dec_idx, &dec_gen) == 0);
+            assert(dec_idx == idx);
+            assert(dec_gen == gen);
+        }
+    }
+    uint16_t o_idx = 0; uint8_t o_gen = 0;
+    assert(nat_decode_wan_port(32767U, &o_idx, &o_gen) == -1);
+
+    /* 2. [MAJOR-3] Test 2-Choice UL hash slot pack/unpack + OVERFLOW bit */
+    ul_hash_slot_t sl = nat_ul_slot_pack(0xBEEFU, 8191U, UL_SLOT_FLAG_VALID | UL_SLOT_FLAG_OVERFLOW);
+    assert(nat_ul_slot_is_valid(sl));
+    assert(nat_ul_slot_has_overflow(sl));
+    assert(nat_ul_slot_tag(sl) == 0xBEEFU);
+    assert(nat_ul_slot_idx(sl) == 8191U);
+
+    ul_hash_slot_t sl2 = nat_ul_slot_pack(0x1234U, 0U, UL_SLOT_FLAG_VALID);
+    assert(nat_ul_slot_is_valid(sl2) && !nat_ul_slot_has_overflow(sl2));
+    assert(nat_ul_slot_tag(sl2) == 0x1234U && nat_ul_slot_idx(sl2) == 0U);
+
+    /* 3. [P0] Verify exact SoA cache sizes for 8x4, 16x4, and 32x4 (must fit DLM 0x0200..0x1FFF) */
+    nat_sw_elephant_cache_t cache;
+    nat_sw_cache_inv_ctrl_t inv;
+    memset(&cache, 0, sizeof(cache));
+    memset(&inv, 0, sizeof(inv));
+
+    assert((0x0200U + sizeof(cache)) <= 0x2000U);
+#if (NAT_SW_ELEPHANT_SETS == 8U) && (NAT_SW_ELEPHANT_WAYS == 4U)
+    assert(sizeof(cache) == 1248U);
+#elif (NAT_SW_ELEPHANT_SETS == 16U) && (NAT_SW_ELEPHANT_WAYS == 4U)
+    assert(sizeof(cache) == 2496U);
+#elif (NAT_SW_ELEPHANT_SETS == 32U) && (NAT_SW_ELEPHANT_WAYS == 4U)
+    assert(sizeof(cache) == 4992U);
+#endif
+
+    /* 4. Dual Admission + 1-bit Clock eviction */
+    assert(nat_sw_cache_should_promote(5, 10, 10, 64) == 0);
+    assert(nat_sw_cache_should_promote(2, 0, 10, 1500) == 1);
+    assert(nat_sw_cache_should_promote(1, 0, 10, 1500) == 0);
+    assert(nat_sw_cache_should_promote(1, 9, 10, 1500) == 1);
+    assert(nat_sw_cache_should_promote(1, 5, 10, 1500) == 0);
+
+    uint16_t stride = NAT_SW_ELEPHANT_SETS;
+    for (uint16_t i = 0; i < 4U; i++) {
+        uint16_t id = (uint16_t)(i * stride);
+        nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(50000U + id)};
+        nat_sw_cache_insert(&cache, &inv, id, inv.set_inv_gen[0], &e);
+    }
+    cache.ref_mask[0] = 0;
+    cache.clock_hand[0] = 0;
+    assert(nat_sw_cache_lookup(&cache, &inv, 0)->lan_port == 50000U);
+
+    uint16_t id4 = (uint16_t)(4U * stride);
+    nat_hot_entry_t e4 = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(50000U + id4)};
+    nat_sw_cache_insert(&cache, &inv, id4, inv.set_inv_gen[0], &e4);
+    assert(nat_sw_cache_lookup(&cache, &inv, 0) != NULL);         /* Way 0 survived (second chance) */
+    assert(nat_sw_cache_lookup(&cache, &inv, stride) == NULL);    /* Way 1 evicted */
+    assert(nat_sw_cache_lookup(&cache, &inv, id4)->lan_port == (uint16_t)(50000U + id4));
+
+    /* 5. [MAJOR-1] In-place Core0 mutation (e.g., flags/pdn_id/client_gen update) MUST invalidate */
+    nat_core0_invalidate_set(&inv, 0U);
+    assert(nat_sw_cache_lookup(&cache, &inv, 0U) == NULL);
+    /* Re-fetch updated entry with new pdn_id & client_gen */
+    nat_hot_entry_t e0_upd = {
+        .flags = (uint8_t)(NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED | (1U << NAT_FLAG_PDN_ID_SHIFT)),
+        .client_gen = 2U,
+        .lan_port = 50000U
+    };
+    nat_sw_cache_insert(&cache, &inv, 0U, inv.set_inv_gen[0], &e0_upd);
+    const nat_hot_entry_t *chk = nat_sw_cache_lookup(&cache, &inv, 0U);
+    assert(chk != NULL && chk->client_gen == 2U && ((chk->flags & NAT_FLAG_PDN_ID_MASK) >> NAT_FLAG_PDN_ID_SHIFT) == 1U);
+
+    /* Stale gen_snapshot during in-flight DMA1 must be rejected */
+    nat_sw_cache_insert(&cache, &inv, 0U, inv.set_inv_gen[0] - 1U, &e4);
+    assert(nat_sw_cache_lookup(&cache, &inv, 0U)->client_gen == 2U);
+
+    printf("V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(%ux%u=%zu B <= 7680 B DLM) OK!\n",
+           NAT_SW_ELEPHANT_SETS, NAT_SW_ELEPHANT_WAYS, sizeof(cache));
+    return 0;
+}

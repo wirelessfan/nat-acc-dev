@@ -1,4 +1,10 @@
 """V0.9 Real RV32EMAC N22 C Firmware Packet Replay inside JKU RISC-V VP++ (S1+SW Cache+DMA1+S3+DMA2+DTD)."""
+import sys
+from pathlib import Path as _Path
+_U380_ROOT = _Path(__file__).resolve().parent.parent
+for _sub in ("tools", "scripts"):
+    if str(_U380_ROOT / _sub) not in sys.path:
+        sys.path.insert(0, str(_U380_ROOT / _sub))
 import argparse
 import json
 import subprocess

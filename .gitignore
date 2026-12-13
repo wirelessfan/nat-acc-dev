@@ -1,3 +1,6 @@
 from_gemini/
 /u380_vp/build/
 /u380_vp/__pycache__/
+
+__pycache__/
+*.pyc

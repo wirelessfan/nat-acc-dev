@@ -3,10 +3,11 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 from tempfile import TemporaryDirectory
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 PACKAGE = "mingw-w64-ucrt-x86_64-systemc-3.0.2-1-any.pkg.tar.zst"
 SHA256 = "10fba992691edd753c22e66f42ed113ece7d4a2b7d4b8778107d5b3913571e52"
@@ -80,6 +81,7 @@ def build(with_vpp=False):
     flags = windows_systemc() if os.name == "nt" else []
     binary = BUILD / ("vp-n22" if with_vpp else "vp")
     if with_vpp:
+        sys.path.insert(0, str(ROOT / 'tools'))
         from vp_plus import prepare
         flags.extend(["-DCMAKE_CXX_STANDARD=20", f"-DVPPP_SRC={prepare()}"])
     subprocess.run(["cmake", "-S", ROOT, "-B", binary, "-DCMAKE_BUILD_TYPE=Release", *flags],
