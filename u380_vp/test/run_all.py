@@ -67,7 +67,7 @@ def main() -> int:
              [py, str(ROOT / "scripts" / "n22_elf.py")])
 
     run_step("7/8 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative False-Success Test, V0.9.1)",
-             [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "smoke", "--opt", "O2", "--check-negative"])
+             [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "smoke", "--opt", "O2", "--check-negative", "--check-dma-err"])
 
     run_step("8/8 VP++ Real RV32EMAC FW 16-Flow Interleaved (-O2 & -Os, 160 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "O2"])

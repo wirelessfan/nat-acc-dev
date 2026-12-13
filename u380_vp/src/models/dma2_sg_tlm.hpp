@@ -4,7 +4,8 @@
  * @brief DMA2 (Data-Plane SG-DMA, DW_axi_dmac style) TLM-2.0 Model.
  *
  * Moves Ping/Pong payload between DTCM/LLRAM and HyperRAM,
- * optionally accumulating 16 x 24B per-client stats (R2-05), and asserts IRQ2.
+ * optionally accumulating 16 x 24B per-client stats (R2-05), reports AXI errors
+ * via status[2] (W1C), and asserts IRQ2 on completion.
  */
 
 #include <systemc>
@@ -23,7 +24,7 @@ namespace u380 {
 
 struct Dma2Regs {
     uint32_t ctrl;       /* 0x00: [0]=START(W1P), [1]=IRQ_EN */
-    uint32_t status;     /* 0x04: [0]=BUSY, [1]=DONE(W1C) */
+    uint32_t status;     /* 0x04: [0]=BUSY, [1]=DONE(W1C), [2]=AXI_ERR(W1C) */
     uint32_t src_addr;   /* 0x08: Source address (e.g. Ping/Pong in DLM) */
     uint32_t dst_addr;   /* 0x0C: Destination address (e.g. HyperRAM uni-netbuf) */
     uint32_t length;     /* 0x10: Total transfer bytes (e.g. 16384) */
@@ -32,6 +33,10 @@ struct Dma2Regs {
 
 class Dma2SgTlm : public sc_core::sc_module {
 public:
+    static constexpr uint32_t STAT_BUSY    = 0x1U;
+    static constexpr uint32_t STAT_DONE    = 0x2U;
+    static constexpr uint32_t STAT_AXI_ERR = 0x4U;
+
     tlm_utils::simple_target_socket<Dma2SgTlm>    cfg_sock;
     tlm_utils::simple_initiator_socket<Dma2SgTlm> axi_sock;
     sc_core::sc_out<bool>                         irq_done; /* IRQ2 */
@@ -54,7 +59,7 @@ public:
 private:
     sc_core::sc_event irq_changed_;
     void drive_irq() {
-        irq_done.write((regs_.status & 0x2U) && (regs_.ctrl & 0x2U));
+        irq_done.write((regs_.status & STAT_DONE) && (regs_.ctrl & 0x2U));
     }
 
     void cfg_b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay) {
@@ -66,7 +71,7 @@ private:
         }
 
         if (trans.is_read()) {
-            // Poll samples DONE at the peripheral, after crossbar traversal.
+            // Poll samples DONE/ERR at the peripheral, after crossbar traversal.
             wait(delay);
             delay = sc_core::SC_ZERO_TIME;
             std::memcpy(ptr, reinterpret_cast<const uint8_t*>(&regs_) + off, 4U);
@@ -75,11 +80,11 @@ private:
             if (off == 0x00U) {
                 regs_.ctrl = val & 0x2U;
                 if (val & 0x1U) {
-                    regs_.status |= 0x1U;
+                    regs_.status |= STAT_BUSY;
                     start_ev_.notify(delay);
                 }
             } else if (off == 0x04U) {
-                regs_.status &= ~(val & 0x2U);
+                regs_.status &= ~(val & (STAT_DONE | STAT_AXI_ERR));
                 irq_changed_.notify(sc_core::SC_ZERO_TIME);
             } else {
                 std::memcpy(reinterpret_cast<uint8_t*>(&regs_) + off, &val, 4U);
@@ -96,12 +101,13 @@ private:
             wait(start_ev_);
             const uint32_t total_len = regs_.length;
             if (total_len == 0U) {
-                regs_.status &= ~0x1U;
+                regs_.status &= ~STAT_BUSY;
                 continue;
             }
 
             const double t_start_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
             uint32_t offset = 0;
+            bool axi_err = false;
 
             /* Chunked AXI bursts allow DMA1 high-QoS preemption between chunks */
             while (offset < total_len) {
@@ -115,7 +121,10 @@ private:
                 rd.set_streaming_width(cur);
                 sc_core::sc_time rd_d = sc_core::SC_ZERO_TIME;
                 axi_sock->b_transport(rd, rd_d);
-                if (rd.is_response_error()) SC_REPORT_FATAL("DMA2", "Read failed");
+                if (rd.is_response_error()) {
+                    axi_err = true;
+                    break;
+                }
                 // Do not reserve the external bus before the DLM data is available.
                 wait(rd_d);
 
@@ -127,7 +136,10 @@ private:
                 wr.set_streaming_width(cur);
                 sc_core::sc_time wr_d = sc_core::SC_ZERO_TIME;
                 axi_sock->b_transport(wr, wr_d);
-                if (wr.is_response_error()) SC_REPORT_FATAL("DMA2", "Write failed");
+                if (wr.is_response_error()) {
+                    axi_err = true;
+                    break;
+                }
 
                 wait(wr_d);
                 offset += cur;
@@ -135,15 +147,19 @@ private:
 
             const double t_end_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
             std::ostringstream args;
-            args << "{\"bytes\":" << total_len << ",\"client\":" << regs_.client_idx << "}";
+            args << "{\"bytes\":" << total_len << ",\"client\":" << regs_.client_idx
+                 << ",\"axi_err\":" << (axi_err ? 1 : 0) << "}";
             const auto size = total_len % 1024 == 0 ? std::to_string(total_len / 1024) + "KB"
                                                     : std::to_string(total_len) + "B";
             PerfettoTracer::instance().add_span(
-                TraceLane::DMA2_SGDMA, "DMA2_SG_Move_" + size,
+                TraceLane::DMA2_SGDMA, axi_err ? "DMA2_AXI_ERR" : ("DMA2_SG_Move_" + size),
                 "dma2", t_start_ns, t_end_ns - t_start_ns, args.str());
 
-            regs_.status &= ~0x1U;
-            regs_.status |= 0x2U;
+            regs_.status &= ~STAT_BUSY;
+            regs_.status |= STAT_DONE;
+            if (axi_err) {
+                regs_.status |= STAT_AXI_ERR;
+            }
             if (regs_.ctrl & 0x2U) {
                 irq_changed_.notify(sc_core::SC_ZERO_TIME);
                 PerfettoTracer::instance().add_instant(

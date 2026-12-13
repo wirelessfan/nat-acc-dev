@@ -371,7 +371,8 @@ struct N22FwMailbox {
     uint32_t cycle_delta;
     uint32_t dma1_kicks;
     uint32_t dma_err_count;
-    uint32_t rsvd[4];
+    uint32_t fw_ready;
+    uint32_t rsvd[3];
 };
 
 static const char* fw_action_name(uint32_t code) {
@@ -393,6 +394,7 @@ struct FwReplayHost : sc_core::sc_module {
     UlReplay& replay;
     N22TimingCounters& stats;
     const double period_ns;
+    const int inject_dma2_err;
     std::vector<uint32_t> pkt_instret;
     std::vector<uint32_t> pkt_cycles;
     std::vector<uint32_t> pkt_dma1;
@@ -407,9 +409,9 @@ struct FwReplayHost : sc_core::sc_module {
 
     FwReplayHost(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref,
                  SimpleMemTlm& sram_ref, UlReplay& rep,
-                 N22TimingCounters& counters, double cyc_ns)
+                 N22TimingCounters& counters, double cyc_ns, int err_pkt)
         : sc_core::sc_module(name), dlm(dlm_ref), sram(sram_ref), replay(rep),
-          stats(counters), period_ns(cyc_ns),
+          stats(counters), period_ns(cyc_ns), inject_dma2_err(err_pkt),
           pkt_instret(rep.packets.size(), 0), pkt_cycles(rep.packets.size(), 0),
           pkt_dma1(rep.packets.size(), 0), pkt_ilm_fetches(rep.packets.size(), 0),
           pkt_dlm_cycles(rep.packets.size(), 0.0), pkt_mmio_cycles(rep.packets.size(), 0.0),
@@ -422,7 +424,15 @@ struct FwReplayHost : sc_core::sc_module {
         std::memset(sram.raw_ptr() + 0xF000U, 0, sizeof(N22FwMailbox));
 
         wait(replay.ready);
+        /* Wait for FW_READY handshake so boot & SW cache zeroing never pollute packet 0 stats */
+        while (mb->fw_ready != 0x52454144U) {
+            wait(sc_core::sc_time(20.0, sc_core::SC_NS));
+        }
         epoch = sc_core::sc_time_stamp();
+        std::cout << "[VP++ FW Boot] ready_at_us=" << (epoch.to_seconds() * 1e6)
+                  << " boot_ilm_fetches=" << stats.ilm_fetches
+                  << " boot_dlm_cycles=" << (stats.dlm_delay_ns / period_ns)
+                  << " boot_mmio_cycles=" << (stats.mmio_delay_ns / period_ns) << "\n";
         PerfettoTracer::instance().add_instant(TraceLane::N22_CORE2, "FW_UL_Start", "replay",
                                                epoch.to_seconds() * 1e9);
 
@@ -436,8 +446,9 @@ struct FwReplayHost : sc_core::sc_module {
             pkt.start = sc_core::sc_time_stamp();
             std::memcpy(dlm.raw_ptr() + N22_USB_PING_OFFSET, pkt.frame.data(), pkt.frame.size());
 
-            const uint32_t slot_addr = DDR_PKT_POOL_BASE +
-                                       (replay.submitted % replay.timing.depth) * UlReplay::slot_bytes;
+            const uint32_t slot_addr = (int(i) == inject_dma2_err)
+                ? 0xFFFF0000U
+                : (DDR_PKT_POOL_BASE + (replay.submitted % replay.timing.depth) * UlReplay::slot_bytes);
             const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
 
             const N22TimingCounters before = stats;
@@ -512,7 +523,7 @@ int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz
     InstructionPort instructions(memory, cpu, boot.trace_insns, &ilm, N22_ILM_BASE, &timing_stats);
     cpu.init(&instructions, false, &memory, false, &timer, entry, data.base + data.get_size());
     rv32::DirectCoreRunner<rv32::ISS> runner(cpu);
-    FwReplayHost host("fw_replay_host", dlm, sram, replay, timing_stats, period_ns);
+    FwReplayHost host("fw_replay_host", dlm, sram, replay, timing_stats, period_ns, boot.inject_dma2_err);
 
     std::cout << "[VP++ FW Replay] RV32EMAC hart 2 ELF " << boot.elf
               << " | packets=" << replay.packets.size() << " | N22=" << mhz << " MHz"

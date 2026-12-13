@@ -372,8 +372,7 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                     translate_snat(ip, bidi->wan_ip, nat_encode_wan_port(idx, out_e.port_gen));
                     axi_transfer(tlm::TLM_WRITE_COMMAND, RX_BUF + ETH, ip, proto == TCP ? 40 : 28);
 
-                    const uint32_t slot_addr = DDR_PKT_POOL_BASE +
-                                               (bidi->ul_submitted % bidi->timing.depth) * BidiReplay::slot_bytes;
+                    const uint32_t slot_addr = bidi->ul_slot_addr(bidi->ul_submitted);
                     const auto t_d2 = sc_core::sc_time_stamp();
                     dma2_copy(RX_BUF + ETH, slot_addr, length, out_e.client_idx);
                     p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);
@@ -440,16 +439,12 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                 p.action = "PUNT_HEADER";
             } else {
                 const uint16_t wan_port = be16(l4 + 2); /* dst port on DL */
-                uint16_t idx = 0;
-                uint8_t decoded_gen = 0;
-                if (nat_decode_wan_port(wan_port, &idx, &decoded_gen) != 0) {
-                    /* Dynamic port range missed: check SRAM Static Port-Forwarding Table */
-                    const uint8_t exp_proto = (proto == TCP) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
-                    bool static_hit = false;
+                const uint8_t exp_proto = (proto == TCP) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
+                bool static_hit = false;
+                /* Priority 1: Static Port-Forwarding Table (covers any WAN port 1..65535, overrides dynamic pool) */
+                if (!bidi->static_rules.empty()) {
                     nat_static_rule_t rules[NAT_MAX_STATIC_RULES]{};
-                    if (!bidi->static_rules.empty()) {
-                        axi_read_bytes(STATIC_TAB, rules, bidi->static_rules.size() * sizeof(nat_static_rule_t));
-                    }
+                    axi_read_bytes(STATIC_TAB, rules, bidi->static_rules.size() * sizeof(nat_static_rule_t));
                     for (size_t ri = 0; ri < bidi->static_rules.size(); ++ri) {
                         const auto& rule = rules[ri];
                         if ((rule.flags & 1U) && rule.wan_port == wan_port &&
@@ -460,8 +455,7 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                                 run_cpu_stage("DL_Static_DNAT", 120);
                                 translate_dnat(ip, cli.lan_ip, rule.lan_port);
                                 axi_transfer(tlm::TLM_WRITE_COMMAND, DL_RX_BUF, ip, proto == TCP ? 40 : 28);
-                                const uint32_t slot_addr = DDR_PKT_POOL_BASE + 0x20000U +
-                                                           (dl_slot_seq++ % 4U) * BidiReplay::slot_bytes;
+                                const uint32_t slot_addr = bidi->dl_slot_addr(dl_slot_seq++);
                                 const auto t_d2 = sc_core::sc_time_stamp();
                                 dma2_copy(DL_RX_BUF, slot_addr, length, rule.client_idx);
                                 p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);
@@ -473,7 +467,14 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                             }
                         }
                     }
-                    if (!static_hit) p.action = "PUNT_PORT_RANGE";
+                }
+                /* Priority 2: O(1) 15-bit Dynamic WAN Port Decode (32768..65535) */
+                uint16_t idx = 0;
+                uint8_t decoded_gen = 0;
+                if (static_hit) {
+                    /* already handled */
+                } else if (nat_decode_wan_port(wan_port, &idx, &decoded_gen) != 0) {
+                    p.action = "PUNT_PORT_RANGE";
                 } else {
                     const auto set = idx & (NAT_SW_ELEPHANT_SETS - 1);
                     axi_read_bytes(ONCHIP_SRAM_BASE + SRAM_SW_INV_GEN_OFF,
@@ -506,8 +507,7 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                             translate_dnat(ip, cli.lan_ip, entry.lan_port);
                             axi_transfer(tlm::TLM_WRITE_COMMAND, DL_RX_BUF, ip, proto == TCP ? 40 : 28);
 
-                            const uint32_t slot_addr = DDR_PKT_POOL_BASE + 0x20000U +
-                                                       (dl_slot_seq++ % 4U) * BidiReplay::slot_bytes;
+                            const uint32_t slot_addr = bidi->dl_slot_addr(dl_slot_seq++);
                             const auto t_d2 = sc_core::sc_time_stamp();
                             dma2_copy(DL_RX_BUF, slot_addr, length, entry.client_idx);
                             p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);

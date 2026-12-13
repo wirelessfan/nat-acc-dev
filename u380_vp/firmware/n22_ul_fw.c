@@ -73,7 +73,8 @@ typedef struct {
     volatile uint32_t cycle_delta;
     volatile uint32_t dma1_kicks;
     volatile uint32_t dma_err_count;
-    volatile uint32_t rsvd[4];
+    volatile uint32_t fw_ready;      /* FW sets 0x52454144 ('READ') after boot & cache init */
+    volatile uint32_t rsvd[3];
 } n22_fw_mailbox_t;
 
 static inline uint32_t read_minstret(void) {
@@ -274,6 +275,9 @@ int main(void) {
     const nat_sw_cache_inv_ctrl_t *inv_ctrl = (const nat_sw_cache_inv_ctrl_t *)SRAM_INV_GEN_ADDR;
     const ul_hash_bucket_t *ul_idx = (const ul_hash_bucket_t *)SRAM_UL_IDX_ADDR;
     uint8_t *rx_buf = (uint8_t *)N22_USB_PING_ADDR;
+
+    /* Signal host that DMA1 init & SW cache zeroing are complete before packet 0 */
+    mb->fw_ready = 0x52454144U;
 
     for (;;) {
         uint32_t cmd = mb->rx_cmd;

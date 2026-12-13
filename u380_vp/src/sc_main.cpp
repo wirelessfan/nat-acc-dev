@@ -72,6 +72,7 @@ int sc_main(int argc, char* argv[]) {
 #ifdef U380_VPPP
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
+        else if (arg == "--inject-dma2-err" && i + 1 < argc) boot.inject_dma2_err = std::stoi(argv[++i]);
         else if (arg == "--until-uart" && i + 1 < argc) boot.until_uart = argv[++i];
         else if (arg == "--profile" && i + 1 < argc) {
             std::string profile = argv[++i];
@@ -219,6 +220,10 @@ int sc_main(int argc, char* argv[]) {
         try {
             bidi = std::make_unique<BidiReplay>(input, results);
             bidi->timing = timing;
+            if (bidi->ul_pool_bytes() + bidi->dl_pool_bytes() > pool_bytes) {
+                std::cerr << "Bidi UL+DL packet pool exceeds HyperRAM bounds\n";
+                return 2;
+            }
         } catch (const std::exception& error) {
             std::cerr << "Invalid bidi replay: " << error.what() << "\n";
             return 2;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nat_dataplane_spec_v06_3.h"
+#include "u380_mem_map.hpp"
 #include "ul_replay.hpp"
 
 namespace u380 {
@@ -32,6 +33,7 @@ struct BidiPacket {
 
 struct BidiReplay {
     static constexpr unsigned slot_bytes = 2048;
+    static constexpr unsigned dl_slots   = 4;
     ReplayTiming timing;
     uint32_t wan_ip = 0;
     std::vector<UlFlow> flows;
@@ -52,6 +54,28 @@ struct BidiReplay {
     sc_core::sc_event chain_ready;
     sc_core::sc_event chain_done;
     sc_core::sc_event dtd_done;
+
+    /* Non-overlapping HyperRAM packet pool partitioning for UL and DL */
+    uint32_t ul_pool_bytes() const { return uint32_t(timing.depth) * slot_bytes; }
+    uint32_t dl_pool_base()  const { return DDR_PKT_POOL_BASE + ul_pool_bytes(); }
+    uint32_t dl_pool_bytes() const { return dl_slots * slot_bytes; }
+
+    uint32_t ul_slot_addr(size_t seq) const {
+        const uint32_t addr = DDR_PKT_POOL_BASE + uint32_t(seq % timing.depth) * slot_bytes;
+        if (addr + slot_bytes > dl_pool_base()) {
+            SC_REPORT_FATAL("BidiReplay", "UL slot address overlaps DL pool");
+        }
+        return addr;
+    }
+
+    uint32_t dl_slot_addr(size_t seq) const {
+        const uint32_t base = dl_pool_base();
+        const uint32_t addr = base + uint32_t(seq % dl_slots) * slot_bytes;
+        if (addr < base || addr + slot_bytes > HYPERRAM_BASE + HYPERRAM_SIZE) {
+            SC_REPORT_FATAL("BidiReplay", "DL slot address out of HyperRAM bounds");
+        }
+        return addr;
+    }
 
     BidiReplay(std::istream& input, std::ostream& output);
 };

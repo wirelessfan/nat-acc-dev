@@ -168,8 +168,8 @@ def build_smoke_scenario():
         flows.append((100 + k, k & 3, str(ipaddress.IPv4Address(lip)), lp,
                       str(ipaddress.IPv4Address(rip)), rp, proto))
 
-    # Static port-forwarding rule: WAN TCP:8080 -> Client 0 (192.168.1.12) LAN TCP:8080
-    static_rules = [(8080, 8080, 0, 6)]
+    # Static port-forwarding rules: low port 8080 + high port 45000 (must override dynamic 15-bit range)
+    static_rules = [(8080, 8080, 0, 6), (45000, 8443, 1, 6)]
 
     wan_port_0 = encode_wan_port(10, 1)
     wan_port_1 = encode_wan_port(25, 2)
@@ -224,9 +224,12 @@ def build_smoke_scenario():
     # 12. V0.9.1 Boundary: DL UDP length mismatch (hdr_ulen != ip_len - 20) -> PUNT_HEADER
     p12 = udp_packet("198.51.100.11", 5353, WAN_IP, wan_port_1, b"M" * 40, udp_len_override=20)
     add_dl(220, p12, "PUNT_HEADER", b"")
-    # 13. V0.9.1 Boundary: DL Static Port-Forwarding Rule (WAN TCP:8080 -> Client 0:8080) -> DL_STATIC_HIT
+    # 13. V0.9.1 Boundary: DL Static Port-Forwarding Rule low port (WAN TCP:8080 -> Client 0:8080) -> DL_STATIC_HIT
     p13 = tcp_packet("198.51.100.55", 54321, WAN_IP, 8080, b"S" * 64)
     add_dl(240, p13, "DL_STATIC_HIT", expected_dnat(p13, "192.168.1.12", 8080))
+    # 14. V0.9.1 Patch 2: DL Static Port-Forwarding Rule high port (WAN TCP:45000 -> Client 1:8443) -> DL_STATIC_HIT
+    p14 = tcp_packet("198.51.100.56", 54322, WAN_IP, 45000, b"H" * 64)
+    add_dl(260, p14, "DL_STATIC_HIT", expected_dnat(p14, "192.168.1.13", 8443))
 
     return flows, static_rules, packets, expected
 
@@ -408,6 +411,21 @@ def main():
         if stress["max_queue_us"] <= 0.0 or stress["dl_preemptions"] == 0:
             raise RuntimeError("Contention check FAILED: expected real queueing and DL preemption under backpressure!")
         report["dtd15_depth1_stress"] = stress
+
+        # V0.9.1 Patch 2: Depth-65 UL/DL HyperRAM pool non-overlap regression (65 UL at t=0 + 1 DL at t=150 us)
+        ov_flows = [(0, 1, "192.168.1.12", 50000, "198.51.100.10", 443, 6)]
+        wp0 = encode_wan_port(0, 1)
+        ov_pkts, ov_exp = [], []
+        for k in range(65):
+            ul_l3 = tcp_packet("192.168.1.12", 50000, "198.51.100.10", 443, bytes([0x41 + (k % 26)]) * 200)
+            ov_pkts.append(("U", 0, eth_frame(ul_l3)))
+            ov_exp.append(("U", None, expected_snat(ul_l3, WAN_IP, wp0)))
+        dl_l3 = tcp_packet("198.51.100.10", 443, WAN_IP, wp0, b"D" * 200)
+        ov_pkts.append(("D", 150, dl_l3))
+        ov_exp.append(("D", None, expected_dnat(dl_l3, "192.168.1.12", 50000)))
+        d65 = run_once(vp, folder, ov_flows, [], ov_pkts, ov_exp,
+                       args.n22_mhz, 3.0, 65, "depth65_no_overlap")
+        report["depth65_no_overlap"] = d65
 
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"PASS [{args.mode}] {report['verified_packets']} packets "
