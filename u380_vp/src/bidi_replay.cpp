@@ -427,7 +427,8 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
             run_cpu_stage("DL_S1_PortDecode", 25);
 
             if (p.frame.size() < 28 || ip[0] != 0x45 || length < 28 || length > p.frame.size() ||
-                (be16(ip + 6) & 0xbfff) || (proto != TCP && proto != UDP)) {
+                (be16(ip + 6) & 0xbfff) || (proto != TCP && proto != UDP) ||
+                be32(ip + 16) != bidi->wan_ip) {
                 p.action = "PUNT_HEADER";
             } else if (ip[8] <= 1) {
                 p.action = "PUNT_TTL";

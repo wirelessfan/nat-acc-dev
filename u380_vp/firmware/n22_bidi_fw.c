@@ -65,7 +65,7 @@ void *memset(void *dst, int v, size_t n) {
 #define CMD_DL_PKT           2U
 #define CMD_EXIT             0xFFFFFFFFU
 
-#define FW_READY_MAGIC       0x52454144U /* 'READ' */
+#define FW_BIDI_READY_MAGIC  0x42494432U /* 'BID2': Bidi capability + ABI v2 */
 
 /* Action codes (shared with n22_vp.cpp) */
 #define ACT_DMA_HIT            1U
@@ -395,6 +395,7 @@ static void process_ul(nat_sw_elephant_cache_t *sw_cache,
                 (*dma_errs)++;
                 *action_out = ACT_DMA_ERR;
                 head_ok = 0;
+                fatal_err = 1;
             }
         }
         if (head_ok) {
@@ -424,7 +425,7 @@ static void process_ul(nat_sw_elephant_cache_t *sw_cache,
 
 static void process_dl(nat_sw_elephant_cache_t *sw_cache,
                        const nat_sw_cache_inv_ctrl_t *inv_ctrl,
-                       uint8_t *ip, uint32_t frame_len, uint32_t static_count,
+                       uint8_t *ip, uint32_t frame_len, uint32_t wan_ip, uint32_t static_count,
                        uint16_t now_tick, uint32_t ddr_slot,
                        uint32_t *action_out, uint32_t *out_len_out,
                        uint32_t *d1_kicks, uint32_t *dma_errs) {
@@ -433,7 +434,8 @@ static void process_dl(nat_sw_elephant_cache_t *sw_cache,
     uint8_t proto = ip[9];
 
     if (frame_len < 28U || ip[0] != 0x45U || length < 28U || length > frame_len ||
-        (be16(ip + 6) & 0xBFFFU) || (proto != 6U && proto != 17U)) {
+        (be16(ip + 6) & 0xBFFFU) || (proto != 6U && proto != 17U) ||
+        be32(ip + 16) != wan_ip) {
         *action_out = ACT_PUNT_HEADER;
         return;
     }
@@ -555,7 +557,7 @@ int main(void) {
     uint8_t *dl_rx_buf = (uint8_t *)N22_USB_PONG_ADDR;
 
     /* Handshake FW_READY so host separates boot overhead from packet 0 */
-    mb->fw_ready = FW_READY_MAGIC;
+    mb->fw_ready = FW_BIDI_READY_MAGIC;
 
     for (;;) {
         uint32_t cmd = mb->rx_cmd;
@@ -580,7 +582,7 @@ int main(void) {
             process_ul(sw_cache, inv_ctrl, ul_idx, ul_rx_buf, frame_len, wan_ip,
                        now_tick, ddr_slot, &action, &out_len, &d1_kicks, &dma_errs, &ovf_hit);
         } else if (cmd == CMD_DL_PKT) {
-            process_dl(sw_cache, inv_ctrl, dl_rx_buf, frame_len, static_cnt,
+            process_dl(sw_cache, inv_ctrl, dl_rx_buf, frame_len, wan_ip, static_cnt,
                        now_tick, ddr_slot, &action, &out_len, &d1_kicks, &dma_errs);
         }
 

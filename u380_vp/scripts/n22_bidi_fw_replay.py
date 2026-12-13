@@ -1,4 +1,4 @@
-"""V0.9.2 Real RV32EMAC N22 Full Bidirectional (UL + DL) C Firmware Replay & Pressure Matrix."""
+"""V0.9.2 Patch 1 Real RV32EMAC N22 Full Bidirectional (UL + DL) C Firmware Replay & Pressure Matrix."""
 import sys
 from pathlib import Path as _Path
 
@@ -29,11 +29,11 @@ from bidi_replay import (
 )
 
 
-def compile_bidi_firmware(folder: Path, opt: str = "-O2") -> Path:
+def compile_firmware(folder: Path, c_name: str, out_stem: str, opt: str = "-O2") -> Path:
     compiler, flags = n22_toolchain()
     fw_dir = ROOT / "firmware"
     inc_dir = ROOT / "include"
-    elf = folder / f"n22_bidi_fw_{opt.lstrip('-')}.elf"
+    elf = folder / f"{out_stem}_{opt.lstrip('-')}.elf"
     subprocess.run(
         [
             str(compiler),
@@ -52,13 +52,91 @@ def compile_bidi_firmware(folder: Path, opt: str = "-O2") -> Path:
             "-T",
             str(fw_dir / "n22_ul_fw.ld"),
             str(fw_dir / "n22_ul_start.S"),
-            str(fw_dir / "n22_bidi_fw.c"),
+            str(fw_dir / c_name),
             "-o",
             str(elf),
         ],
         check=True,
     )
     return elf
+
+
+def compile_bidi_firmware(folder: Path, opt: str = "-O2") -> Path:
+    return compile_firmware(folder, "n22_bidi_fw.c", "n22_bidi_fw", opt)
+
+
+def verify_abi_mismatch_rejected(vp: Path, folder: Path, flows, static_rules, packets) -> None:
+    """Negative test: loading an older UL-only ELF (fw_ready=0x52454144) with --bidi-replay
+    MUST fail with ABI/capability mismatch and non-zero exit code."""
+    ul_elf = compile_firmware(folder, "n22_ul_fw.c", "n22_ul_fw_neg", "-O2")
+    in_path = folder / "bidi_fw_neg.in"
+    with in_path.open("w", encoding="utf-8") as fh:
+        fh.write(f"{ip_u32(WAN_IP)} {len(flows)} {len(static_rules)}\n")
+        for idx, gen, lip, lp, rip, rp, proto in flows:
+            fh.write(f"{idx} {gen} {ip_u32(lip)} {lp} {ip_u32(rip)} {rp} {proto}\n")
+        for wp, lp, cidx, proto in static_rules:
+            fh.write(f"{wp} {lp} {cidx} {proto}\n")
+        for d, t_us, raw in packets:
+            fh.write(f"{d} {t_us} {raw.hex()}\n")
+
+    proc = subprocess.run(
+        [
+            str(vp),
+            "--elf",
+            str(ul_elf),
+            "--profile",
+            "natacc_target",
+            "--bidi-replay",
+            str(in_path),
+            "--results-out",
+            str(folder / "bidi_fw_neg.tsv"),
+            "--trace-out",
+            str(folder / "bidi_fw_neg_trace.json"),
+            "--sim-us",
+            "5000",
+        ],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        raise RuntimeError("NEGATIVE TEST FAILED: UL-only ELF returned exit code 0 under --bidi-replay!")
+    if "ABI/capability mismatch" not in proc.stderr:
+        raise RuntimeError(
+            f"NEGATIVE TEST FALSE-PASS: expected 'ABI/capability mismatch' in stderr, "
+            f"got stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+        )
+    print(f"PASS [Bidi ABI Handshake Negative Test] UL-only ELF rejected cleanly (rc={proc.returncode})")
+
+
+def build_depth65_scenario():
+    """66 UL + 10 DL = 76 packets at dtd_depth=65 so UL genuinely writes slot 64 (right below dl_pool_base)
+    and wraps to slot 0 while DL concurrently uses dl_pool_base."""
+    flows = []
+    for i in range(16):
+        flows.append((i, i & 3, f"192.168.1.{10 + i}", 50000 + i, f"198.51.100.{10 + i}", 443, 6))
+
+    packets = []
+    expected = []
+    ul_sent = 0
+    t_us = 0
+    for k in range(76):
+        idx, gen, lip, lp, rip, rp, _ = flows[k % 16]
+        wp = encode_wan_port(idx, gen)
+        if ul_sent < 66 and (k % 8 != 7):
+            payload = f"UL{ul_sent:03d}".encode() + b"U" * 195
+            l3 = tcp_packet(lip, lp, rip, rp, payload)
+            packets.append(("U", t_us, eth_frame(l3)))
+            expected.append(("U", None, expected_snat(l3, WAN_IP, wp)))
+            ul_sent += 1
+        else:
+            payload = f"DL{k:03d}".encode() + b"D" * 195
+            l3 = tcp_packet(rip, rp, WAN_IP, wp, payload)
+            packets.append(("D", t_us, l3))
+            expected.append(("D", None, expected_dnat(l3, lip, lp)))
+        t_us += 2
+    assert ul_sent == 66, f"Expected 66 UL packets to hit slot 64, got {ul_sent}"
+    return flows, [], packets, expected
 
 
 def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480):
@@ -154,13 +232,15 @@ def run_once(
         r"cpu_busy_us=([0-9.]+)\s+span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)",
         proc.stdout,
     )
-    dtd_events = int(m_summary.group(1)) if m_summary else 0
-    n45_events = int(m_summary.group(2)) if m_summary else 0
-    dl_preemptions = int(m_summary.group(3)) if m_summary else 0
-    cpu_busy_us = float(m_summary.group(4)) if m_summary else 0.0
-    span_us = float(m_summary.group(5)) if m_summary else 0.0
-    cpu_util_pct = float(m_summary.group(6)) if m_summary else 0.0
-    cpu_headroom_pct = float(m_summary.group(7)) if m_summary else 0.0
+    if not m_summary:
+        raise RuntimeError(f"Failed to parse VP++ Bidi FW summary line from stdout:\n{proc.stdout}")
+    dtd_events = int(m_summary.group(1))
+    n45_events = int(m_summary.group(2))
+    dl_preemptions = int(m_summary.group(3))
+    cpu_busy_us = float(m_summary.group(4))
+    span_us = float(m_summary.group(5))
+    cpu_util_pct = float(m_summary.group(6))
+    cpu_headroom_pct = float(m_summary.group(7))
 
     raw_tsv = res_path.read_bytes()
     tsv_sha256 = hashlib.sha256(raw_tsv).hexdigest()
@@ -171,8 +251,10 @@ def run_once(
     actions: dict[str, int] = {}
     by_action: dict[str, list[dict]] = {}
     ul_bytes = dl_bytes = 0
+    ul_fwd_count = 0
     ul_lat: list[float] = []
     dl_lat: list[float] = []
+    queue_vals: list[float] = []
     max_queue_us = 0.0
     ovf_hits = 0
     last_end = 0.0
@@ -214,12 +296,15 @@ def run_once(
                 )
             if d == "U":
                 ul_bytes += len(got_l3)
+                if len(got_l3) > 0:
+                    ul_fwd_count += 1
             else:
                 dl_bytes += len(got_l3)
 
         actions[act] = actions.get(act, 0) + 1
         ovf_hits += int(ovf)
         q_val = float(q_us)
+        queue_vals.append(q_val)
         max_queue_us = max(max_queue_us, q_val)
         lat = float(end) - float(arr)
         last_end = max(last_end, float(end))
@@ -243,6 +328,13 @@ def run_once(
                 "total_cycles": busy_f * n22_mhz,
             }
         )
+
+    if dtd_events != ul_fwd_count or n45_events != ul_fwd_count:
+        raise RuntimeError(
+            f"DTD/N45 event count mismatch: dtd={dtd_events}, n45={n45_events}, expected_ul_fwd={ul_fwd_count}"
+        )
+
+    tail_max_queue_us = max(queue_vals[-48:]) if queue_vals else 0.0
 
     action_stats = {}
     for act, items in sorted(by_action.items()):
@@ -285,6 +377,7 @@ def run_once(
         "ul_p99_us": round(p99(ul_lat), 3),
         "dl_p99_us": round(p99(dl_lat), 3),
         "max_queue_us": round(max_queue_us, 3),
+        "tail_max_queue_us": round(tail_max_queue_us, 3),
         "cpu_busy_us": round(cpu_busy_us, 3),
         "span_us": round(span_us, 3),
         "cpu_util_pct": round(cpu_util_pct, 2),
@@ -305,6 +398,12 @@ def main() -> int:
     parser.add_argument("--sim-us", type=float, default=200000.0)
     parser.add_argument("--opt", choices=["O2", "Os"], default="O2")
     parser.add_argument("--check-dma-err", action="store_true")
+    parser.add_argument("--check-negative", action="store_true")
+    parser.add_argument(
+        "--no-assert-sustains",
+        action="store_true",
+        help="Do not fail redcap330 mode when throughput or queueing thresholds are violated (exploratory runs only).",
+    )
     parser.add_argument("--vp", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -319,6 +418,8 @@ def main() -> int:
 
     if args.mode == "smoke":
         flows, static_rules, packets, expected = build_smoke_scenario()
+        if args.check_negative:
+            verify_abi_mismatch_rejected(vp, folder, flows, static_rules, packets)
         report = run_once(
             vp, elf, folder, flows, static_rules, packets, expected,
             args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us, f"smoke_{args.opt}"
@@ -342,18 +443,21 @@ def main() -> int:
                           args.n22_mhz, 3.0, 2, args.sim_us, "dtd3_d2")
         r_slow = run_once(vp, elf, folder, flows, static_rules, packets, expected,
                           args.n22_mhz, 15.0, 1, args.sim_us, "dtd15_d1")
-        r_deep = run_once(vp, elf, folder, flows, static_rules, packets, expected,
-                          args.n22_mhz, 3.0, 65, args.sim_us, "dtd3_d65")
+        d65_flows, d65_rules, d65_pkts, d65_exp = build_depth65_scenario()
+        r_deep = run_once(vp, elf, folder, d65_flows, d65_rules, d65_pkts, d65_exp,
+                          args.n22_mhz, 3.0, 65, args.sim_us, "dtd3_d65_slot64")
         if r_fast["tsv_sha256"] == r_slow["tsv_sha256"]:
             raise RuntimeError("Contention check FAILED: DTD=3us/depth=2 produced identical TSV to DTD=15us/depth=1!")
         if r_slow["dl_preemptions"] == 0 or r_slow["max_queue_us"] <= 0.0:
             raise RuntimeError(f"Contention check FAILED: expected DL preemption & queueing under DTD=15us/d1, got {r_slow}")
-        out = {"dtd3_d2": r_fast, "dtd15_d1": r_slow, "dtd3_d65": r_deep}
+        if r_deep["dtd_events"] != 66 or r_deep["n45_events"] != 66:
+            raise RuntimeError(f"Depth-65 check FAILED: expected 66 UL events (reaching slot 64), got {r_deep}")
+        out = {"dtd3_d2": r_fast, "dtd15_d1": r_slow, "dtd3_d65_slot64": r_deep}
         (folder / "report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
         print(json.dumps(out, indent=2))
         print(
             f"PASS [N22 Bidi FW contention/{args.opt}] dtd15_d1 max_queue={r_slow['max_queue_us']}us "
-            f"dl_preemptions={r_slow['dl_preemptions']} d65_pool_isolated=OK!"
+            f"dl_preemptions={r_slow['dl_preemptions']} d65_slot64_verified=66UL+10DL!"
         )
         return 0
 
@@ -366,16 +470,29 @@ def main() -> int:
         )
         target_pps = 330e6 / (args.pkt_bytes * 8.0)
         budget_cyc = (args.n22_mhz * 1e6) / target_pps
+        sustains = bool(
+            report["total_mbps"] >= 325.0
+            and report["cpu_util_pct"] < 98.0
+            and report["max_queue_us"] < 200.0
+            and report["tail_max_queue_us"] < 50.0
+        )
         report["pkt_bytes"] = args.pkt_bytes
         report["target_pps"] = round(target_pps, 1)
         report["budget_cycles_per_pkt"] = round(budget_cyc, 1)
-        report["sustains_330mbps"] = bool(report["total_mbps"] >= 320.0 and report["cpu_util_pct"] < 99.5)
+        report["sustains_330mbps"] = sustains
         (folder / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
+        if not args.no_assert_sustains and not sustains:
+            raise RuntimeError(
+                f"FAIL [N22 Bidi FW redcap330/{args.opt}] performance SLA violated: "
+                f"total={report['total_mbps']:.2f} Mbps (<325), util={report['cpu_util_pct']:.1f}% (>=98), "
+                f"maxQ={report['max_queue_us']:.1f}us (>=200), tailQ={report['tail_max_queue_us']:.1f}us (>=50)"
+            )
         print(
             f"PASS [N22 Bidi FW redcap330/{args.opt}] {args.pkt_bytes}B @ {args.n22_mhz:.0f}MHz: "
             f"total={report['total_mbps']:.2f} Mbps (UL={report['ul_mbps']:.2f}, DL={report['dl_mbps']:.2f}), "
             f"cpu_util={report['cpu_util_pct']:.1f}%, headroom={report['cpu_headroom_pct']:.1f}%, "
+            f"maxQ={report['max_queue_us']:.1f}us, tailQ={report['tail_max_queue_us']:.1f}us, "
             f"cycles/pkt={report['mean_total_cycles_per_pkt']:.1f}/{budget_cyc:.1f}"
         )
         return 0
@@ -397,7 +514,12 @@ def main() -> int:
             rep["pkt_bytes"] = sz
             rep["target_pps"] = round(target_pps, 1)
             rep["budget_cycles_per_pkt"] = round(budget_cyc, 1)
-            rep["sustains_330mbps"] = bool(rep["total_mbps"] >= 320.0 and rep["cpu_util_pct"] < 99.5)
+            rep["sustains_330mbps"] = bool(
+                rep["total_mbps"] >= 325.0
+                and rep["cpu_util_pct"] < 98.0
+                and rep["max_queue_us"] < 200.0
+                and rep["tail_max_queue_us"] < 50.0
+            )
             results.append(rep)
             print(
                 f"  [{sz:4d}B @ {mhz:3.0f}MHz] out={rep['total_mbps']:6.2f} Mbps "

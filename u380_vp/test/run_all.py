@@ -75,7 +75,7 @@ def main() -> int:
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "Os"])
 
     run_step("9/10 VP++ Real RV32EMAC Full Bidi FW Smoke (-O2 + DMA2 Err & -Os) + Contention (V0.9.2)",
-             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "O2", "--check-dma-err"])
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "O2", "--check-dma-err", "--check-negative"])
     run_step("9/10 VP++ Real RV32EMAC Full Bidi FW Smoke (-Os check, V0.9.2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "Os"])
     run_step("9/10 VP++ Real RV32EMAC Full Bidi FW DTD Backpressure & DL Preemption Contention (V0.9.2)",

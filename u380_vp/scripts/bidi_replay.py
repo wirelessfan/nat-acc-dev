@@ -230,6 +230,9 @@ def build_smoke_scenario():
     # 14. V0.9.1 Patch 2: DL Static Port-Forwarding Rule high port (WAN TCP:45000 -> Client 1:8443) -> DL_STATIC_HIT
     p14 = tcp_packet("198.51.100.56", 54322, WAN_IP, 45000, b"H" * 64)
     add_dl(260, p14, "DL_STATIC_HIT", expected_dnat(p14, "192.168.1.13", 8443))
+    # 15. V0.9.2 Patch 1: DL wrong WAN dst IP (203.0.113.99 != WAN_IP) -> PUNT_HEADER
+    p15 = tcp_packet("198.51.100.10", 443, "203.0.113.99", wan_port_0, b"W" * 40)
+    add_dl(280, p15, "PUNT_HEADER", b"")
 
     return flows, static_rules, packets, expected
 

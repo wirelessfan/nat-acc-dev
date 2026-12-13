@@ -653,8 +653,15 @@ struct FwBidiReplayHost : sc_core::sc_module {
         std::memset(sram.raw_ptr() + 0xF000U, 0, sizeof(N22BidiMailbox));
 
         wait(bidi_ready);
-        while (mb->fw_ready != 0x52454144U) {
+        while (mb->fw_ready == 0U) {
             wait(sc_core::sc_time(20.0, sc_core::SC_NS));
+        }
+        if (mb->fw_ready != 0x42494432U) {
+            std::cerr << "[VP++ Bidi FW Boot] ABI/capability mismatch: fw_ready=0x"
+                      << std::hex << mb->fw_ready << " expected 0x42494432 (BID2)\n" << std::dec;
+            mb->rx_cmd = 0xFFFFFFFFU;
+            sc_core::sc_stop();
+            return;
         }
         epoch = sc_core::sc_time_stamp();
         std::cout << "[VP++ Bidi FW Boot] ready_at_us=" << (epoch.to_seconds() * 1e6)
