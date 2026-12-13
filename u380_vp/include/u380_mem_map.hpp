@@ -11,6 +11,12 @@
 
 namespace u380 {
 
+// Existing U380 hart2 bare-metal image. NATACC has its own proposed map below.
+constexpr uint32_t BOARD_ILM_BASE = 0x00200000;
+constexpr uint32_t BOARD_ILM_SIZE = 32 * 1024;
+constexpr uint32_t BOARD_DLM_BASE = 0x00208000;
+constexpr uint32_t BOARD_DLM_SIZE = 8 * 1024;
+
 /* ============================================================================
  * 1. On-Chip Memory Regions
  * ============================================================================ */

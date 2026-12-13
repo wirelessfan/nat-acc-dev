@@ -4,8 +4,11 @@
  */
 
 #include <systemc>
+#include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 
 #include "u380_mem_map.hpp"
@@ -17,6 +20,7 @@
 #include "usb_rndis_tlm.hpp"
 #include "sdio_wifi_tlm.hpp"
 #include "cellular_dtd_tlm.hpp"
+#include "n22_vp.hpp"
 #include "core0_n45_stub.hpp"
 #include "core2_n22_stub.hpp"
 
@@ -24,52 +28,121 @@ int sc_main(int argc, char* argv[]) {
     using namespace u380;
 
     double      sim_us         = 3000.0;
-    double      latency_cyc    = 300.0;   /* Worst-case HyperRAM L @ 200 MHz = 1.5 us */
-    double      dma2_bw_mb_s   = 200.0;   /* HyperRAM effective BW (200..250 MB/s) */
+    HyperRamTiming ram;
+    ReplayTiming timing;
+    bool explicit_bw = false;
+    bool explicit_ns = false;
+    double      n45_mhz        = 614.0;
+    double      n22_mhz        = 200.0;
     double      usb_rate_mbps  = 110.0;   /* 5G NR RedCap UL 110 Mbps (set 220 for DL) */
     uint32_t    dma1_outstand  = NAT_CH1_AXI_OUTSTANDING;
     std::string trace_out      = "u380_trace.json";
+    std::string replay_path;
+    std::string program_path;
+    N22Boot boot;
+    std::string results_path   = "packets.tsv";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--sim-us" && i + 1 < argc)        sim_us        = std::stod(argv[++i]);
-        else if (arg == "--latency-cyc" && i + 1 < argc) latency_cyc = std::stod(argv[++i]);
-        else if (arg == "--dma2-bw-mbps" && i + 1 < argc) dma2_bw_mb_s = std::stod(argv[++i]);
+        else if (arg == "--latency-cyc" && i + 1 < argc) {
+            // Legacy latency is expressed in 5 ns ticks for both directions.
+            ram.legacy_setup_ns = std::stod(argv[++i]) * 5.0;
+        }
+        else if (arg == "--read-ns" && i + 1 < argc) {
+            ram.read32_ns = std::stod(argv[++i]);
+            explicit_ns = true;
+        }
+        else if (arg == "--write-ns" && i + 1 < argc) {
+            ram.write32_ns = std::stod(argv[++i]);
+            explicit_ns = true;
+        }
+        else if (arg == "--n45-mhz" && i + 1 < argc) n45_mhz = std::stod(argv[++i]);
+        else if (arg == "--n22-mhz" && i + 1 < argc) n22_mhz = std::stod(argv[++i]);
+        else if (arg == "--dma2-bw-mbps" && i + 1 < argc) {
+            ram.stream_mb_s = std::stod(argv[++i]);
+            explicit_bw = true;
+        }
         else if (arg == "--usb-mbps" && i + 1 < argc) usb_rate_mbps = std::stod(argv[++i]);
         else if (arg == "--dma1-out" && i + 1 < argc) dma1_outstand = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (arg == "--trace-out" && i + 1 < argc) trace_out    = argv[++i];
+        else if (arg == "--replay" && i + 1 < argc) replay_path = argv[++i];
+#ifdef U380_VPPP
+        else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
+        else if (arg == "--trace-insns") boot.trace_insns = true;
+        else if (arg == "--until-uart" && i + 1 < argc) boot.until_uart = argv[++i];
+        else if (arg == "--profile" && i + 1 < argc) {
+            std::string profile = argv[++i];
+            boot.target = profile == "natacc_target";
+            if (!boot.target && profile != "u380_silicon") return 2;
+        }
+#endif
+        else if (arg == "--schedule" && i + 1 < argc) timing.schedule = argv[++i];
+        else if (arg == "--dma-program" && i + 1 < argc) program_path = argv[++i];
+        else if (arg == "--dtd-depth" && i + 1 < argc) timing.depth = std::stoul(argv[++i]);
+        else if (arg == "--dtd-us" && i + 1 < argc) timing.dtd_us = std::stod(argv[++i]);
+        else if (arg == "--wake-cycles" && i + 1 < argc) timing.wake_cycles = std::stoul(argv[++i]);
+        else if (arg == "--s2-cycles" && i + 1 < argc) timing.s2_cycles = std::stoul(argv[++i]);
+        else if (arg == "--results-out" && i + 1 < argc) results_path = argv[++i];
+        else {
+            std::cerr << "Unknown or incomplete option: " << arg << "\n";
+            return 2;
+        }
     }
 
-    const double hyperram_lat_ns = latency_cyc * 5.0; /* 200 MHz -> 5 ns/cyc */
+    if ((!boot.elf.empty() && (!replay_path.empty() || !(sim_us > 0 && std::isfinite(sim_us)))) ||
+        (boot.elf.empty() && (boot.trace_insns || boot.target || !boot.until_uart.empty())) ||
+        (boot.target && !boot.until_uart.empty())) {
+        std::cerr << "Use standalone --elf with a positive simulation window. UART requires u380_silicon.\n";
+        return 2;
+    }
+    constexpr auto pool_bytes = HYPERRAM_SIZE - (DDR_PKT_POOL_BASE - HYPERRAM_BASE);
+    if (!timing.depth || timing.depth > pool_bytes / UlReplay::slot_bytes ||
+        !std::isfinite(timing.dtd_us) || timing.dtd_us < 0 ||
+        (timing.schedule != "serial" && timing.schedule != "event" &&
+         timing.schedule != "spin" && timing.schedule != "hybrid" && timing.schedule != "rv32") ||
+        (timing.schedule == "rv32") != !program_path.empty() ||
+        (!program_path.empty() && replay_path.empty())) {
+        std::cerr << "Invalid replay timing or schedule\n";
+        return 2;
+    }
+    if (ram.legacy_setup_ns && !explicit_bw) ram.stream_mb_s = 200.0;
+    constexpr double wire32_ns = 32 * HyperRamTiming::wire_ns_per_byte;
+    if ((ram.legacy_setup_ns && (explicit_ns || !std::isfinite(*ram.legacy_setup_ns) || *ram.legacy_setup_ns < 0)) ||
+        !std::isfinite(ram.read32_ns) || ram.read32_ns < wire32_ns ||
+        !std::isfinite(ram.write32_ns) || ram.write32_ns < wire32_ns ||
+        !std::isfinite(ram.stream_mb_s) || ram.stream_mb_s <= 0 ||
+        (!ram.legacy_setup_ns && ram.stream_mb_s > 1536) ||
+        !(n45_mhz > 0 && n45_mhz <= 1e6) || !(n22_mhz > 0 && n22_mhz <= 1e6)) {
+        std::cerr << "Invalid HyperRAM timing or core frequency\n";
+        return 2;
+    }
 
     /* 1. Instantiate Interconnect & Memories */
     AxiXbarTlm   xbar("axi_xbar");
-    SimpleMemTlm n22_dlm("n22_dlm", N22_DLM_SIZE, 5.0, 1600.0, false);
-    SimpleMemTlm onchip_sram("onchip_sram", ONCHIP_SRAM_SIZE, 20.0, 1200.0, false);
-    SimpleMemTlm hyperram("hyperram", HYPERRAM_SIZE, hyperram_lat_ns, dma2_bw_mb_s, true);
+    const bool board = !boot.elf.empty() && !boot.target;
+    const auto dlm_base = board ? BOARD_DLM_BASE : N22_DLM_BASE;
+    const auto dlm_size = board ? BOARD_DLM_SIZE : N22_DLM_SIZE;
+    SimpleMemTlm n22_dlm("n22_dlm", dlm_size, 1000.0 / n22_mhz, 1600.0);
+    SimpleMemTlm onchip_sram("onchip_sram", ONCHIP_SRAM_SIZE, 20.0, 1200.0);
+    HyperRamTlm hyperram("hyperram", HYPERRAM_SIZE, ram);
 
     /* 2. Instantiate Peripherals */
     NatDma1Tlm     dma1("nat_dma1", dma1_outstand);
-    Dma2SgTlm      dma2("dma2_sgdma", 256.0);
+    Dma2SgTlm      dma2("dma2_sgdma", ram.legacy_setup_ns ? 256 : HyperRamTiming::window_bytes);
     UsbRndisTlm    usb("usb_rndis", usb_rate_mbps, 16384U);
     SdioWifiTlm    sdio("sdio_wifi");
     CellularDtdTlm dtd("cell_dtd");
 
-    /* 3. Instantiate Cores (Swap with RISC-V VP++ ISS when running real ELF) */
-    Core0N45Stub core0("core0_n45");
-    Core2N22Stub core2("core2_n22", 200.0);
-
-    /* 4. Bind Initiators -> AXI Crossbar */
-    core0.axi_sock.bind(xbar.in_sock);
-    core2.axi_sock.bind(xbar.in_sock);
+    /* 3. Bind DMA and peripheral initiators -> AXI Crossbar */
     dma1.axi_sock.bind(xbar.in_sock);
     dma2.axi_sock.bind(xbar.in_sock);
     usb.axi_sock.bind(xbar.in_sock);
     sdio.axi_sock.bind(xbar.in_sock);
     dtd.axi_sock.bind(xbar.in_sock);
 
-    /* 5. Bind AXI Crossbar -> Targets & Register Address Routes */
-    xbar.out_sock.bind(n22_dlm.target_sock);     xbar.add_route(N22_DLM_BASE, N22_DLM_SIZE, 0);
+    /* 4. Bind AXI Crossbar -> Targets & Register Address Routes */
+    xbar.out_sock.bind(n22_dlm.target_sock);     xbar.add_route(dlm_base, dlm_size, 0);
     xbar.out_sock.bind(onchip_sram.target_sock); xbar.add_route(ONCHIP_SRAM_BASE, ONCHIP_SRAM_SIZE, 1);
     xbar.out_sock.bind(hyperram.target_sock);    xbar.add_route(HYPERRAM_BASE, HYPERRAM_SIZE, 2);
     xbar.out_sock.bind(dma1.cfg_sock);           xbar.add_route(DMA1_NAT_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 3);
@@ -77,7 +150,7 @@ int sc_main(int argc, char* argv[]) {
     xbar.out_sock.bind(sdio.cfg_sock);           xbar.add_route(SDIO_WIFI_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 5);
     xbar.out_sock.bind(dtd.cfg_sock);            xbar.add_route(CELL_DTD_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 6);
 
-    /* 6. Bind IRQ Signals */
+    /* 5. Bind IRQ Signals */
     sc_core::sc_signal<bool>     sig_irq_usb("sig_irq_usb");
     sc_core::sc_signal<uint32_t> sig_usb_bank("sig_usb_bank");
     sc_core::sc_signal<bool>     sig_irq1_dma1("sig_irq1_dma1");
@@ -85,19 +158,89 @@ int sc_main(int argc, char* argv[]) {
     sc_core::sc_signal<bool>     sig_irq_sdio("sig_irq_sdio");
     sc_core::sc_signal<bool>     sig_irq_dtd("sig_irq_dtd");
 
-    usb.irq_rx(sig_irq_usb);       core2.irq_usb_rx(sig_irq_usb);
-    usb.rx_bank_out(sig_usb_bank); core2.usb_rx_bank(sig_usb_bank);
-    dma1.irq_done(sig_irq1_dma1);  core2.irq1_dma1_done(sig_irq1_dma1);
-    dma2.irq_done(sig_irq2_dma2);  core2.irq2_dma2_done(sig_irq2_dma2);
+    usb.irq_rx(sig_irq_usb);
+    usb.rx_bank_out(sig_usb_bank);
+    dma1.irq_done(sig_irq1_dma1);
+    dma2.irq_done(sig_irq2_dma2);
     sdio.irq_rx(sig_irq_sdio);
     dtd.irq_dl_rx(sig_irq_dtd);
 
-    /* 7. Run Simulation & Export Perfetto Trace */
-    std::cout << "[U380 VP] Running " << sim_us << " us | HyperRAM L=" << latency_cyc
-              << " cyc (" << hyperram_lat_ns << " ns) | BW=" << dma2_bw_mb_s
-              << " MB/s | USB=" << usb_rate_mbps << " Mbps | DMA1 Out=" << dma1_outstand << "\n";
+#ifdef U380_VPPP
+    if (!boot.elf.empty()) {
+        usb.enabled = false;
+        try {
+            return run_n22_elf(boot, trace_out, n22_mhz, sim_us, xbar, n22_dlm, onchip_sram);
+        } catch (const std::exception& error) {
+            std::cerr << "N22 ELF failed: " << error.what() << "\n";
+            return 1;
+        }
+    }
+#endif
 
-    sc_core::sc_start(sim_us, sc_core::SC_US);
+    /* 6. Behavioral cores for USB and packet replay */
+    Core0N45Stub core0("core0_n45", n45_mhz);
+    Core2N22Stub core2("core2_n22", n22_mhz);
+    if (!program_path.empty()) {
+        std::ifstream program(program_path, std::ios::binary);
+        unsigned char word[4];
+        while (program.read(reinterpret_cast<char*>(word), sizeof(word))) {
+            core2.dma_program.push_back(word[0] | (word[1] << 8) | (word[2] << 16) |
+                                        (uint32_t(word[3]) << 24));
+            if (core2.dma_program.size() > N22_ILM_SIZE / 4) break;
+        }
+        if (!program.eof() || program.gcount() || core2.dma_program.empty()) {
+            std::cerr << "Expected a word-aligned uncompressed RV32E DMA image within N22 ILM\n";
+            return 2;
+        }
+    }
+    std::ofstream results;
+    std::unique_ptr<UlReplay> replay;
+    if (!replay_path.empty()) {
+        std::ifstream input(replay_path);
+        if (!input) {
+            std::cerr << "Cannot open " << replay_path << "\n";
+            return 2;
+        }
+        try {
+            replay = std::make_unique<UlReplay>(input, results);
+            replay->timing = timing;
+        } catch (const std::exception& error) {
+            std::cerr << "Invalid UL replay: " << error.what() << "\n";
+            return 2;
+        }
+        results.open(results_path);
+        if (!results) return 1;
+        usb.enabled = false;
+        core0.replay = core2.replay = dtd.replay = replay.get();
+    }
+
+    core0.axi_sock.bind(xbar.in_sock);
+    core2.axi_sock.bind(xbar.in_sock);
+    core2.irq_usb_rx(sig_irq_usb);
+    core2.usb_rx_bank(sig_usb_bank);
+    core2.irq1_dma1_done(sig_irq1_dma1);
+    core2.irq2_dma2_done(sig_irq2_dma2);
+
+    /* 7. Run Simulation & Export Perfetto Trace */
+    if (replay) std::cout << "[U380 VP] UL replay " << replay->packets.size() << " packets"
+                          << " | N45 chain=" << timing.dtd_us << " us | N22=" << timing.schedule;
+    else std::cout << "[U380 VP] Running " << sim_us << " us | USB=" << usb_rate_mbps << " Mbps";
+    std::cout << " | N45=" << n45_mhz << " MHz | N22=" << n22_mhz
+              << " MHz | HyperRAM x16 32B R/W=" << ram.duration_ns(true, 32) << "/" << ram.duration_ns(false, 32)
+              << " ns | stream=" << ram.stream_mb_s
+              << " MB/s | DMA1 Out=" << dma1_outstand << "\n";
+
+    if (replay) {
+        sc_core::sc_start();
+        results.close();
+        if (!results || replay->completed != replay->packets.size() ||
+            replay->submitted != replay->retired) {
+            std::cerr << "Incomplete replay at frame " << replay->completed + 1 << "\n";
+            return 1;
+        }
+    } else {
+        sc_core::sc_start(sim_us, sc_core::SC_US);
+    }
 
     if (PerfettoTracer::instance().dump_json(trace_out)) {
         std::cout << "[U380 VP] Wrote " << PerfettoTracer::instance().size()

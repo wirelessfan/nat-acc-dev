@@ -23,6 +23,8 @@ enum class TraceLane : uint32_t {
     DMA2_SGDMA = 4,
     CELL_DTD   = 5,
     SDIO_WIFI  = 6,
+    HYPERRAM   = 7,
+    N45_CORE0  = 8,
 };
 
 struct TraceEvent {
@@ -63,17 +65,19 @@ public:
         if (!ofs.is_open()) {
             return false;
         }
-        ofs << std::fixed << std::setprecision(3);
+        ofs << std::fixed << std::setprecision(6);
         ofs << "{\n  \"traceEvents\": [\n";
 
         /* Thread/Lane metadata names so Perfetto renders clean 5-lane labels */
         const struct { TraceLane lane; const char* title; } lanes[] = {
             { TraceLane::USB_RNDIS,  "1. USB_RNDIS (16KB Ping-Pong)" },
-            { TraceLane::N22_CORE2,  "2. Core2 N22 @ 200MHz (S1/S2/S3)" },
+            { TraceLane::N22_CORE2,  "2. Core2 N22 (S1/S2/S3)" },
             { TraceLane::DMA1_NAT,   "3. DMA1 (NATDMA 32B Prefetch, Out>=4)" },
             { TraceLane::DMA2_SGDMA, "4. DMA2 (SG-DMA 16KB HyperRAM)" },
             { TraceLane::CELL_DTD,   "5. Cellular DTD (5G NR RedCap)" },
             { TraceLane::SDIO_WIFI,  "6. SDIO Wi-Fi (Local Bridge / NAT)" },
+            { TraceLane::HYPERRAM,   "7. HyperRAM x16" },
+            { TraceLane::N45_CORE0,  "8. Core0 N45" },
         };
 
         bool first = true;

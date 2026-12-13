@@ -1,7 +1,7 @@
 #pragma once
 /**
  * @file core2_n22_stub.hpp
- * @brief Core2 (Andes N22 @ 200 MHz) V0.6.3 Behavioral Pipeline Model / ISS Mount Point.
+ * @brief Core2 (Andes N22) V0.6.3 Behavioral Pipeline Model / ISS Mount Point.
  *
  * V0.6.3 Upgrade: Parameterized N-Set x M-Way SoA Software Elephant-Flow Cache (default 16x4=64)
  *   - S1: Batch deduplication + local SoA lookup
@@ -15,6 +15,7 @@
 #include <tlm>
 #include <tlm_utils/simple_initiator_socket.h>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -23,11 +24,14 @@
 #include "nat_dataplane_spec_v06_3.h"
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
+#include "ul_replay.hpp"
 
 namespace u380 {
 
 class Core2N22Stub : public sc_core::sc_module {
 public:
+    UlReplay* replay = nullptr;
+    std::vector<uint32_t> dma_program;
     tlm_utils::simple_initiator_socket<Core2N22Stub> axi_sock;
     sc_core::sc_in<bool>                             irq_usb_rx;
     sc_core::sc_in<uint32_t>                         usb_rx_bank;
@@ -50,27 +54,43 @@ public:
     }
 
 private:
+    UlPacket* active_ = nullptr;
+
+    // The VP resolves time to ps. Round a response to the next core sampling
+    // edge, treating an already rounded edge as exact (notably at 225 MHz).
+    sc_core::sc_time sample_delay(sc_core::sc_time delay, unsigned stride = 1) const {
+        const double period = cyc_ns_ * stride;
+        const auto ticks = std::floor(delay.to_seconds() * 1e9 / period);
+        const sc_core::sc_time edge(ticks * period, sc_core::SC_NS);
+        return edge >= delay ? edge : sc_core::sc_time((ticks + 1) * period, sc_core::SC_NS);
+    }
+
     void mmio_write32(uint32_t addr, uint32_t val) {
-        tlm::tlm_generic_payload tr;
-        tr.set_command(tlm::TLM_WRITE_COMMAND);
-        tr.set_address(addr);
-        tr.set_data_ptr(reinterpret_cast<uint8_t*>(&val));
-        tr.set_data_length(4U);
-        tr.set_streaming_width(4U);
-        sc_core::sc_time d = sc_core::SC_ZERO_TIME;
-        axi_sock->b_transport(tr, d);
-        wait(d);
+        axi_transfer(tlm::TLM_WRITE_COMMAND, addr, &val, sizeof(val));
     }
 
     void axi_read_bytes(uint32_t addr, void* dst, uint32_t len) {
+        axi_transfer(tlm::TLM_READ_COMMAND, addr, dst, len);
+    }
+
+    void axi_transfer(tlm::tlm_command command, uint32_t addr, void* data, uint32_t len) {
         tlm::tlm_generic_payload tr;
-        tr.set_command(tlm::TLM_READ_COMMAND);
+        tr.set_command(command);
         tr.set_address(addr);
-        tr.set_data_ptr(reinterpret_cast<uint8_t*>(dst));
+        tr.set_data_ptr(static_cast<uint8_t*>(data));
         tr.set_data_length(len);
         tr.set_streaming_width(len);
         sc_core::sc_time d = sc_core::SC_ZERO_TIME;
+        const auto issue = sc_core::sc_time_stamp();
         axi_sock->b_transport(tr, d);
+        if (tr.is_response_error()) SC_REPORT_FATAL("Core2", "AXI transfer failed");
+        if (active_) {
+            const auto spent = sc_core::sc_time_stamp() - issue;
+            const auto response = sample_delay(spent + d);
+            if (addr >= DMA1_NAT_MMIO_BASE) active_->mmio += response;
+            else active_->memory += response;
+            d = response - spent;
+        }
         wait(d);
     }
 
@@ -94,8 +114,37 @@ private:
         PerfettoTracer::instance().add_span(TraceLane::N22_CORE2, name, "n22", t0, t1 - t0);
     }
 
+    void replay_loop(uint32_t pp_base);
+    void execute_dma(uint32_t base, uint32_t first, uint32_t second,
+                     uint32_t length, uint32_t client);
+    void wait_dma(sc_core::sc_in<bool>& irq, bool first);
+    sc_core::sc_time wait_completion(const sc_core::sc_event& done, bool spin, const char* name);
+    void wake_task();
+    uint32_t acquire_slot();
+    nat_hot_entry_t prefetch_entry(uint16_t idx, uint32_t pp_base);
+    const char* forward_frame(uint32_t frame_len, uint32_t pp_base);
+
+    void send_to_dtd(uint32_t src, uint32_t dst, uint32_t length, uint32_t client) {
+        if (!dma_program.empty()) {
+            execute_dma(DMA2_SG_MMIO_BASE, src, dst, length, client);
+            return;
+        }
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x08U, src);
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x0CU, dst);
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x10U, length);
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x14U, client);
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x00U, 0x3U);
+        wait_dma(irq2_dma2_done, false);
+        mmio_write32(DMA2_SG_MMIO_BASE + 0x04U, 0x2U);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x00U, dst);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x04U, length);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x08U, 0U);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x0CU, 1U);
+    }
+
     void dataplane_loop() {
-        wait(sc_core::sc_time(2.0, sc_core::SC_US));
+        if (replay) wait(replay->ready);
+        else wait(sc_core::sc_time(2.0, sc_core::SC_US));
         mmio_write32(DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, hot_table_base),
                      DDR_NAT_HOT_BASE);
         mmio_write32(DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, ctrl),
@@ -107,6 +156,10 @@ private:
         const uint32_t pp_base =
             (NAT_CH1_DST_IS_DLM_SLV != 0U) ? (N22_DLM_BASE + N22_NAT_PP_OFFSET)
                                            : (ONCHIP_SRAM_BASE + SRAM_PP_FALLBACK_OFF);
+        if (replay) {
+            replay_loop(pp_base);
+            return;
+        }
 
         while (true) {
             if (!irq_usb_rx.read()) {
@@ -134,7 +187,8 @@ private:
                     hit_cnt++;
                 } else if (freq[idx] == 1U) {
                     miss_uniq.push_back(idx);
-                    miss_gen_snap.push_back(inv_ctrl_shadow_.set_inv_gen[idx & (NAT_SW_ELEPHANT_SETS - 1U)]);
+                    const uint32_t generation = inv_ctrl_shadow_.set_inv_gen[idx & (NAT_SW_ELEPHANT_SETS - 1U)];
+                    miss_gen_snap.push_back(generation);
                 }
             }
 
@@ -177,22 +231,7 @@ private:
 
             /* Kick DMA2 in-order once all 11 packets in batch are rewritten */
             const uint32_t ddr_dst = DDR_PKT_POOL_BASE + (bank * 16384U);
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x08U, usb_src);
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x0CU, ddr_dst);
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x10U, 16384U);
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x14U, 0U);
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x00U, 0x3U);
-
-            if (!irq2_dma2_done.read()) {
-                wait(irq2_dma2_done.posedge_event());
-            }
-            mmio_write32(DMA2_SG_MMIO_BASE + 0x04U, 0x2U);
-
-            /* Ring Cellular DTD doorbell */
-            mmio_write32(CELL_DTD_MMIO_BASE + 0x00U, ddr_dst);
-            mmio_write32(CELL_DTD_MMIO_BASE + 0x04U, 16384U);
-            mmio_write32(CELL_DTD_MMIO_BASE + 0x08U, 0U);
-            mmio_write32(CELL_DTD_MMIO_BASE + 0x0CU, 1U);
+            send_to_dtd(usb_src, ddr_dst, 16384U, 0U);
         }
     }
 

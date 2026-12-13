@@ -21,6 +21,7 @@ namespace u380 {
 
 class UsbRndisTlm : public sc_core::sc_module {
 public:
+    bool enabled = true;
     tlm_utils::simple_initiator_socket<UsbRndisTlm> axi_sock;
     sc_core::sc_out<bool>                           irq_rx;
     sc_core::sc_out<uint32_t>                       rx_bank_out; /* 0 = Ping, 1 = Pong */
@@ -43,6 +44,7 @@ private:
     void rx_generator_thread() {
         irq_rx.write(false);
         rx_bank_out.write(0U);
+        if (!enabled) return;
 
         /* Wait briefly for Core0 N45 initialization */
         wait(sc_core::sc_time(10.0, sc_core::SC_US));

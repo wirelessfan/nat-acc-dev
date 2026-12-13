@@ -6,7 +6,7 @@ INC_SC   := -I$(SYSTEMC_HOME)/include
 LIB_SC   := -L$(SYSTEMC_HOME)/lib -L$(SYSTEMC_HOME)/lib-linux64 -lsystemc -lpthread
 
 TARGET   := u380_vp
-SRCS     := src/sc_main.cpp
+SRCS     := src/sc_main.cpp src/n22_dma.cpp src/ul_replay.cpp
 
 all: $(TARGET)
 
@@ -14,7 +14,7 @@ $(TARGET): $(SRCS) include/*.h include/*.hpp models/*.hpp cores/*.hpp
 	$(CXX) $(CXXFLAGS) $(INC_SC) $(SRCS) -o $(TARGET) $(LIB_SC)
 
 run: $(TARGET)
-	./$(TARGET) --sim-us 3000 --latency-cyc 300 --dma2-bw-mbps 200 --trace-out u380_trace.json
+	./$(TARGET) --sim-us 3000 --trace-out u380_trace.json
 
 clean:
 	rm -f $(TARGET) u380_trace.json

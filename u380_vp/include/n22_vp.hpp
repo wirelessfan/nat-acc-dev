@@ -1,0 +1,18 @@
+#pragma once
+
+#include <string>
+
+namespace u380 {
+class AxiXbarTlm;
+class SimpleMemTlm;
+
+struct N22Boot {
+    std::string elf;
+    std::string until_uart;
+    bool target = false;
+    bool trace_insns = false;
+};
+
+int run_n22_elf(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
+                AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram);
+}

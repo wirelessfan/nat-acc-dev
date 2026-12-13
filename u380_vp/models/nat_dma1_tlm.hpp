@@ -28,7 +28,7 @@ namespace u380 {
 class NatDma1Tlm : public sc_core::sc_module {
 public:
     tlm_utils::simple_target_socket<NatDma1Tlm>    cfg_sock;  /* MMIO 0x00..0x24 */
-    tlm_utils::simple_initiator_socket<NatDma1Tlm> axi_sock;  /* AXI4 Master (RO DDR + WO DLM/SRAM) */
+    tlm_utils::simple_initiator_socket<NatDma1Tlm> axi_sock;  /* AXI4 Master (RO HyperRAM + WO DLM/SRAM) */
     sc_core::sc_out<bool>                          irq_done;  /* IRQ1 -> PLIC / N22 */
 
     SC_HAS_PROCESS(NatDma1Tlm);
@@ -43,9 +43,18 @@ public:
         std::memset(&regs_, 0, sizeof(regs_));
         cfg_sock.register_b_transport(this, &NatDma1Tlm::cfg_b_transport);
         SC_THREAD(worker_thread);
+        SC_METHOD(drive_irq);
+        sensitive << irq_changed_;
     }
 
 private:
+    // MMIO acknowledgements run in the initiator's process. Only this method
+    // drives the SystemC signal, including during reset and W1C.
+    sc_core::sc_event irq_changed_;
+    void drive_irq() {
+        irq_done.write((regs_.status & NAT_CH1_STAT_DONE) && (regs_.ctrl & NAT_CH1_CTRL_IRQ_EN));
+    }
+
     void cfg_b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay) {
         const uint32_t off = static_cast<uint32_t>(trans.get_address());
         uint32_t* ptr      = reinterpret_cast<uint32_t*>(trans.get_data_ptr());
@@ -56,6 +65,8 @@ private:
         }
 
         if (trans.is_read()) {
+            wait(delay);
+            delay = sc_core::SC_ZERO_TIME;
             uint32_t val = 0;
             std::memcpy(&val, reinterpret_cast<const uint8_t*>(&regs_) + off, 4U);
             *ptr = val;
@@ -64,7 +75,7 @@ private:
             if (off == offsetof(nat_prefetch_dma_regs_t, ctrl)) {
                 if (val & NAT_CH1_CTRL_SOFT_RST) {
                     std::memset(&regs_, 0, sizeof(regs_));
-                    irq_done.write(false);
+                    irq_changed_.notify(sc_core::SC_ZERO_TIME);
                 } else {
                     regs_.ctrl = val & NAT_CH1_CTRL_IRQ_EN;
                     if (val & NAT_CH1_CTRL_START) {
@@ -75,9 +86,7 @@ private:
             } else if (off == offsetof(nat_prefetch_dma_regs_t, status)) {
                 /* W1C for DONE and AXI_ERR */
                 regs_.status &= ~(val & (NAT_CH1_STAT_DONE | NAT_CH1_STAT_AXI_ERR));
-                if ((regs_.status & NAT_CH1_STAT_DONE) == 0U) {
-                    irq_done.write(false);
-                }
+                irq_changed_.notify(sc_core::SC_ZERO_TIME);
             } else {
                 std::memcpy(reinterpret_cast<uint8_t*>(&regs_) + off, &val, 4U);
             }
@@ -88,7 +97,6 @@ private:
     }
 
     void worker_thread() {
-        irq_done.write(false);
         while (true) {
             wait(start_ev_);
 
@@ -128,6 +136,12 @@ private:
                     if (rd.is_response_error()) {
                         axi_err = true;
                         break;
+                    }
+                    // Replay issues one entry. Keep its DLM write behind the read
+                    // completion while retaining annotated parallel batch waves.
+                    if (wave == 1) {
+                        wait(rd_delay);
+                        rd_delay = sc_core::SC_ZERO_TIME;
                     }
 
                     /* Write 32B entry contiguously into N22 DLM / Local SRAM */
@@ -174,7 +188,7 @@ private:
                 regs_.status |= NAT_CH1_STAT_AXI_ERR;
             }
             if (regs_.ctrl & NAT_CH1_CTRL_IRQ_EN) {
-                irq_done.write(true);
+                irq_changed_.notify(sc_core::SC_ZERO_TIME);
                 PerfettoTracer::instance().add_instant(
                     TraceLane::DMA1_NAT, "IRQ1_DONE", "irq", t_end_ns);
             }

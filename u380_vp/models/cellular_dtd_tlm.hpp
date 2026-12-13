@@ -12,10 +12,12 @@
 #include <tlm_utils/simple_initiator_socket.h>
 #include <tlm_utils/simple_target_socket.h>
 #include <cstdint>
+#include <deque>
 #include <sstream>
 
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
+#include "ul_replay.hpp"
 
 namespace u380 {
 
@@ -28,6 +30,7 @@ struct CellDtdDoorbell {
 
 class CellularDtdTlm : public sc_core::sc_module {
 public:
+    UlReplay* replay = nullptr;
     tlm_utils::simple_target_socket<CellularDtdTlm>    cfg_sock;
     tlm_utils::simple_initiator_socket<CellularDtdTlm> axi_sock;
     sc_core::sc_out<bool>                              irq_dl_rx;
@@ -44,6 +47,13 @@ public:
     }
 
 private:
+    struct Descriptor {
+        CellDtdDoorbell db;
+        size_t index;
+        sc_core::sc_time ready;
+    };
+    std::deque<Descriptor> pending_;
+
     void cfg_b_transport(tlm::tlm_generic_payload& trans, sc_core::sc_time& delay) {
         const uint32_t off = static_cast<uint32_t>(trans.get_address());
         uint32_t* ptr      = reinterpret_cast<uint32_t*>(trans.get_data_ptr());
@@ -56,7 +66,17 @@ private:
             if (off == 0x00U) db_.ddr_addr  = val;
             if (off == 0x04U) db_.pkt_bytes = val;
             if (off == 0x08U) db_.cid_pdn   = val;
-            if (off == 0x0CU && (val & 1U)) tx_ev_.notify(delay);
+            if (off == 0x0CU && (val & 1U)) {
+                const auto ready = sc_core::sc_time_stamp() + delay;
+                if (replay) {
+                    if (replay->submitted - replay->retired >= replay->timing.depth)
+                        SC_REPORT_FATAL("DTD", "Descriptor FIFO overflow");
+                    ++replay->submitted;
+                    replay->packets.at(replay->current).submitted = ready;
+                }
+                pending_.push_back({db_, replay ? replay->current : 0, ready});
+                tx_ev_.notify(sc_core::SC_ZERO_TIME);
+            }
         } else if (trans.is_read()) {
             *ptr = 0U;
         }
@@ -67,17 +87,49 @@ private:
     void tx_consume_thread() {
         irq_dl_rx.write(false);
         while (true) {
-            wait(tx_ev_);
+            while (pending_.empty()) wait(tx_ev_);
+            const auto descriptor = pending_.front();
+            pending_.pop_front();
+            if (descriptor.ready > sc_core::sc_time_stamp())
+                wait(descriptor.ready - sc_core::sc_time_stamp());
+            const auto& db = descriptor.db;
             const double t0_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
-            /* Simulate Modem DPU descriptor fetch + air-interface enqueue (~15 us) */
-            wait(sc_core::sc_time(15.0, sc_core::SC_US));
+            if (replay) {
+                if (db.pkt_bytes == 0 || db.pkt_bytes > 1500)
+                    SC_REPORT_FATAL("DTD", "Invalid IPv4 packet length");
+                auto& packet = replay->packets.at(descriptor.index);
+                packet.dtd_start = sc_core::sc_time_stamp();
+                packet.payload.resize(db.pkt_bytes);
+                tlm::tlm_generic_payload read;
+                read.set_command(tlm::TLM_READ_COMMAND);
+                read.set_address(db.ddr_addr);
+                read.set_data_ptr(packet.payload.data());
+                read.set_data_length(db.pkt_bytes);
+                read.set_streaming_width(db.pkt_bytes);
+                sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+                axi_sock->b_transport(read, delay);
+                if (read.is_response_error()) SC_REPORT_FATAL("DTD", "HyperRAM read failed");
+                wait(delay);
+                packet.buffer_ready = sc_core::sc_time_stamp();
+                replay->chain_index = descriptor.index;
+                replay->chain_ready.notify(sc_core::SC_ZERO_TIME);
+                wait(replay->chain_done);
+            } else {
+                // Synthetic USB mode models an entire 16 KiB batch per kick.
+                wait(sc_core::sc_time(15.0, sc_core::SC_US));
+            }
             const double t1_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
 
             std::ostringstream args;
-            args << "{\"bytes\":" << db_.pkt_bytes << ",\"cid\":" << db_.cid_pdn << "}";
+            args << "{\"bytes\":" << db.pkt_bytes << ",\"cid\":" << db.cid_pdn
+                 << ",\"packet\":" << descriptor.index << ",\"addr\":" << db.ddr_addr << "}";
             PerfettoTracer::instance().add_span(
                 TraceLane::CELL_DTD, "DTD_OUT_Enqueue", "dtd",
                 t0_ns, t1_ns - t0_ns, args.str());
+            if (replay) {
+                ++replay->retired;
+                replay->dtd_done.notify(sc_core::SC_ZERO_TIME);
+            }
         }
     }
 
