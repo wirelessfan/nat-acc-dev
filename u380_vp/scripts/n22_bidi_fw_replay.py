@@ -1,0 +1,417 @@
+"""V0.9.2 Real RV32EMAC N22 Full Bidirectional (UL + DL) C Firmware Replay & Pressure Matrix."""
+import sys
+from pathlib import Path as _Path
+
+_U380_ROOT = _Path(__file__).resolve().parent.parent
+for _sub in ("tools", "scripts"):
+    if str(_U380_ROOT / _sub) not in sys.path:
+        sys.path.insert(0, str(_U380_ROOT / _sub))
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from build_vp import BUILD, ROOT, build, n22_toolchain
+from bidi_replay import (
+    WAN_IP,
+    build_contention_scenario,
+    build_smoke_scenario,
+    encode_wan_port,
+    eth_frame,
+    expected_dnat,
+    expected_snat,
+    ip_u32,
+    tcp_packet,
+)
+
+
+def compile_bidi_firmware(folder: Path, opt: str = "-O2") -> Path:
+    compiler, flags = n22_toolchain()
+    fw_dir = ROOT / "firmware"
+    inc_dir = ROOT / "include"
+    elf = folder / f"n22_bidi_fw_{opt.lstrip('-')}.elf"
+    subprocess.run(
+        [
+            str(compiler),
+            *flags,
+            opt,
+            "-ffreestanding",
+            "-nostdlib",
+            "-msmall-data-limit=0",
+            "-mno-relax",
+            "-mno-save-restore",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wstrict-aliasing=2",
+            f"-I{inc_dir}",
+            "-T",
+            str(fw_dir / "n22_ul_fw.ld"),
+            str(fw_dir / "n22_ul_start.S"),
+            str(fw_dir / "n22_bidi_fw.c"),
+            "-o",
+            str(elf),
+        ],
+        check=True,
+    )
+    return elf
+
+
+def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480):
+    """5G NR RedCap bidirectional peak: DL 220 Mbps + UL 110 Mbps = 330 Mbps (2:1 DL:UL, 16 flows)."""
+    if pkt_bytes < 40:
+        raise ValueError("pkt_bytes must be >= 40 (IPv4 20B + TCP 20B)")
+    flows = []
+    for i in range(16):
+        flows.append((i, i & 3, f"192.168.1.{10 + i}", 50000 + i, f"198.51.100.{10 + i}", 443, 6))
+
+    l3_payload = b"R" * (pkt_bytes - 40)
+    us_per_pkt = (pkt_bytes * 8.0) / 330.0
+    packets = []
+    expected = []
+    for k in range(total_packets):
+        idx, gen, lip, lp, rip, rp, _ = flows[k % 16]
+        wp = encode_wan_port(idx, gen)
+        t_us = int(round(k * us_per_pkt))
+        if (k % 3) == 0:
+            l3 = tcp_packet(lip, lp, rip, rp, l3_payload)
+            packets.append(("U", t_us, eth_frame(l3)))
+            expected.append(("U", None, expected_snat(l3, WAN_IP, wp)))
+        else:
+            l3 = tcp_packet(rip, rp, WAN_IP, wp, l3_payload)
+            packets.append(("D", t_us, l3))
+            expected.append(("D", None, expected_dnat(l3, lip, lp)))
+    return flows, [], packets, expected
+
+
+def p99(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    idx = min(len(s) - 1, int(0.99 * (len(s) - 1)))
+    return s[idx]
+
+
+def run_once(
+    vp: Path,
+    elf: Path,
+    folder: Path,
+    flows,
+    static_rules,
+    packets,
+    expected,
+    n22_mhz: float,
+    dtd_us: float,
+    dtd_depth: int,
+    sim_us: float,
+    tag: str,
+    inject_dma2_err: int = -1,
+) -> dict:
+    in_path = folder / f"bidi_fw_{tag}.in"
+    with in_path.open("w", encoding="utf-8") as fh:
+        fh.write(f"{ip_u32(WAN_IP)} {len(flows)} {len(static_rules)}\n")
+        for idx, gen, lip, lp, rip, rp, proto in flows:
+            fh.write(f"{idx} {gen} {ip_u32(lip)} {lp} {ip_u32(rip)} {rp} {proto}\n")
+        for wp, lp, cidx, proto in static_rules:
+            fh.write(f"{wp} {lp} {cidx} {proto}\n")
+        for d, t_us, raw in packets:
+            fh.write(f"{d} {t_us} {raw.hex()}\n")
+
+    res_path = folder / f"bidi_fw_packets_{tag}.tsv"
+    trace_path = folder / f"u380_trace_{tag}.json"
+    cmd = [
+        str(vp),
+        "--elf",
+        str(elf),
+        "--profile",
+        "natacc_target",
+        "--bidi-replay",
+        str(in_path),
+        "--results-out",
+        str(res_path),
+        "--trace-out",
+        str(trace_path),
+        "--n22-mhz",
+        str(n22_mhz),
+        "--dtd-us",
+        str(dtd_us),
+        "--dtd-depth",
+        str(dtd_depth),
+        "--sim-us",
+        str(sim_us),
+    ]
+    if inject_dma2_err >= 0:
+        cmd.extend(["--inject-dma2-err", str(inject_dma2_err)])
+
+    proc = subprocess.run(cmd, check=True, cwd=folder, capture_output=True, text=True)
+
+    m_summary = re.search(
+        r"dtd_events=(\d+)\s+n45_events=(\d+)\s+dl_preemptions=(\d+)\s+"
+        r"cpu_busy_us=([0-9.]+)\s+span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)",
+        proc.stdout,
+    )
+    dtd_events = int(m_summary.group(1)) if m_summary else 0
+    n45_events = int(m_summary.group(2)) if m_summary else 0
+    dl_preemptions = int(m_summary.group(3)) if m_summary else 0
+    cpu_busy_us = float(m_summary.group(4)) if m_summary else 0.0
+    span_us = float(m_summary.group(5)) if m_summary else 0.0
+    cpu_util_pct = float(m_summary.group(6)) if m_summary else 0.0
+    cpu_headroom_pct = float(m_summary.group(7)) if m_summary else 0.0
+
+    raw_tsv = res_path.read_bytes()
+    tsv_sha256 = hashlib.sha256(raw_tsv).hexdigest()
+    lines = raw_tsv.decode("utf-8").splitlines()
+    if len(lines) - 1 != len(expected):
+        raise RuntimeError(f"Row count mismatch: {len(lines)-1} vs {len(expected)}")
+
+    actions: dict[str, int] = {}
+    by_action: dict[str, list[dict]] = {}
+    ul_bytes = dl_bytes = 0
+    ul_lat: list[float] = []
+    dl_lat: list[float] = []
+    max_queue_us = 0.0
+    ovf_hits = 0
+    last_end = 0.0
+    total_busy_cycles = 0.0
+
+    for i, line in enumerate(lines[1:]):
+        cols = line.split("\t")
+        (
+            d,
+            arr,
+            st,
+            end,
+            q_us,
+            act,
+            ovf,
+            l3_hex,
+            minstret,
+            mcycle,
+            dma1_k,
+            ilm_f,
+            dlm_c,
+            mmio_c,
+            poll_c,
+            busy_u,
+        ) = cols[:16]
+        exp_d, exp_act, exp_l3 = expected[i]
+        if d != exp_d:
+            raise ValueError(f"Packet {i}: dir mismatch {d} != {exp_d}")
+        if inject_dma2_err == i:
+            if act != "DMA_ERR" or l3_hex != "":
+                raise ValueError(f"Packet {i}: expected DMA_ERR with empty payload, got {act}")
+        else:
+            if exp_act is not None and act != exp_act:
+                raise ValueError(f"Packet {i}: action mismatch {act} != {exp_act}")
+            got_l3 = bytes.fromhex(l3_hex) if l3_hex else b""
+            if got_l3 != exp_l3:
+                raise ValueError(
+                    f"Packet {i} ({d}/{act}): L3 byte mismatch (got {len(got_l3)} B vs exp {len(exp_l3)} B)"
+                )
+            if d == "U":
+                ul_bytes += len(got_l3)
+            else:
+                dl_bytes += len(got_l3)
+
+        actions[act] = actions.get(act, 0) + 1
+        ovf_hits += int(ovf)
+        q_val = float(q_us)
+        max_queue_us = max(max_queue_us, q_val)
+        lat = float(end) - float(arr)
+        last_end = max(last_end, float(end))
+        if d == "U":
+            ul_lat.append(lat)
+        else:
+            dl_lat.append(lat)
+
+        busy_f = float(busy_u)
+        total_busy_cycles += busy_f * n22_mhz
+        by_action.setdefault(act, []).append(
+            {
+                "minstret": int(minstret),
+                "mcycle": int(mcycle),
+                "dma1_kicks": int(dma1_k),
+                "ilm_fetches": int(ilm_f),
+                "dlm_cycles": float(dlm_c),
+                "mmio_cycles": float(mmio_c),
+                "dma_poll_cycles": float(poll_c),
+                "cpu_busy_us": busy_f,
+                "total_cycles": busy_f * n22_mhz,
+            }
+        )
+
+    action_stats = {}
+    for act, items in sorted(by_action.items()):
+        n = len(items)
+        action_stats[act] = {
+            "count": n,
+            "mean_minstret": round(sum(x["minstret"] for x in items) / n, 1),
+            "mean_mcycle": round(sum(x["mcycle"] for x in items) / n, 1),
+            "mean_ilm_fetches": round(sum(x["ilm_fetches"] for x in items) / n, 1),
+            "mean_dlm_cycles": round(sum(x["dlm_cycles"] for x in items) / n, 1),
+            "mean_mmio_cycles": round(sum(x["mmio_cycles"] for x in items) / n, 1),
+            "mean_dma_poll_cycles": round(sum(x["dma_poll_cycles"] for x in items) / n, 1),
+            "mean_cpu_busy_us": round(sum(x["cpu_busy_us"] for x in items) / n, 3),
+            "mean_total_cycles": round(sum(x["total_cycles"] for x in items) / n, 1),
+        }
+
+    dur_us = max(last_end, 1e-6)
+    ul_mbps = (ul_bytes * 8.0) / dur_us
+    dl_mbps = (dl_bytes * 8.0) / dur_us
+    total_mbps = ul_mbps + dl_mbps
+
+    return {
+        "tag": tag,
+        "packets": len(expected),
+        "n22_mhz": n22_mhz,
+        "dtd_us": dtd_us,
+        "dtd_depth": dtd_depth,
+        "actions": actions,
+        "action_stats": action_stats,
+        "overflow_hits": ovf_hits,
+        "dtd_events": dtd_events,
+        "n45_events": n45_events,
+        "dl_preemptions": dl_preemptions,
+        "ul_bytes": ul_bytes,
+        "dl_bytes": dl_bytes,
+        "duration_us": round(dur_us, 3),
+        "ul_mbps": round(ul_mbps, 3),
+        "dl_mbps": round(dl_mbps, 3),
+        "total_mbps": round(total_mbps, 3),
+        "ul_p99_us": round(p99(ul_lat), 3),
+        "dl_p99_us": round(p99(dl_lat), 3),
+        "max_queue_us": round(max_queue_us, 3),
+        "cpu_busy_us": round(cpu_busy_us, 3),
+        "span_us": round(span_us, 3),
+        "cpu_util_pct": round(cpu_util_pct, 2),
+        "cpu_headroom_pct": round(cpu_headroom_pct, 2),
+        "mean_total_cycles_per_pkt": round(total_busy_cycles / max(len(expected), 1), 1),
+        "tsv_sha256": tsv_sha256,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["smoke", "contention", "redcap330", "matrix"], default="smoke")
+    parser.add_argument("--pkt-bytes", type=int, default=297)
+    parser.add_argument("--packets", type=int, default=480)
+    parser.add_argument("--n22-mhz", type=float, default=200.0)
+    parser.add_argument("--dtd-us", type=float, default=3.0)
+    parser.add_argument("--dtd-depth", type=int, default=2)
+    parser.add_argument("--sim-us", type=float, default=200000.0)
+    parser.add_argument("--opt", choices=["O2", "Os"], default="O2")
+    parser.add_argument("--check-dma-err", action="store_true")
+    parser.add_argument("--vp", type=Path)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+
+    BUILD.mkdir(exist_ok=True)
+    folder = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix=f"n22-bidi-fw-{args.mode}-", dir=BUILD))
+    folder.mkdir(parents=True, exist_ok=True)
+    print(f"Run directory: {folder}", flush=True)
+
+    elf = compile_bidi_firmware(folder, f"-{args.opt}")
+    vp = args.vp.resolve() if args.vp else build(with_vpp=True)
+
+    if args.mode == "smoke":
+        flows, static_rules, packets, expected = build_smoke_scenario()
+        report = run_once(
+            vp, elf, folder, flows, static_rules, packets, expected,
+            args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us, f"smoke_{args.opt}"
+        )
+        if args.check_dma_err:
+            err_rep = run_once(
+                vp, elf, folder, flows, static_rules, packets, expected,
+                args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us, f"smoke_dma_err_{args.opt}",
+                inject_dma2_err=0,
+            )
+            report["dma2_err_recovery"] = {"passed": True, "actions": err_rep["actions"]}
+            print("PASS [Bidi FW Fault Injection] DMA2 AXI_ERR on UL pkt 0 recovered cleanly!")
+        (folder / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, indent=2))
+        print(f"PASS [N22 Bidi FW smoke/{args.opt}] {report['packets']} packets verified byte-for-byte!")
+        return 0
+
+    if args.mode == "contention":
+        flows, static_rules, packets, expected = build_contention_scenario(total_packets=120)
+        r_fast = run_once(vp, elf, folder, flows, static_rules, packets, expected,
+                          args.n22_mhz, 3.0, 2, args.sim_us, "dtd3_d2")
+        r_slow = run_once(vp, elf, folder, flows, static_rules, packets, expected,
+                          args.n22_mhz, 15.0, 1, args.sim_us, "dtd15_d1")
+        r_deep = run_once(vp, elf, folder, flows, static_rules, packets, expected,
+                          args.n22_mhz, 3.0, 65, args.sim_us, "dtd3_d65")
+        if r_fast["tsv_sha256"] == r_slow["tsv_sha256"]:
+            raise RuntimeError("Contention check FAILED: DTD=3us/depth=2 produced identical TSV to DTD=15us/depth=1!")
+        if r_slow["dl_preemptions"] == 0 or r_slow["max_queue_us"] <= 0.0:
+            raise RuntimeError(f"Contention check FAILED: expected DL preemption & queueing under DTD=15us/d1, got {r_slow}")
+        out = {"dtd3_d2": r_fast, "dtd15_d1": r_slow, "dtd3_d65": r_deep}
+        (folder / "report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+        print(json.dumps(out, indent=2))
+        print(
+            f"PASS [N22 Bidi FW contention/{args.opt}] dtd15_d1 max_queue={r_slow['max_queue_us']}us "
+            f"dl_preemptions={r_slow['dl_preemptions']} d65_pool_isolated=OK!"
+        )
+        return 0
+
+    if args.mode == "redcap330":
+        flows, static_rules, packets, expected = build_redcap_330_sized(args.pkt_bytes, args.packets)
+        report = run_once(
+            vp, elf, folder, flows, static_rules, packets, expected,
+            args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us,
+            f"redcap330_{args.pkt_bytes}B_{int(args.n22_mhz)}MHz_{args.opt}",
+        )
+        target_pps = 330e6 / (args.pkt_bytes * 8.0)
+        budget_cyc = (args.n22_mhz * 1e6) / target_pps
+        report["pkt_bytes"] = args.pkt_bytes
+        report["target_pps"] = round(target_pps, 1)
+        report["budget_cycles_per_pkt"] = round(budget_cyc, 1)
+        report["sustains_330mbps"] = bool(report["total_mbps"] >= 320.0 and report["cpu_util_pct"] < 99.5)
+        (folder / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps(report, indent=2))
+        print(
+            f"PASS [N22 Bidi FW redcap330/{args.opt}] {args.pkt_bytes}B @ {args.n22_mhz:.0f}MHz: "
+            f"total={report['total_mbps']:.2f} Mbps (UL={report['ul_mbps']:.2f}, DL={report['dl_mbps']:.2f}), "
+            f"cpu_util={report['cpu_util_pct']:.1f}%, headroom={report['cpu_headroom_pct']:.1f}%, "
+            f"cycles/pkt={report['mean_total_cycles_per_pkt']:.1f}/{budget_cyc:.1f}"
+        )
+        return 0
+
+    # mode == "matrix": 5 packet sizes x 3 frequencies at 330 Mbps
+    sizes = [64, 128, 297, 512, 1460]
+    freqs = [200.0, 225.0, 250.0]
+    results = []
+    for sz in sizes:
+        flows, static_rules, packets, expected = build_redcap_330_sized(sz, args.packets)
+        target_pps = 330e6 / (sz * 8.0)
+        for mhz in freqs:
+            rep = run_once(
+                vp, elf, folder, flows, static_rules, packets, expected,
+                mhz, args.dtd_us, args.dtd_depth, args.sim_us,
+                f"mat_{sz}B_{int(mhz)}MHz_{args.opt}",
+            )
+            budget_cyc = (mhz * 1e6) / target_pps
+            rep["pkt_bytes"] = sz
+            rep["target_pps"] = round(target_pps, 1)
+            rep["budget_cycles_per_pkt"] = round(budget_cyc, 1)
+            rep["sustains_330mbps"] = bool(rep["total_mbps"] >= 320.0 and rep["cpu_util_pct"] < 99.5)
+            results.append(rep)
+            print(
+                f"  [{sz:4d}B @ {mhz:3.0f}MHz] out={rep['total_mbps']:6.2f} Mbps "
+                f"(UL={rep['ul_mbps']:6.2f} DL={rep['dl_mbps']:6.2f}) | "
+                f"cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f}/{budget_cyc:6.1f} | "
+                f"util={rep['cpu_util_pct']:5.1f}% headroom={rep['cpu_headroom_pct']:5.1f}% | "
+                f"maxQ={rep['max_queue_us']:7.1f}us | {'PASS' if rep['sustains_330mbps'] else 'SATURATED'}",
+                flush=True,
+            )
+
+    (folder / "matrix_report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(f"\nMatrix saved to {folder / 'matrix_report.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

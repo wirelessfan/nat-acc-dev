@@ -1,4 +1,4 @@
-"""Cross-platform (Windows & Linux) unified regression suite for U380 Virtual Platform (V0.9.1)."""
+"""Cross-platform (Windows & Linux) unified regression suite for U380 Virtual Platform (V0.9.2)."""
 import argparse
 import os
 from pathlib import Path
@@ -35,23 +35,23 @@ def main() -> int:
         out_bin = ROOT / "build" / f"test_ssot_{sets}{'.exe' if os.name == 'nt' else ''}"
         out_bin.parent.mkdir(parents=True, exist_ok=True)
         run_step(
-            f"1/8 SSOT C11 Verification (SETS={sets})",
+            f"1/10 SSOT C11 Verification (SETS={sets})",
             [gcc, "-std=c11", "-Wall", "-Wextra", "-Werror",
              f"-DNAT_SW_ELEPHANT_SETS={sets}U", f"-I{ROOT / 'include'}",
              str(ROOT / "test" / "test_ssot.c"), "-o", str(out_bin)],
         )
-        run_step(f"1/8 Run SSOT C11 (SETS={sets})", [str(out_bin)])
+        run_step(f"1/10 Run SSOT C11 (SETS={sets})", [str(out_bin)])
 
-    run_step("2/8 UL Packet Replay Smoke (V0.8.1)",
+    run_step("2/10 UL Packet Replay Smoke (V0.8.1)",
              [py, str(ROOT / "scripts" / "replay.py")])
 
-    run_step("3/8 Bidi UL+DL+Overflow+StaticRule+ProtoGuard Smoke (V0.9.1)",
+    run_step("3/10 Bidi UL+DL+Overflow+StaticRule+ProtoGuard Smoke (V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "smoke"])
 
-    run_step("4/8 Bidi DTD/N45 Backpressure & DL Preemption Contention (V0.9.1)",
+    run_step("4/10 Bidi DTD/N45 Backpressure & DL Preemption Contention (V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "contention"])
 
-    run_step("5/8 Bidi 5G NR RedCap 330 Mbps Peak (3000 pkts, V0.9.1)",
+    run_step("5/10 Bidi 5G NR RedCap 330 Mbps Peak (3000 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "redcap330", "--packets", "3000"])
 
     if not rv32_compiler():
@@ -63,18 +63,30 @@ def main() -> int:
         print(f"\n[FAIL] {msg}\nUse --allow-skip-fw only if intentionally running behavioral-only checks.", file=sys.stderr)
         return 2
 
-    run_step("6/8 VP++ RV32EMAC Boot & Trap Regression (V0.8.1)",
+    run_step("6/10 VP++ RV32EMAC Boot & Trap Regression (V0.8.1)",
              [py, str(ROOT / "scripts" / "n22_elf.py")])
 
-    run_step("7/8 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative False-Success Test, V0.9.1)",
+    run_step("7/10 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative + DMA2 Err, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "smoke", "--opt", "O2", "--check-negative", "--check-dma-err"])
 
-    run_step("8/8 VP++ Real RV32EMAC FW 16-Flow Interleaved (-O2 & -Os, 160 pkts, V0.9.1)",
+    run_step("8/10 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-O2 & -Os, 160 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "O2"])
-    run_step("8/8 VP++ Real RV32EMAC FW 16-Flow Interleaved (-Os check, 160 pkts, V0.9.1)",
+    run_step("8/10 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-Os check, 160 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "Os"])
 
-    print("\nALL 8 REGRESSION SUITES PASSED!")
+    run_step("9/10 VP++ Real RV32EMAC Full Bidi FW Smoke (-O2 + DMA2 Err & -Os) + Contention (V0.9.2)",
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "O2", "--check-dma-err"])
+    run_step("9/10 VP++ Real RV32EMAC Full Bidi FW Smoke (-Os check, V0.9.2)",
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "Os"])
+    run_step("9/10 VP++ Real RV32EMAC Full Bidi FW DTD Backpressure & DL Preemption Contention (V0.9.2)",
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "contention", "--opt", "O2"])
+
+    run_step("10/10 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz (-O2 & -Os, V0.9.2)",
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "redcap330", "--pkt-bytes", "297", "--packets", "480", "--n22-mhz", "200", "--opt", "O2"])
+    run_step("10/10 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz (-Os check, V0.9.2)",
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "redcap330", "--pkt-bytes", "297", "--packets", "480", "--n22-mhz", "200", "--opt", "Os"])
+
+    print("\nALL 10 REGRESSION SUITES PASSED!")
     return 0
 
 

@@ -30,7 +30,7 @@ sudo apt-get update && sudo apt-get install -y \
    export N22_GCC=$HOME/toolchains/riscv-none-elf-gcc/bin/riscv-none-elf-gcc
    ```
 
-## 2. 一键全量回归（8 组测试套件）
+## 2. 一键全量回归（10 组测试套件）
 
 在仓库根目录执行：
 
@@ -42,29 +42,34 @@ python3 u380_vp/test/run_all.py
 py -3.12 u380_vp/test/run_all.py
 ```
 
-> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，8 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
+> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，10 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
 
-## 3. 回归测试矩阵（V0.9.1）
+## 3. 回归测试矩阵（V0.9.2）
 
 | 编号 | 测试脚本 / 目标 | 验证内容 | 关键验收指标 |
 |---|---|---|---|
-| 1/8 | `test/test_ssot.c` (`SETS=8/16/32`) | C11 SSOT 结构体布局、32,768 端口双射、上行溢出、原地失效、DLM 越界断言 | `-Wall -Wextra -Werror` 零警告通过 |
-| 2/8 | `scripts/replay.py` | V0.8.1 行为模型 UL 8 包回放 + DTD/N45 链 | `8 decisions, 5 DTD packets, 969 B` 逐字节一致 |
-| 3/8 | `scripts/bidi_replay.py --mode smoke` | UL+DL、2-Choice 溢出链、非法 TCP 首部长度、UDP 长度不匹配、静态 8080 端口映射 | 13/13 包逐字节一致，`PUNT_HEADER=2`, `DL_STATIC_HIT=1`, `OVERFLOW_DMA_HIT=1` |
-| 4/8 | `scripts/bidi_replay.py --mode contention` | UL/DL 独立队列、同时到包突发、DTD/N45 反压与 DL 抢占 | `dtd_events=60`, `n45_events=60`, `dtd15+depth1` 触发 `dl_preemptions>0` 且 TSV SHA-256 明确变化 |
-| 5/8 | `scripts/bidi_replay.py --mode redcap330 --packets 3000` | 5G NR RedCap 330 Mbps 峰值（2:1 DL:UL，含 DTD+N45 链） | `330.095 Mbps`，3,000 包（4.38 MB）逐字节一致，`dtd=1000, n45=1000` |
-| 6/8 | `scripts/n22_elf.py` | VP++ RV32EMAC 启动、`.data/.bss`、4 项非法 x16 异常、`MRET` 与 SRAM 签名 | `PASS` |
-| 7/8 | `scripts/n22_fw_replay.py --demo smoke --opt O2 --check-negative` | 真实 N22 C 固件 8 包回放 + **负向自测（加载非回放 ELF 必须返回非零）** | 负向退出码非零 + 8 包 969 B 逐字节一致 |
-| 8/8 | `scripts/n22_fw_replay.py --demo interleaved --packets 160` (`-O2` & `-Os`) | 真实 N22 C 固件 16 流交织 160 包双优化等级 + ILM/DLM/MMIO/DMA 周期分解 | `-O2` 与 `-Os` 均 160/160 包（47,520 B）逐字节一致 |
+| 1/10 | `test/test_ssot.c` (`SETS=8/16/32`) | C11 SSOT 结构体布局、32,768 端口双射、上行溢出、原地失效、DLM 越界断言 | `-Wall -Wextra -Werror` 零警告通过 |
+| 2/10 | `scripts/replay.py` | V0.8.1 行为模型 UL 8 包回放 + DTD/N45 链 | `8 decisions, 5 DTD packets, 969 B` 逐字节一致 |
+| 3/10 | `scripts/bidi_replay.py --mode smoke` | UL+DL、2-Choice 溢出链、非法 TCP/UDP、静态 8080 & 45000 端口优先映射 | 14/14 包逐字节一致，`PUNT_HEADER=2`, `DL_STATIC_HIT=2`, `OVERFLOW_DMA_HIT=1` |
+| 4/10 | `scripts/bidi_replay.py --mode contention` | UL/DL 独立队列、同时到包突发、DTD/N45 反压、DL 抢占与深度 65 缓冲隔离 | `dtd15+depth1` 触发 `dl_preemptions>0`，深度 65 无串包 |
+| 5/10 | `scripts/bidi_replay.py --mode redcap330 --packets 3000` | 5G NR RedCap 330 Mbps 峰值（行为模型，2:1 DL:UL，含 DTD+N45 链） | `330.095 Mbps`，3,000 包（4.38 MB）逐字节一致，`dtd=1000, n45=1000` |
+| 6/10 | `scripts/n22_elf.py` | VP++ RV32EMAC 启动、`.data/.bss`、4 项非法 x16 异常、`MRET` 与 SRAM 签名 | `PASS` |
+| 7/10 | `scripts/n22_fw_replay.py --demo smoke --opt O2 --check-negative --check-dma-err` | 真实 N22 上行 C 固件 8 包回放 + 负向自测 + DMA2 AXI_ERR 恢复 | 负向 `completed=0/N` 拒收 + DMA2 故障恢复 + 8 包逐字节一致 |
+| 8/10 | `scripts/n22_fw_replay.py --demo interleaved --packets 160` (`-O2` & `-Os`) | 真实 N22 上行 C 固件 16 流交织 160 包双优化等级 + 周期分解 | `-O2` 与 `-Os` 均 160/160 包（47,520 B）逐字节一致 |
+| 9/10 | `scripts/n22_bidi_fw_replay.py --mode smoke/contention` (`-O2` + DMA2 Err & `-Os`) | 真实 N22 单核全双向 C 固件 14 包功能 + 故障注入 + DTD 反压与 DL 抢占 | `-O2`/`-Os` 14/14 逐字节一致，`dl_preemptions=60`，深度 65 隔离通过 |
+| 10/10 | `scripts/n22_bidi_fw_replay.py --mode redcap330 --pkt-bytes 297 --packets 480 --n22-mhz 200` | 真实 N22 单核全双向 C 固件 330 Mbps @ 297 B, 200 MHz (`-O2` & `-Os`) | `-O2` 330.26 Mbps（余量 30.7%），`-Os` 330.17 Mbps（余量 15.4%），480/480 逐字节一致 |
 
 ## 4. 进阶压测与 Perfetto 时序查看
 
 ```bash
-# 16,000 包真实 N22 C 固件长稳压测
-python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --opt O2 --sim-us 500000
+# V0.9.2 真实 N22 全双向 C 固件 5 包长 × 3 主频 330 Mbps 压测矩阵
+python3 u380_vp/scripts/n22_bidi_fw_replay.py --mode matrix --packets 480 --opt O2
 
-# 16 流行为模型多调度策略评估矩阵
-python3 u380_vp/scripts/evaluate_ul.py
+# V0.9.2 297 B 稳态 3,000 包单核双向 330 Mbps 压测
+python3 u380_vp/scripts/n22_bidi_fw_replay.py --mode redcap330 --pkt-bytes 297 --packets 3000 --n22-mhz 200 --opt O2
+
+# 16,000 包真实 N22 上行 C 固件长稳压测
+python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --opt O2 --sim-us 500000
 ```
 
 所有运行均在 `u380_vp/build/` 下生成独立输出目录，包含 `report.json`、`packets.tsv` 与 `u380_trace.json`。将 `u380_trace.json` 拖入 `https://ui.perfetto.dev` 即可查看多泳道纳秒级时序与总线争用详情。

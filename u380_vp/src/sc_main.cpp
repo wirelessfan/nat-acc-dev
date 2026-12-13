@@ -93,7 +93,7 @@ int sc_main(int argc, char* argv[]) {
         }
     }
 
-    if ((!boot.elf.empty() && ((!replay_path.empty() && !boot.target) || !(sim_us > 0 && std::isfinite(sim_us)))) ||
+    if ((!boot.elf.empty() && (((!replay_path.empty() || !bidi_replay_path.empty()) && !boot.target) || !(sim_us > 0 && std::isfinite(sim_us)))) ||
         (boot.elf.empty() && (boot.trace_insns || boot.target || !boot.until_uart.empty())) ||
         (boot.target && !boot.until_uart.empty())) {
         std::cerr << "Use standalone --elf with a positive simulation window. UART requires u380_silicon.\n";
@@ -172,6 +172,26 @@ int sc_main(int argc, char* argv[]) {
     if (!boot.elf.empty()) {
         usb.enabled = false;
         try {
+            if (!bidi_replay_path.empty()) {
+                std::ifstream input(bidi_replay_path);
+                if (!input) { std::cerr << "Cannot open " << bidi_replay_path << "\n"; return 2; }
+                std::ofstream fw_results(results_path);
+                if (!fw_results) return 1;
+                BidiReplay fw_bidi(input, fw_results);
+                fw_bidi.timing = timing;
+                if (fw_bidi.ul_pool_bytes() + fw_bidi.dl_pool_bytes() > pool_bytes) {
+                    std::cerr << "Bidi UL+DL packet pool exceeds HyperRAM bounds\n";
+                    return 2;
+                }
+                Core0N45Stub core0_fw("core0_n45", n45_mhz);
+                core0_fw.axi_sock.bind(xbar.in_sock);
+                core0_fw.bidi = dtd.bidi = &fw_bidi;
+                int rc = run_n22_elf_bidi_replay(boot, trace_out, n22_mhz, sim_us,
+                                                 xbar, n22_dlm, onchip_sram, hyperram,
+                                                 fw_bidi, core0_fw.bidi_ready_);
+                fw_results.close();
+                return rc;
+            }
             if (!replay_path.empty()) {
                 std::ifstream input(replay_path);
                 if (!input) { std::cerr << "Cannot open " << replay_path << "\n"; return 2; }
