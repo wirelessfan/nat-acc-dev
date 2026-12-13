@@ -159,6 +159,25 @@ def build_ul_burst_dl_unblocked_scenario(ul_burst: int = 32):
     return flows, [], packets, expected
 
 
+def build_punt_ttl_isolation_scenario(gap_us: int):
+    """Patch 2 P1-5 regression: UL forward at t=0 followed by DL PUNT_TTL (TTL=1) at t=gap_us.
+    Verifies previous packet's reap_pending_dma2() is charged to pend.pkt_idx, not to DL PUNT_TTL."""
+    flows = [(0, 0, "192.168.1.10", 50000, "198.51.100.10", 443, 6)]
+    idx, gen, lip, lp, rip, rp, _ = flows[0]
+    wp = encode_wan_port(idx, gen)
+    ul_l3 = tcp_packet(lip, lp, rip, rp, b"UL_FWD" + b"U" * 194)
+    dl_ttl1 = tcp_packet(rip, rp, WAN_IP, wp, b"DL_TTL" + b"D" * 54, ttl=1)
+    packets = [
+        ("U", 0, eth_frame(ul_l3)),
+        ("D", gap_us, dl_ttl1),
+    ]
+    expected = [
+        ("U", "DMA_HIT", expected_snat(ul_l3, WAN_IP, wp)),
+        ("D", "PUNT_TTL", b""),
+    ]
+    return flows, [], packets, expected
+
+
 def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480, static_rule_count: int = 0):
     """5G NR RedCap bidirectional peak: DL 220 Mbps + UL 110 Mbps = 330 Mbps (2:1 DL:UL, 16 flows)."""
     if pkt_bytes < 40:
@@ -250,9 +269,11 @@ def run_once(
 
     m_summary = re.search(
         r"dtd_events=(\d+)\s+n45_events=(\d+)\s+dl_preemptions=(\d+)\s+"
-        r"cpu_busy_us=([0-9.]+)\s+compute_us=([0-9.]+)\s+dma_poll_us=([0-9.]+)\s+idle_us=([0-9.]+)\s+"
+        r"cpu_busy_us=([0-9.]+)\s+compute_us=([0-9.]+)\s+scheduler_us=([0-9.]+)\s+dma2_reap_us=([0-9.]+)\s+"
+        r"dma_poll_us=([0-9.]+)\s+idle_us=([0-9.]+)\s+"
         r"span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)\s+"
-        r"dma2_pipelined=(\d+)\s+static_fast_rejects=(\d+)\s+static_mask_hits=(\d+)\s+"
+        r"dma2_pipelined=(\d+)\s+dma2_true_overlap_count=(\d+)\s+dma2_overlap_us=([0-9.]+)\s+dma2_overlap_pct=([0-9.]+)\s+"
+        r"static_fast_rejects=(\d+)\s+static_mask_hits=(\d+)\s+"
         r"max_ul_ddr_slot=(0x[0-9a-fA-F]+)\s+min_dl_ddr_slot=(0x[0-9a-fA-F]+)",
         proc.stdout,
     )
@@ -263,16 +284,21 @@ def run_once(
     dl_preemptions = int(m_summary.group(3))
     cpu_busy_us = float(m_summary.group(4))
     compute_us = float(m_summary.group(5))
-    dma_poll_us = float(m_summary.group(6))
-    idle_us = float(m_summary.group(7))
-    span_us = float(m_summary.group(8))
-    cpu_util_pct = float(m_summary.group(9))
-    cpu_headroom_pct = float(m_summary.group(10))
-    dma2_pipelined = int(m_summary.group(11))
-    static_fast_rejects = int(m_summary.group(12))
-    static_mask_hits = int(m_summary.group(13))
-    max_ul_ddr_slot = int(m_summary.group(14), 16)
-    min_dl_ddr_slot = int(m_summary.group(15), 16)
+    scheduler_us = float(m_summary.group(6))
+    dma2_reap_us = float(m_summary.group(7))
+    dma_poll_us = float(m_summary.group(8))
+    idle_us = float(m_summary.group(9))
+    span_us = float(m_summary.group(10))
+    cpu_util_pct = float(m_summary.group(11))
+    cpu_headroom_pct = float(m_summary.group(12))
+    dma2_pipelined = int(m_summary.group(13))
+    dma2_true_overlap_count = int(m_summary.group(14))
+    dma2_overlap_us = float(m_summary.group(15))
+    dma2_overlap_pct = float(m_summary.group(16))
+    static_fast_rejects = int(m_summary.group(17))
+    static_mask_hits = int(m_summary.group(18))
+    max_ul_ddr_slot = int(m_summary.group(19), 16)
+    min_dl_ddr_slot = int(m_summary.group(20), 16)
 
     raw_tsv = res_path.read_bytes()
     tsv_sha256 = hashlib.sha256(raw_tsv).hexdigest()
@@ -366,6 +392,18 @@ def run_once(
             f"DTD/N45 event count mismatch: dtd={dtd_events}, n45={n45_events}, expected_ul_fwd={ul_fwd_count}"
         )
 
+    sum_pkt_busy_us = sum(x["cpu_busy_us"] for items in by_action.values() for x in items)
+    if abs((sum_pkt_busy_us + scheduler_us) - cpu_busy_us) > 0.05:
+        raise RuntimeError(
+            f"Timing conservation FAILED: sum_pkt_busy_us({sum_pkt_busy_us:.3f}) + "
+            f"scheduler_us({scheduler_us:.3f}) != cpu_busy_us({cpu_busy_us:.3f})"
+        )
+    if abs((cpu_busy_us + idle_us) - span_us) > 0.05:
+        raise RuntimeError(
+            f"Window conservation FAILED: cpu_busy_us({cpu_busy_us:.3f}) + "
+            f"idle_us({idle_us:.3f}) != span_us({span_us:.3f})"
+        )
+
     tail_max_queue_us = max(queue_vals[-48:]) if queue_vals else 0.0
 
     action_stats = {}
@@ -411,6 +449,9 @@ def run_once(
         "max_queue_us": round(max_queue_us, 3),
         "tail_max_queue_us": round(tail_max_queue_us, 3),
         "cpu_busy_us": round(cpu_busy_us, 3),
+        "sum_pkt_busy_us": round(sum_pkt_busy_us, 3),
+        "scheduler_us": round(scheduler_us, 3),
+        "dma2_reap_us": round(dma2_reap_us, 3),
         "compute_us": round(compute_us, 3),
         "dma_poll_us": round(dma_poll_us, 3),
         "idle_us": round(idle_us, 3),
@@ -418,6 +459,9 @@ def run_once(
         "cpu_util_pct": round(cpu_util_pct, 2),
         "cpu_headroom_pct": round(cpu_headroom_pct, 2),
         "dma2_pipelined": dma2_pipelined,
+        "dma2_true_overlap_count": dma2_true_overlap_count,
+        "dma2_overlap_us": round(dma2_overlap_us, 3),
+        "dma2_overlap_pct": round(dma2_overlap_pct, 2),
         "static_fast_rejects": static_fast_rejects,
         "static_mask_hits": static_mask_hits,
         "max_ul_ddr_slot": f"0x{max_ul_ddr_slot:08x}",
@@ -506,18 +550,34 @@ def main() -> int:
                 f"UL-burst DL-unblocked check FAILED: DL was blocked by full UL ring "
                 f"(dl_p99_us={r_burst['dl_p99_us']}, dl_preemptions={r_burst['dl_preemptions']})"
             )
+        t0_flows, t0_rules, t0_pkts, t0_exp = build_punt_ttl_isolation_scenario(0)
+        r_ttl0 = run_once(vp, elf, folder, t0_flows, t0_rules, t0_pkts, t0_exp,
+                          args.n22_mhz, 3.0, 2, args.sim_us, "punt_ttl_gap0")
+        t50_flows, t50_rules, t50_pkts, t50_exp = build_punt_ttl_isolation_scenario(50)
+        r_ttl50 = run_once(vp, elf, folder, t50_flows, t50_rules, t50_pkts, t50_exp,
+                           args.n22_mhz, 3.0, 2, args.sim_us, "punt_ttl_gap50")
+        s0 = r_ttl0["action_stats"]["PUNT_TTL"]
+        s50 = r_ttl50["action_stats"]["PUNT_TTL"]
+        if s0["mean_dma_poll_cycles"] != 0.0 or s50["mean_dma_poll_cycles"] != 0.0:
+            raise RuntimeError(f"PUNT_TTL DMA-poll leak FAILED: gap0={s0}, gap50={s50}")
+        if abs(s0["mean_cpu_busy_us"] - s50["mean_cpu_busy_us"]) > 0.05:
+            raise RuntimeError(f"PUNT_TTL reap isolation FAILED: gap0={s0}, gap50={s50}")
+
         out = {
             "dtd3_d2": r_fast,
             "dtd15_d1": r_slow,
             "dtd3_d65_slot64": r_deep,
             "ul_burst32_dl_unblocked": r_burst,
+            "punt_ttl_gap0": r_ttl0,
+            "punt_ttl_gap50": r_ttl50,
         }
         (folder / "report.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
         print(json.dumps(out, indent=2))
         print(
             f"PASS [N22 Bidi FW contention/{args.opt}] dtd15_d1 max_queue={r_slow['max_queue_us']}us "
             f"dl_preemptions={r_slow['dl_preemptions']} d65_slot64={r_deep['max_ul_ddr_slot']}/{r_deep['min_dl_ddr_slot']} "
-            f"ul_burst32_dl_p99={r_burst['dl_p99_us']}us!"
+            f"ul_burst32_dl_p99={r_burst['dl_p99_us']}us punt_ttl_gap0/50={s0['mean_cpu_busy_us']}/{s50['mean_cpu_busy_us']}us "
+            f"dma2_ovlp={r_fast['dma2_true_overlap_count']}/{r_fast['dma2_pipelined']}({r_fast['dma2_overlap_pct']}%)!"
         )
         return 0
 

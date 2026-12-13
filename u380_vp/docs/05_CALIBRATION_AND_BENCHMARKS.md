@@ -125,6 +125,23 @@ V0.9.3 Patch 1（ABI `BID3`，`-O2` `.text = 6,422 B`，`-Os` `.text = 5,128 B`�
 - `--dtd-us 3 --dtd-depth 65`（紧邻边界实测）：66 UL + 10 DL（76 包）逐字节一致，运行期断言确认 **`UL Slot 64 = 0x40120000`、`DL Slot 0 = 0x40120800`**（零偏移紧邻边界）；
 - `ul_burst32_dl_unblocked`（32 包 UL 突发 + 1 µs DL 到达，DTD 30 µs / depth 1）：DL 实测 P99 仅 **11.06 µs**（`dl_preemptions = 1`），UL 满环彻底不阻塞 DL。
 
+### 6.4 V0.9.3 Patch 2：CPU 计时守恒、DMA2 回收归属与真实重叠率
+
+Patch 2 新增 DLM `0x1000_15F8` 三态观测钩子（`SCHED` / `PKT(i)` / `REAP(pend.pkt_idx)`），在所有回放中强制断言两条守恒恒等式：
+- `cpu_busy_us == sum(packet_busy_us) + scheduler_us`（误差 ≤ 0.05 µs）
+- `span_us == cpu_busy_us + idle_us`（误差 ≤ 0.05 µs）
+
+同时直接对齐 `DMA2_SGDMA` 传输区间与下一包起始时刻，独立输出 `dma2_true_overlap_count`、`dma2_overlap_us` 与 `dma2_overlap_pct`（保留 `dma2_pipelined` 延迟回收计数）：
+
+| 场景（Debian 12 GCC 12.2.0） | `sum_pkt_busy_us` | `scheduler_us` | `cpu_busy_us` | `idle_us` | `span_us` | `dma2_reap_us` | 真实 DMA2 重叠 / 延迟回收（占比） |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 120 包突发（DTD 3 µs / d2） | 650.168 | 51.195 | 701.363 | 0.000 | 701.363 | 98.950 | **119 / 119（67.51%）** |
+| 120 包突发（DTD 15 µs / d1） | 715.698 | 56.405 | 772.103 | 719.900 | 1,492.003 | 165.925 | **72 / 72（41.10%）** |
+| 3,000 包满表 `-O2`（297 B） | 14,153.140 | 1,588.925 | 15,742.065 | 5,855.360 | 21,597.425 | 2,310.125 | 0 / 5（0.00%） |
+| 3,000 包满表 `-Os`（297 B） | 17,639.740 | 1,761.005 | 19,400.745 | 2,197.885 | 21,598.630 | 2,155.800 | 0 / 858（0.00%） |
+
+- **PUNT_TTL 回收隔离回归**（UL 转发后紧跟 DL `TTL=1`，0 µs vs 50 µs 间隔）：`PUNT_TTL` 均录得 **`dma_poll_cycles = 0.0`**，`cpu_busy_us` 为 **0.695 µs vs 0.660 µs**（差值 0.035 µs），上一包 `reap_pending_dma2()` 已完全归属回 `pend.pkt_idx`。
+
 ## 7. 本机 PCAP 上行回放用法
 
 支持无 VLAN 的 Ethernet II / 未分片 IPv4 / TCP & UDP 真实抓包回放（Wireshark `.pcapng` 可先用 `editcap` 转换）：

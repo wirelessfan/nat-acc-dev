@@ -125,6 +125,7 @@ struct N22LocalBus : sc_core::sc_module {
     N22TimingCounters& stats;
     std::function<void(uint32_t, sc_core::sc_time)> on_active_flag;
     std::function<void(uint32_t, sc_core::sc_time)> on_pkt_start;
+    std::function<void(uint32_t, sc_core::sc_time)> on_phase_hook;
 
     N22LocalBus(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref, uint32_t base,
                 sc_core::sc_time dlm_lat, N22TimingCounters& counters)
@@ -144,12 +145,13 @@ struct N22LocalBus : sc_core::sc_module {
                 std::memcpy(tr.get_data_ptr(), dlm.raw_ptr() + off, len);
             } else if (tr.is_write()) {
                 std::memcpy(dlm.raw_ptr() + off, tr.get_data_ptr(), len);
-                if (len == 4U && (off == 0x15F0U || off == 0x15F4U)) {
+                if (len == 4U && (off == 0x15F0U || off == 0x15F4U || off == 0x15F8U)) {
                     uint32_t v = 0;
                     std::memcpy(&v, tr.get_data_ptr(), 4U);
                     const sc_core::sc_time ts = sc_core::sc_time_stamp() + delay;
                     if (off == 0x15F0U && on_active_flag) on_active_flag(v, ts);
                     else if (off == 0x15F4U && on_pkt_start) on_pkt_start(v, ts);
+                    else if (off == 0x15F8U && on_phase_hook) on_phase_hook(v, ts);
                 }
             }
             delay += dlm_latency;
@@ -688,18 +690,22 @@ struct FwBidiReplayHost : sc_core::sc_module {
     double active_enter_mmio_ns = 0.0;
     uint64_t active_enter_ilm = 0;
 
-    int cur_pkt_idx = -1;
-    sc_core::sc_time cur_pkt_ts;
-    uint64_t cur_pkt_ilm = 0;
-    double cur_pkt_dlm_ns = 0.0;
-    double cur_pkt_mmio_ns = 0.0;
-    double cur_pkt_dma_poll_ns = 0.0;
+    enum class ActivePhase { IDLE, SCHED, PKT, REAP };
+    ActivePhase phase = ActivePhase::IDLE;
+    int phase_pkt_idx = -1;
+    sc_core::sc_time phase_ts;
+    uint64_t phase_ilm = 0;
+    double phase_dlm_ns = 0.0;
+    double phase_mmio_ns = 0.0;
+    double phase_dma_poll_ns = 0.0;
 
     double total_active_ns = 0.0;
     double total_active_dma_poll_ns = 0.0;
     double total_active_dlm_ns = 0.0;
     double total_active_mmio_ns = 0.0;
     uint64_t total_active_ilm = 0;
+    double scheduler_ns = 0.0;
+    double dma2_reap_ns = 0.0;
 
     bool have_first_active = false;
     double first_active_us = 0.0;
@@ -740,17 +746,31 @@ struct FwBidiReplayHost : sc_core::sc_module {
         SC_THREAD(reaper_thread);
     }
 
-    void close_cur_pkt(sc_core::sc_time ts) {
-        if (cur_pkt_idx < 0 || size_t(cur_pkt_idx) >= bidi.packets.size()) return;
-        const size_t i = size_t(cur_pkt_idx);
-        if (ts > cur_pkt_ts) {
-            pkt_cpu_busy_us[i] += (ts - cur_pkt_ts).to_seconds() * 1e6;
+    void snapshot_phase(sc_core::sc_time ts) {
+        phase_ts          = ts;
+        phase_ilm         = stats.ilm_fetches;
+        phase_dlm_ns      = stats.dlm_delay_ns;
+        phase_mmio_ns     = stats.mmio_delay_ns;
+        phase_dma_poll_ns = stats.dma_poll_ns;
+    }
+
+    void flush_phase(sc_core::sc_time ts) {
+        if (!is_active || phase == ActivePhase::IDLE) return;
+        const double dt_ns = (ts > phase_ts) ? (ts - phase_ts).to_seconds() * 1e9 : 0.0;
+        if (phase == ActivePhase::SCHED) {
+            scheduler_ns += dt_ns;
+        } else if (phase_pkt_idx >= 0 && size_t(phase_pkt_idx) < bidi.packets.size()) {
+            const size_t i = size_t(phase_pkt_idx);
+            pkt_cpu_busy_us[i]     += dt_ns * 1e-3;
+            pkt_ilm_fetches[i]     += uint32_t(stats.ilm_fetches - phase_ilm);
+            pkt_dlm_cycles[i]      += (stats.dlm_delay_ns - phase_dlm_ns) / period_ns;
+            pkt_mmio_cycles[i]     += (stats.mmio_delay_ns - phase_mmio_ns) / period_ns;
+            pkt_dma_poll_cycles[i] += (stats.dma_poll_ns - phase_dma_poll_ns) / period_ns;
+            if (phase == ActivePhase::REAP) {
+                dma2_reap_ns += dt_ns;
+            }
         }
-        pkt_ilm_fetches[i]     += uint32_t(stats.ilm_fetches - cur_pkt_ilm);
-        pkt_dlm_cycles[i]      += (stats.dlm_delay_ns - cur_pkt_dlm_ns) / period_ns;
-        pkt_mmio_cycles[i]     += (stats.mmio_delay_ns - cur_pkt_mmio_ns) / period_ns;
-        pkt_dma_poll_cycles[i] += (stats.dma_poll_ns - cur_pkt_dma_poll_ns) / period_ns;
-        cur_pkt_idx = -1;
+        snapshot_phase(ts);
     }
 
     void handle_active_flag(uint32_t flag, sc_core::sc_time ts) {
@@ -762,13 +782,18 @@ struct FwBidiReplayHost : sc_core::sc_module {
             active_enter_dlm_ns = stats.dlm_delay_ns;
             active_enter_mmio_ns = stats.mmio_delay_ns;
             active_enter_ilm = stats.ilm_fetches;
+            phase = ActivePhase::SCHED;
+            phase_pkt_idx = -1;
+            snapshot_phase(ts);
             if (!have_first_active) {
                 first_active_us = (ts - epoch).to_seconds() * 1e6;
                 have_first_active = true;
             }
         } else if (flag == 0U && is_active) {
-            close_cur_pkt(ts);
+            flush_phase(ts);
             is_active = false;
+            phase = ActivePhase::IDLE;
+            phase_pkt_idx = -1;
             if (ts > active_enter_ts) {
                 total_active_ns += (ts - active_enter_ts).to_seconds() * 1e9;
             }
@@ -782,7 +807,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
 
     void handle_pkt_start(uint32_t pkt_idx, sc_core::sc_time ts) {
         if (!boot_done || pkt_idx >= bidi.packets.size()) return;
-        close_cur_pkt(ts);
+        if (is_active) flush_phase(ts);
         auto& p = bidi.packets[pkt_idx];
         const auto arr = epoch + sc_core::sc_time(double(p.arrival_us), sc_core::SC_US);
         p.start = ts;
@@ -791,12 +816,25 @@ struct FwBidiReplayHost : sc_core::sc_module {
             first_pkt_start_us = (ts - epoch).to_seconds() * 1e6;
             have_first_start = true;
         }
-        cur_pkt_idx         = int(pkt_idx);
-        cur_pkt_ts          = ts;
-        cur_pkt_ilm         = stats.ilm_fetches;
-        cur_pkt_dlm_ns      = stats.dlm_delay_ns;
-        cur_pkt_mmio_ns     = stats.mmio_delay_ns;
-        cur_pkt_dma_poll_ns = stats.dma_poll_ns;
+        phase = ActivePhase::PKT;
+        phase_pkt_idx = int(pkt_idx);
+        snapshot_phase(ts);
+    }
+
+    void handle_phase_hook(uint32_t val, sc_core::sc_time ts) {
+        if (!boot_done || !is_active) return;
+        flush_phase(ts);
+        if (val == 0xFFFFFFFFU) {
+            phase = ActivePhase::SCHED;
+            phase_pkt_idx = -1;
+        } else if ((val & 0x80000000U) != 0U) {
+            phase = ActivePhase::REAP;
+            phase_pkt_idx = int(val & 0x3FFFFFFFU);
+        } else if ((val & 0x40000000U) != 0U) {
+            phase = ActivePhase::PKT;
+            phase_pkt_idx = int(val & 0x3FFFFFFFU);
+        }
+        snapshot_phase(ts);
     }
 
     void boot_thread() {
@@ -1036,6 +1074,7 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
                           timing_stats, period_ns, boot.inject_dma2_err);
     local_bus.on_active_flag = [&](uint32_t f, sc_core::sc_time ts) { host.handle_active_flag(f, ts); };
     local_bus.on_pkt_start   = [&](uint32_t idx, sc_core::sc_time ts) { host.handle_pkt_start(idx, ts); };
+    local_bus.on_phase_hook  = [&](uint32_t val, sc_core::sc_time ts) { host.handle_phase_hook(val, ts); };
 
     std::cout << "[VP++ Bidi FW Replay] RV32EMAC hart 2 ELF " << boot.elf
               << " | packets=" << bidi.packets.size() << " | N22=" << mhz << " MHz"
@@ -1068,9 +1107,38 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
     }
     PerfettoTracer::instance().dump_json(trace);
 
-    const double cpu_busy_us = host.total_active_ns * 1e-3;
-    const double dma_poll_us = host.total_active_dma_poll_ns * 1e-3;
-    const double compute_us  = (cpu_busy_us > dma_poll_us) ? (cpu_busy_us - dma_poll_us) : 0.0;
+    /* Compute real cross-packet DMA2 overlap directly from DMA2_SGDMA transfer spans */
+    std::vector<double> pkt_start_abs_us;
+    pkt_start_abs_us.reserve(bidi.packets.size());
+    for (size_t i = 0; i < bidi.packets.size(); ++i) {
+        if (host.pkt_done[i]) {
+            pkt_start_abs_us.push_back(bidi.packets[i].start.to_seconds() * 1e6);
+        }
+    }
+    std::sort(pkt_start_abs_us.begin(), pkt_start_abs_us.end());
+    uint32_t dma2_true_overlap_count = 0U;
+    double dma2_overlap_us = 0.0;
+    double dma2_total_xfer_us = 0.0;
+    for (const auto& ev : PerfettoTracer::instance().events()) {
+        if (ev.lane != TraceLane::DMA2_SGDMA || ev.instant || ev.dur_us <= 0.0) continue;
+        const double s_us = ev.ts_us;
+        const double e_us = ev.ts_us + ev.dur_us;
+        dma2_total_xfer_us += ev.dur_us;
+        auto it = std::upper_bound(pkt_start_abs_us.begin(), pkt_start_abs_us.end(), s_us);
+        if (it != pkt_start_abs_us.end() && *it < e_us) {
+            ++dma2_true_overlap_count;
+            dma2_overlap_us += (e_us - *it);
+        }
+    }
+    const double dma2_overlap_pct = (dma2_total_xfer_us > 0.0)
+                                        ? (dma2_overlap_us / dma2_total_xfer_us) * 100.0
+                                        : 0.0;
+
+    const double cpu_busy_us  = host.total_active_ns * 1e-3;
+    const double scheduler_us = host.scheduler_ns * 1e-3;
+    const double dma2_reap_us = host.dma2_reap_ns * 1e-3;
+    const double dma_poll_us  = host.total_active_dma_poll_ns * 1e-3;
+    const double compute_us   = (cpu_busy_us > dma_poll_us) ? (cpu_busy_us - dma_poll_us) : 0.0;
     const double win_start_us = host.have_first_active
                                     ? std::min(host.first_active_us, host.first_pkt_start_us)
                                     : host.first_pkt_start_us;
@@ -1088,12 +1156,17 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
               << std::fixed << std::setprecision(3)
               << " cpu_busy_us=" << cpu_busy_us
               << " compute_us=" << compute_us
+              << " scheduler_us=" << scheduler_us
+              << " dma2_reap_us=" << dma2_reap_us
               << " dma_poll_us=" << dma_poll_us
               << " idle_us=" << idle_us
               << " span_us=" << span_us
               << " cpu_util_pct=" << cpu_util_pct
               << " cpu_headroom_pct=" << cpu_headroom_pct
               << " dma2_pipelined=" << host.fw_dma2_pipelined
+              << " dma2_true_overlap_count=" << dma2_true_overlap_count
+              << " dma2_overlap_us=" << dma2_overlap_us
+              << " dma2_overlap_pct=" << dma2_overlap_pct
               << " static_fast_rejects=" << host.fw_static_fast_rejects
               << " static_mask_hits=" << host.fw_static_mask_hits
               << " max_ul_ddr_slot=0x" << std::hex << host.max_ul_ddr_slot

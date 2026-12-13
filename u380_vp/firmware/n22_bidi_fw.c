@@ -53,6 +53,7 @@ void *memset(void *dst, int v, size_t n) {
 #define N22_SW_CACHE_ADDR       (N22_DLM_BASE + 0x0200U)
 #define N22_FW_ACTIVE_FLAG_ADDR (N22_DLM_BASE + 0x15F0U) /* 1=active, 0=idle (monitored by N22LocalBus) */
 #define N22_FW_PKT_START_ADDR   (N22_DLM_BASE + 0x15F4U) /* pkt_idx stamped on dequeue */
+#define N22_FW_PHASE_HOOK_ADDR  (N22_DLM_BASE + 0x15F8U) /* 0x80000000|id=reap, 0x40000000|id=pkt, 0xFFFFFFFF=sched */
 #define N22_STATIC_CACHE_ADDR   (N22_DLM_BASE + 0x1600U) /* DLM static rule fast-reject cache (144 B) */
 #define N22_USB_PING_ADDR       (N22_DLM_BASE + 0x2000U) /* UL RX Ring: 8 x 2 KB slots (16 KB) */
 #define N22_USB_PONG_ADDR       (N22_DLM_BASE + 0x6000U) /* DL RX Ring: 8 x 2 KB slots (16 KB) */
@@ -747,6 +748,7 @@ int main(void) {
     const ul_hash_bucket_t *ul_idx = (const ul_hash_bucket_t *)SRAM_UL_IDX_ADDR;
     volatile uint32_t *active_flag = (volatile uint32_t *)N22_FW_ACTIVE_FLAG_ADDR;
     volatile uint32_t *pkt_start_hook = (volatile uint32_t *)N22_FW_PKT_START_ADDR;
+    volatile uint32_t *phase_hook     = (volatile uint32_t *)N22_FW_PHASE_HOOK_ADDR;
 
     /* Sync initial static rules into DLM fast-reject cache */
     sync_static_fast_cache(static_cache, ctrl->static_rule_count, ctrl->static_rule_gen);
@@ -786,7 +788,9 @@ int main(void) {
             /* Drain any in-flight DMA2 immediately when idle or UL-credit-blocked */
             if (pend.active) {
                 if (!in_active) { *active_flag = 1U; in_active = 1U; }
+                *phase_hook = 0x80000000U | pend.pkt_idx;
                 reap_pending_dma2(ctrl, &pend, &ul_submitted);
+                *phase_hook = 0xFFFFFFFFU;
                 continue;
             }
             if (in_active) {
@@ -869,8 +873,13 @@ int main(void) {
         if (res.need_dma2) {
             /* Reap previous packet's pipelined DMA2 right before kicking new DMA2 */
             if (pend.active) {
+                *phase_hook = 0x80000000U | pend.pkt_idx;
+                uint32_t ri0 = read_minstret(), rc0 = read_mcycle();
                 ctrl->fw_dma2_pipelined = ctrl->fw_dma2_pipelined + 1U;
                 reap_pending_dma2(ctrl, &pend, &ul_submitted);
+                ins0 += (read_minstret() - ri0);
+                cyc0 += (read_mcycle() - rc0);
+                *phase_hook = 0x40000000U | pkt_idx;
             }
 
             uint32_t ddr_slot = 0U;
@@ -903,7 +912,12 @@ int main(void) {
         } else {
             /* PUNT / DMA1 error: release DLM RX slot immediately and post completion */
             if (pend.active) {
+                *phase_hook = 0x80000000U | pend.pkt_idx;
+                uint32_t ri0 = read_minstret(), rc0 = read_mcycle();
                 reap_pending_dma2(ctrl, &pend, &ul_submitted);
+                ins0 += (read_minstret() - ri0);
+                cyc0 += (read_mcycle() - rc0);
+                *phase_hook = 0x40000000U | pkt_idx;
             }
             if (pick_dl) {
                 ctrl->dl_cons = ctrl->dl_cons + 1U;
@@ -917,10 +931,13 @@ int main(void) {
                             read_minstret() - ins0, read_mcycle() - cyc0,
                             d1_kicks, res.overflow_hit);
         }
+        *phase_hook = 0xFFFFFFFFU;
     }
 
     if (pend.active) {
+        *phase_hook = 0x80000000U | pend.pkt_idx;
         reap_pending_dma2(ctrl, &pend, &ul_submitted);
+        *phase_hook = 0xFFFFFFFFU;
     }
     *active_flag = 0U;
     return 0;

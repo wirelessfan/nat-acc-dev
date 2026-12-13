@@ -60,6 +60,8 @@ public:
         });
     }
 
+    const std::vector<TraceEvent>& events() const { return events_; }
+
     bool dump_json(const std::string& filepath) const {
         std::ofstream ofs(filepath);
         if (!ofs.is_open()) {
