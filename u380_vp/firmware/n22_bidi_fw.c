@@ -411,6 +411,8 @@ static void reap_pending_dma2(n22_v093_ring_ctrl_t *ctrl,
                               uint32_t *ul_submitted) {
     if (!pend->active) return;
 
+    uint32_t reap_ins = read_minstret();
+    uint32_t reap_cyc = read_mcycle();
     int err = dma2_wait_done();
     uint32_t act = pend->action_code;
     uint32_t olen = pend->out_len;
@@ -434,6 +436,9 @@ static void reap_pending_dma2(n22_v093_ring_ctrl_t *ctrl,
         ctrl->ul_cons = ctrl->ul_cons + 1U;
     }
 
+    /* Include DMA completion in the originating descriptor's CSR sample. */
+    pend->instret_delta += read_minstret() - reap_ins;
+    pend->cycle_delta += read_mcycle() - reap_cyc;
     post_completion(ctrl, pend->pkt_idx, pend->is_dl, act, olen, pend->ddr_slot,
                     pend->instret_delta, pend->cycle_delta, pend->dma1_kicks,
                     pend->overflow_hit);
@@ -910,15 +915,16 @@ int main(void) {
             pend.dma1_kicks    = d1_kicks;
             pend.overflow_hit  = res.overflow_hit;
         } else {
-            /* PUNT / DMA1 error: release DLM RX slot immediately and post completion */
+            /* Snapshot PUNT/DMA1 error before checking for an older descriptor.
+             * Charge the pending check to SCHED and release RX slots in order. */
+            uint32_t pkt_ins = read_minstret() - ins0;
+            uint32_t pkt_cyc = read_mcycle() - cyc0;
+            *phase_hook = 0xFFFFFFFFU;
             if (pend.active) {
                 *phase_hook = 0x80000000U | pend.pkt_idx;
-                uint32_t ri0 = read_minstret(), rc0 = read_mcycle();
                 reap_pending_dma2(ctrl, &pend, &ul_submitted);
-                ins0 += (read_minstret() - ri0);
-                cyc0 += (read_mcycle() - rc0);
-                *phase_hook = 0x40000000U | pkt_idx;
             }
+            *phase_hook = 0x40000000U | pkt_idx;
             if (pick_dl) {
                 ctrl->dl_cons = ctrl->dl_cons + 1U;
             } else {
@@ -928,7 +934,7 @@ int main(void) {
                 ctrl->fw_dma_err_count = ctrl->fw_dma_err_count + 1U;
             }
             post_completion(ctrl, pkt_idx, pick_dl, res.action_code, 0U, 0U,
-                            read_minstret() - ins0, read_mcycle() - cyc0,
+                            pkt_ins, pkt_cyc,
                             d1_kicks, res.overflow_hit);
         }
         *phase_hook = 0xFFFFFFFFU;
