@@ -4,7 +4,7 @@
  * @brief Cellular DPU / DTD Engine TLM-2.0 Skeleton (5G NR RedCap + Multi-PDN/IMS ready).
  *
  * Receives UL DTD doorbells from N22 (CID/PDN_ID tagged) and records DTD TX spans.
- * Extension point: add DL 220 Mbps DTD RX generator + high-priority IMS voice queue (CID != 0).
+ * Supports both UlReplay (UL-only) and BidiReplay (concurrent UL+DL with DTD/N45 backpressure).
  */
 
 #include <systemc>
@@ -18,6 +18,7 @@
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
 #include "ul_replay.hpp"
+#include "bidi_replay.hpp"
 
 namespace u380 {
 
@@ -30,7 +31,8 @@ struct CellDtdDoorbell {
 
 class CellularDtdTlm : public sc_core::sc_module {
 public:
-    UlReplay* replay = nullptr;
+    UlReplay*   replay = nullptr;
+    BidiReplay* bidi   = nullptr;
     tlm_utils::simple_target_socket<CellularDtdTlm>    cfg_sock;
     tlm_utils::simple_initiator_socket<CellularDtdTlm> axi_sock;
     sc_core::sc_out<bool>                              irq_dl_rx;
@@ -68,13 +70,21 @@ private:
             if (off == 0x08U) db_.cid_pdn   = val;
             if (off == 0x0CU && (val & 1U)) {
                 const auto ready = sc_core::sc_time_stamp() + delay;
+                size_t pkt_idx = 0;
                 if (replay) {
                     if (replay->submitted - replay->retired >= replay->timing.depth)
                         SC_REPORT_FATAL("DTD", "Descriptor FIFO overflow");
                     ++replay->submitted;
-                    replay->packets.at(replay->current).submitted = ready;
+                    pkt_idx = replay->current;
+                    replay->packets.at(pkt_idx).submitted = ready;
+                } else if (bidi) {
+                    if (bidi->ul_submitted - bidi->ul_retired >= bidi->timing.depth)
+                        SC_REPORT_FATAL("DTD", "Bidi descriptor FIFO overflow");
+                    ++bidi->ul_submitted;
+                    pkt_idx = bidi->current_ul_idx;
+                    bidi->packets.at(pkt_idx).submitted = ready;
                 }
-                pending_.push_back({db_, replay ? replay->current : 0, ready});
+                pending_.push_back({db_, pkt_idx, ready});
                 tx_ev_.notify(sc_core::SC_ZERO_TIME);
             }
         } else if (trans.is_read()) {
@@ -114,6 +124,26 @@ private:
                 replay->chain_index = descriptor.index;
                 replay->chain_ready.notify(sc_core::SC_ZERO_TIME);
                 wait(replay->chain_done);
+            } else if (bidi) {
+                if (db.pkt_bytes == 0 || db.pkt_bytes > 1500)
+                    SC_REPORT_FATAL("DTD", "Invalid IPv4 packet length in bidi");
+                auto& packet = bidi->packets.at(descriptor.index);
+                packet.out_l3.resize(db.pkt_bytes);
+                tlm::tlm_generic_payload read;
+                read.set_command(tlm::TLM_READ_COMMAND);
+                read.set_address(db.ddr_addr);
+                read.set_data_ptr(packet.out_l3.data());
+                read.set_data_length(db.pkt_bytes);
+                read.set_streaming_width(db.pkt_bytes);
+                sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+                axi_sock->b_transport(read, delay);
+                if (read.is_response_error()) SC_REPORT_FATAL("DTD", "HyperRAM read failed in bidi");
+                wait(delay);
+                packet.buffer_ready = sc_core::sc_time_stamp();
+                ++bidi->dtd_events;
+                bidi->chain_index = descriptor.index;
+                bidi->chain_ready.notify(sc_core::SC_ZERO_TIME);
+                wait(bidi->chain_done);
             } else {
                 // Synthetic USB mode models an entire 16 KiB batch per kick.
                 wait(sc_core::sc_time(15.0, sc_core::SC_US));
@@ -129,6 +159,9 @@ private:
             if (replay) {
                 ++replay->retired;
                 replay->dtd_done.notify(sc_core::SC_ZERO_TIME);
+            } else if (bidi) {
+                ++bidi->ul_retired;
+                bidi->dtd_done.notify(sc_core::SC_ZERO_TIME);
             }
         }
     }

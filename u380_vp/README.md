@@ -48,3 +48,4 @@ python3 u380_vp/test/run_all.py
 - [02. 设计架构](docs/02_ARCHITECTURE.md)
 - [03. 关键技术实现](docs/03_KEY_TECH_IMPL.md)
 - [04. 测试与回归](docs/04_TESTING_AND_REGRESSION.md)
+- [05 · HyperRAM 校准依据、调度矩阵与历史量化基准](docs/05_CALIBRATION_AND_BENCHMARKS.md)

@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <deque>
 #include <iomanip>
+#include <iostream>
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
@@ -211,16 +213,17 @@ void Core0N45Stub::seed_bidi() {
     }
     axi_write(INDEX, buckets.data(), buckets.size() * sizeof(ul_hash_bucket_t));
 
+    /* Clear static rules table before seeding configured entries */
+    std::vector<nat_static_rule_t> rules(NAT_MAX_STATIC_RULES);
     for (size_t i = 0; i < bidi->static_rules.size(); ++i) {
         const auto& r = bidi->static_rules[i];
-        nat_static_rule_t rule{};
-        rule.wan_port   = r.wan_port;
-        rule.lan_port   = r.lan_port;
-        rule.client_idx = r.client_idx;
-        rule.proto      = (r.protocol == TCP) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
-        rule.flags      = 1U;
-        axi_write(STATIC_TAB + i * sizeof(rule), &rule, sizeof(rule));
+        rules[i].wan_port   = r.wan_port;
+        rules[i].lan_port   = r.lan_port;
+        rules[i].client_idx = r.client_idx;
+        rules[i].proto      = (r.protocol == TCP) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
+        rules[i].flags      = 1U;
     }
+    axi_write(STATIC_TAB, rules.data(), rules.size() * sizeof(nat_static_rule_t));
 }
 
 void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
@@ -238,14 +241,81 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
         mmio_write32(DMA2_SG_MMIO_BASE + 0x04U, 0x2U);
     };
 
-    uint32_t slot_seq = 0;
-    for (auto& p : bidi->packets) {
+    auto kick_dtd = [&](size_t pkt_idx, uint32_t dst_addr, uint32_t len) {
+        bidi->current_ul_idx = pkt_idx;
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x00U, dst_addr);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x04U, len);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x08U, 0U);
+        mmio_write32(CELL_DTD_MMIO_BASE + 0x0CU, 1U);
+    };
+
+    std::deque<size_t> ul_q;
+    std::deque<size_t> dl_q;
+    size_t next_idx = 0;
+    bool prefer_dl = false;
+    uint32_t dl_slot_seq = 0;
+
+    auto enqueue_arrived = [&]() {
+        const auto now = sc_core::sc_time_stamp();
+        while (next_idx < bidi->packets.size()) {
+            const auto arr = epoch + sc_core::sc_time(double(bidi->packets[next_idx].arrival_us), sc_core::SC_US);
+            if (arr > now) break;
+            if (bidi->packets[next_idx].dir == 'U') ul_q.push_back(next_idx);
+            else dl_q.push_back(next_idx);
+            ++next_idx;
+        }
+    };
+
+    while (next_idx < bidi->packets.size() || !ul_q.empty() || !dl_q.empty()) {
+        enqueue_arrived();
+
+        const bool ul_has_credit = (bidi->ul_submitted - bidi->ul_retired) < bidi->timing.depth;
+        const bool ul_ready = !ul_q.empty() && ul_has_credit;
+        const bool dl_ready = !dl_q.empty();
+
+        if (!ul_ready && !dl_ready) {
+            const bool has_more = next_idx < bidi->packets.size();
+            const bool ul_inflight = bidi->ul_submitted > bidi->ul_retired;
+            if (has_more && ul_inflight) {
+                const auto next_arr = epoch + sc_core::sc_time(double(bidi->packets[next_idx].arrival_us), sc_core::SC_US);
+                const auto dt = next_arr > sc_core::sc_time_stamp() ? (next_arr - sc_core::sc_time_stamp()) : sc_core::SC_ZERO_TIME;
+                wait(dt, bidi->dtd_done);
+            } else if (ul_inflight) {
+                wait(bidi->dtd_done);
+            } else if (has_more) {
+                const auto next_arr = epoch + sc_core::sc_time(double(bidi->packets[next_idx].arrival_us), sc_core::SC_US);
+                if (next_arr > sc_core::sc_time_stamp()) wait(next_arr - sc_core::sc_time_stamp());
+            }
+            continue;
+        }
+
+        size_t pkt_idx = 0;
+        if (dl_ready && !ul_ready) {
+            if (!ul_q.empty()) ++bidi->preemptions; /* DL preempts backpressured UL! */
+            pkt_idx = dl_q.front();
+            dl_q.pop_front();
+        } else if (ul_ready && !dl_ready) {
+            pkt_idx = ul_q.front();
+            ul_q.pop_front();
+        } else {
+            /* Both UL and DL ready simultaneously: alternate fairly */
+            if (prefer_dl) {
+                pkt_idx = dl_q.front();
+                dl_q.pop_front();
+            } else {
+                pkt_idx = ul_q.front();
+                ul_q.pop_front();
+            }
+            prefer_dl = !prefer_dl;
+        }
+
+        auto& p = bidi->packets[pkt_idx];
         const auto arrival = epoch + sc_core::sc_time(double(p.arrival_us), sc_core::SC_US);
-        if (arrival > sc_core::sc_time_stamp()) wait(arrival - sc_core::sc_time_stamp());
         p.start = sc_core::sc_time_stamp();
+        p.queue_wait = p.start > arrival ? (p.start - arrival) : sc_core::SC_ZERO_TIME;
 
         if (p.dir == 'U') {
-            /* === UPLINK (LAN -> WAN) === */
+            /* === UPLINK (LAN -> WAN -> DMA2 -> DTD -> Core0 N45 Chain) === */
             axi_transfer(tlm::TLM_WRITE_COMMAND, RX_BUF, p.frame.data(), p.frame.size());
             uint8_t hdr[ETH + 40]{};
             axi_read_bytes(RX_BUF, hdr, std::min<uint32_t>(p.frame.size(), sizeof(hdr)));
@@ -261,8 +331,12 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                 p.action = "PUNT_HEADER";
             } else if (ip[8] <= 1) {
                 p.action = "PUNT_TTL";
+            } else if (proto == TCP && (length < 40 || ((l4[12] >> 4) * 4 < 20) || (20 + (l4[12] >> 4) * 4 > length))) {
+                p.action = "PUNT_HEADER";
             } else if (proto == TCP && ((l4[13] & 0x17) != 0x10)) {
                 p.action = "PUNT_TCP_CONTROL";
+            } else if (proto == UDP && (be16(l4 + 4) < 8 || be16(l4 + 4) != uint16_t(length - 20))) {
+                p.action = "PUNT_HEADER";
             } else {
                 const UlFlow flow{be32(ip + 12), be32(ip + 16), be16(l4), be16(l4 + 2), proto, 0, 0};
                 const BidiCandidates cand(flow);
@@ -298,13 +372,14 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                     translate_snat(ip, bidi->wan_ip, nat_encode_wan_port(idx, out_e.port_gen));
                     axi_transfer(tlm::TLM_WRITE_COMMAND, RX_BUF + ETH, ip, proto == TCP ? 40 : 28);
 
-                    const uint32_t slot_addr = DDR_PKT_POOL_BASE + (slot_seq++ % 4U) * BidiReplay::slot_bytes;
+                    const uint32_t slot_addr = DDR_PKT_POOL_BASE +
+                                               (bidi->ul_submitted % bidi->timing.depth) * BidiReplay::slot_bytes;
                     const auto t_d2 = sc_core::sc_time_stamp();
                     dma2_copy(RX_BUF + ETH, slot_addr, length, out_e.client_idx);
                     p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);
 
-                    p.out_l3.resize(length);
-                    axi_read_bytes(slot_addr, p.out_l3.data(), length);
+                    /* Kick Cellular DTD -> Core0 N45 async chain (no bypass!) */
+                    kick_dtd(pkt_idx, slot_addr, length);
                     p.overflow_hit = via_overflow;
                     if (via_overflow) return cached ? "OVERFLOW_CACHE_HIT" : "OVERFLOW_DMA_HIT";
                     return cached ? "CACHE_HIT" : "DMA_HIT";
@@ -339,8 +414,11 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                 }
                 p.action = matched ? matched : "PUNT_INDEX";
             }
+            if (p.submitted == sc_core::SC_ZERO_TIME) {
+                p.end = sc_core::sc_time_stamp();
+            }
         } else {
-            /* === DOWNLINK (WAN -> LAN, O(1) 15-bit Port Decode, 0 Hash Lookup!) === */
+            /* === DOWNLINK (WAN -> LAN, O(1) 15-bit Port Decode + Static Rule Lookup) === */
             axi_transfer(tlm::TLM_WRITE_COMMAND, DL_RX_BUF, p.frame.data(), p.frame.size());
             uint8_t ip[40]{};
             axi_read_bytes(DL_RX_BUF, ip, std::min<uint32_t>(p.frame.size(), sizeof(ip)));
@@ -354,14 +432,48 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                 p.action = "PUNT_HEADER";
             } else if (ip[8] <= 1) {
                 p.action = "PUNT_TTL";
+            } else if (proto == TCP && (length < 40 || ((l4[12] >> 4) * 4 < 20) || (20 + (l4[12] >> 4) * 4 > length))) {
+                p.action = "PUNT_HEADER";
             } else if (proto == TCP && ((l4[13] & 0x17) != 0x10)) {
                 p.action = "PUNT_TCP_CONTROL";
+            } else if (proto == UDP && (be16(l4 + 4) < 8 || be16(l4 + 4) != uint16_t(length - 20))) {
+                p.action = "PUNT_HEADER";
             } else {
                 const uint16_t wan_port = be16(l4 + 2); /* dst port on DL */
                 uint16_t idx = 0;
                 uint8_t decoded_gen = 0;
                 if (nat_decode_wan_port(wan_port, &idx, &decoded_gen) != 0) {
-                    p.action = "PUNT_PORT_RANGE";
+                    /* Dynamic port range missed: check SRAM Static Port-Forwarding Table */
+                    const uint8_t exp_proto = (proto == TCP) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
+                    bool static_hit = false;
+                    nat_static_rule_t rules[NAT_MAX_STATIC_RULES]{};
+                    if (!bidi->static_rules.empty()) {
+                        axi_read_bytes(STATIC_TAB, rules, bidi->static_rules.size() * sizeof(nat_static_rule_t));
+                    }
+                    for (size_t ri = 0; ri < bidi->static_rules.size(); ++ri) {
+                        const auto& rule = rules[ri];
+                        if ((rule.flags & 1U) && rule.wan_port == wan_port &&
+                            rule.proto == exp_proto && rule.client_idx < NAT_MAX_CLIENTS) {
+                            nat_client_entry_t cli{};
+                            axi_read_bytes(CLIENTS + rule.client_idx * sizeof(cli), &cli, sizeof(cli));
+                            if (cli.flags & 1U) {
+                                run_cpu_stage("DL_Static_DNAT", 120);
+                                translate_dnat(ip, cli.lan_ip, rule.lan_port);
+                                axi_transfer(tlm::TLM_WRITE_COMMAND, DL_RX_BUF, ip, proto == TCP ? 40 : 28);
+                                const uint32_t slot_addr = DDR_PKT_POOL_BASE + 0x20000U +
+                                                           (dl_slot_seq++ % 4U) * BidiReplay::slot_bytes;
+                                const auto t_d2 = sc_core::sc_time_stamp();
+                                dma2_copy(DL_RX_BUF, slot_addr, length, rule.client_idx);
+                                p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);
+                                p.out_l3.resize(length);
+                                axi_read_bytes(slot_addr, p.out_l3.data(), length);
+                                p.action = "DL_STATIC_HIT";
+                                static_hit = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!static_hit) p.action = "PUNT_PORT_RANGE";
                 } else {
                     const auto set = idx & (NAT_SW_ELEPHANT_SETS - 1);
                     axi_read_bytes(ONCHIP_SRAM_BASE + SRAM_SW_INV_GEN_OFF,
@@ -394,8 +506,8 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                             translate_dnat(ip, cli.lan_ip, entry.lan_port);
                             axi_transfer(tlm::TLM_WRITE_COMMAND, DL_RX_BUF, ip, proto == TCP ? 40 : 28);
 
-                            const uint32_t slot_addr = DDR_PKT_POOL_BASE + 0x10000U +
-                                                       (slot_seq++ % 4U) * BidiReplay::slot_bytes;
+                            const uint32_t slot_addr = DDR_PKT_POOL_BASE + 0x20000U +
+                                                       (dl_slot_seq++ % 4U) * BidiReplay::slot_bytes;
                             const auto t_d2 = sc_core::sc_time_stamp();
                             dma2_copy(DL_RX_BUF, slot_addr, length, entry.client_idx);
                             p.dma2_wait += (sc_core::sc_time_stamp() - t_d2);
@@ -407,23 +519,33 @@ void Core2N22Stub::bidi_replay_loop(uint32_t pp_base) {
                     }
                 }
             }
+            p.end = sc_core::sc_time_stamp();
         }
-        p.end = sc_core::sc_time_stamp();
     }
 
+    /* Drain all in-flight UL packets through DTD + Core0 N45 chain */
+    while (bidi->ul_retired < bidi->ul_submitted) {
+        wait(bidi->dtd_done);
+    }
+
+    std::cout << "[U380 VP Bidi] completed=" << bidi->packets.size()
+              << " dtd_events=" << bidi->dtd_events
+              << " n45_events=" << bidi->n45_events
+              << " dl_preemptions=" << bidi->preemptions << "\n";
+
     auto& out = bidi->results;
-    out << "dir\tarrival_us\tstart_us\tend_us\taction\tdma1_us\tdma2_us\toverflow\tl3_hex\n"
+    out << "dir\tarrival_us\tstart_us\tend_us\taction\tdma1_us\tdma2_us\toverflow\tl3_hex\tqueue_us\tdtd_us\n"
         << std::fixed << std::setprecision(6);
     const auto us = [](sc_core::sc_time t) { return t.to_seconds() * 1e6; };
     constexpr char digits[] = "0123456789abcdef";
     for (const auto& p : bidi->packets) {
         out << p.dir << '\t' << p.arrival_us << '\t' << us(p.start - epoch) << '\t'
-            << us(p.end - epoch) << '\t' << p.action << '\t'
+            << us(p.end - epoch) << '\t' << (p.action ? p.action : "MISSING") << '\t'
             << us(p.dma1_wait) << '\t' << us(p.dma2_wait) << '\t'
             << (p.overflow_hit ? 1 : 0) << '\t';
         for (uint8_t b : p.out_l3) out << digits[b >> 4] << digits[b & 15];
-        out << '\n';
-        ++bidi->completed;
+        out << '\t' << us(p.queue_wait) << '\t' << us(p.dtd_wait) << '\n';
+        if (p.action) ++bidi->completed;
     }
 }
 

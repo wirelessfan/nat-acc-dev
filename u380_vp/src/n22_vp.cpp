@@ -11,6 +11,10 @@
 #include "platform/common/bus.h"
 #include "util/propertytree.h"
 
+#include <tlm_utils/simple_initiator_socket.h>
+#include <tlm_utils/simple_target_socket.h>
+
+#include <cmath>
 #include <fstream>
 #include <optional>
 #include <stdexcept>
@@ -93,18 +97,108 @@ struct TimeSource : clint_if {
     }
 };
 
+struct N22TimingCounters {
+    uint64_t ilm_fetches   = 0;
+    uint64_t dlm_accesses  = 0;
+    uint64_t ext_accesses  = 0;
+    uint64_t dma_polls     = 0;
+    double   dlm_delay_ns  = 0.0;
+    double   mmio_delay_ns = 0.0;
+    double   dma_poll_ns   = 0.0;
+};
+
+/**
+ * Tightly-Coupled Local Memory (ILM/DLM) + External AXI Router for Andes N22.
+ * Separates 0-wait local ILM fetch, 1-cycle local DLM port (bypassing AXI crossbar),
+ * external AXI/SRAM/MMIO latency, and DMA1/DMA2 status polling wait time.
+ */
+struct N22LocalBus : sc_core::sc_module {
+    tlm_utils::simple_target_socket<N22LocalBus>    cpu_sock{"cpu_sock"};
+    tlm_utils::simple_initiator_socket<N22LocalBus> ext_sock{"ext_sock"};
+
+    SimpleMemTlm& dlm;
+    const uint32_t dlm_base;
+    const sc_core::sc_time dlm_latency;
+    N22TimingCounters& stats;
+
+    N22LocalBus(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref, uint32_t base,
+                sc_core::sc_time dlm_lat, N22TimingCounters& counters)
+        : sc_core::sc_module(name), dlm(dlm_ref), dlm_base(base),
+          dlm_latency(dlm_lat), stats(counters) {
+        cpu_sock.register_b_transport(this, &N22LocalBus::b_transport);
+    }
+
+    void b_transport(tlm::tlm_generic_payload& tr, sc_core::sc_time& delay) {
+        const uint32_t addr = static_cast<uint32_t>(tr.get_address());
+        const uint32_t len  = tr.get_data_length();
+
+        // Direct 1-cycle N22 DLM port (no AXI crossbar hop)
+        if (addr >= dlm_base && uint64_t(addr) + len <= uint64_t(dlm_base) + dlm.size()) {
+            const uint32_t off = addr - dlm_base;
+            if (tr.is_read()) {
+                std::memcpy(tr.get_data_ptr(), dlm.raw_ptr() + off, len);
+            } else if (tr.is_write()) {
+                std::memcpy(dlm.raw_ptr() + off, tr.get_data_ptr(), len);
+            }
+            delay += dlm_latency;
+            ++stats.dlm_accesses;
+            stats.dlm_delay_ns += dlm_latency.to_seconds() * 1e9;
+            tr.set_response_status(tlm::TLM_OK_RESPONSE);
+            return;
+        }
+
+        // External AXI / Shared SRAM / MMIO / HyperRAM
+        const sc_core::sc_time before_abs = sc_core::sc_time_stamp() + delay;
+        ext_sock->b_transport(tr, delay);
+        const sc_core::sc_time after_abs  = sc_core::sc_time_stamp() + delay;
+        const double delta_ns = (after_abs - before_abs).to_seconds() * 1e9;
+        ++stats.ext_accesses;
+
+        const bool is_dma_status_poll = tr.is_read() && (
+            addr == (DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, status)) ||
+            addr == (DMA2_SG_MMIO_BASE + 0x04U));
+        if (is_dma_status_poll) {
+            ++stats.dma_polls;
+            stats.dma_poll_ns += delta_ns;
+        } else {
+            stats.mmio_delay_ns += delta_ns;
+        }
+    }
+};
+
 struct InstructionPort : instr_memory_if {
     rv32::CombinedMemoryInterface& memory;
     rv32::ISS& cpu;
     const bool trace;
+    SimpleMemTlm* direct_ilm = nullptr;
+    uint32_t direct_ilm_base = 0;
+    N22TimingCounters* stats = nullptr;
     uint64_t fetched = 0;
     uint64_t compressed = 0;
 
-    InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace)
-        : memory(memory), cpu(cpu), trace(trace) {}
+    InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace,
+                    SimpleMemTlm* ilm_ptr = nullptr, uint32_t ilm_base = 0,
+                    N22TimingCounters* counters = nullptr)
+        : memory(memory), cpu(cpu), trace(trace),
+          direct_ilm(ilm_ptr), direct_ilm_base(ilm_base), stats(counters) {}
 
     uint32_t load_instr(uint64_t pc) override {
-        uint32_t word = memory.load_instr(pc);
+        uint32_t word = 0;
+        if (direct_ilm && pc >= direct_ilm_base &&
+            pc + 2 <= uint64_t(direct_ilm_base) + direct_ilm->size()) {
+            // Tightly-coupled ILM fetch: 0 AXI crossbar overhead (1 issue cycle accounted by ISS)
+            const uint64_t off = pc - direct_ilm_base;
+            if (off + 4 <= direct_ilm->size()) {
+                std::memcpy(&word, direct_ilm->raw_ptr() + off, 4);
+            } else {
+                uint16_t half = 0;
+                std::memcpy(&half, direct_ilm->raw_ptr() + off, 2);
+                word = half;
+            }
+            if (stats) ++stats->ilm_fetches;
+        } else {
+            word = memory.load_instr(pc);
+        }
         ++fetched;
         if ((word & 3) != 3) {
             ++compressed;
@@ -276,7 +370,8 @@ struct N22FwMailbox {
     uint32_t instret_delta;
     uint32_t cycle_delta;
     uint32_t dma1_kicks;
-    uint32_t rsvd[5];
+    uint32_t dma_err_count;
+    uint32_t rsvd[4];
 };
 
 static const char* fw_action_name(uint32_t code) {
@@ -286,7 +381,9 @@ static const char* fw_action_name(uint32_t code) {
         case 3U: return "PUNT_HEADER";
         case 4U: return "PUNT_TTL";
         case 5U: return "PUNT_TCP_CONTROL";
-        default: return "PUNT_INDEX";
+        case 6U: return "PUNT_INDEX";
+        case 7U: return "DMA_ERR";
+        default: return "UNKNOWN";
     }
 }
 
@@ -294,18 +391,29 @@ struct FwReplayHost : sc_core::sc_module {
     SimpleMemTlm& dlm;
     SimpleMemTlm& sram;
     UlReplay& replay;
+    N22TimingCounters& stats;
+    const double period_ns;
     std::vector<uint32_t> pkt_instret;
     std::vector<uint32_t> pkt_cycles;
     std::vector<uint32_t> pkt_dma1;
+    std::vector<uint32_t> pkt_ilm_fetches;
+    std::vector<double>   pkt_dlm_cycles;
+    std::vector<double>   pkt_mmio_cycles;
+    std::vector<double>   pkt_dma_poll_cycles;
+    std::vector<bool>     pkt_done;
     sc_core::sc_time epoch;
 
     SC_HAS_PROCESS(FwReplayHost);
 
     FwReplayHost(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref,
-                 SimpleMemTlm& sram_ref, UlReplay& rep)
+                 SimpleMemTlm& sram_ref, UlReplay& rep,
+                 N22TimingCounters& counters, double cyc_ns)
         : sc_core::sc_module(name), dlm(dlm_ref), sram(sram_ref), replay(rep),
+          stats(counters), period_ns(cyc_ns),
           pkt_instret(rep.packets.size(), 0), pkt_cycles(rep.packets.size(), 0),
-          pkt_dma1(rep.packets.size(), 0) {
+          pkt_dma1(rep.packets.size(), 0), pkt_ilm_fetches(rep.packets.size(), 0),
+          pkt_dlm_cycles(rep.packets.size(), 0.0), pkt_mmio_cycles(rep.packets.size(), 0.0),
+          pkt_dma_poll_cycles(rep.packets.size(), 0.0), pkt_done(rep.packets.size(), false) {
         SC_THREAD(host_thread);
     }
 
@@ -331,6 +439,8 @@ struct FwReplayHost : sc_core::sc_module {
             const uint32_t slot_addr = DDR_PKT_POOL_BASE +
                                        (replay.submitted % replay.timing.depth) * UlReplay::slot_bytes;
             const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
+
+            const N22TimingCounters before = stats;
             mb->frame_len = uint32_t(pkt.frame.size());
             mb->wan_ip    = replay.wan_ip;
             mb->now_tick  = now_tick;
@@ -341,10 +451,19 @@ struct FwReplayHost : sc_core::sc_module {
             while (mb->tx_done == 0U) {
                 wait(sc_core::sc_time(20.0, sc_core::SC_NS));
             }
-            pkt.action   = fw_action_name(mb->action_code);
-            pkt_instret[i] = mb->instret_delta;
-            pkt_cycles[i]  = mb->cycle_delta;
-            pkt_dma1[i]    = mb->dma1_kicks;
+            const N22TimingCounters after = stats;
+
+            pkt.action            = fw_action_name(mb->action_code);
+            pkt_instret[i]        = mb->instret_delta;
+            pkt_cycles[i]         = mb->cycle_delta;
+            pkt_dma1[i]           = mb->dma1_kicks;
+            pkt_ilm_fetches[i]    = uint32_t(after.ilm_fetches - before.ilm_fetches);
+            pkt_dlm_cycles[i]     = (after.dlm_delay_ns - before.dlm_delay_ns) / period_ns;
+            pkt_mmio_cycles[i]    = (after.mmio_delay_ns - before.mmio_delay_ns) / period_ns;
+            pkt_dma_poll_cycles[i]= (after.dma_poll_ns - before.dma_poll_ns) / period_ns;
+            pkt_done[i]           = true;
+            ++replay.completed;
+
             pkt.released = sc_core::sc_time_stamp();
             if (pkt.submitted == sc_core::SC_ZERO_TIME) pkt.end = pkt.released;
             ++replay.current;
@@ -359,7 +478,8 @@ struct FwReplayHost : sc_core::sc_module {
 
 int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
                        AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram, UlReplay& replay) {
-    const sc_core::sc_time period(1000.0 / mhz, sc_core::SC_NS);
+    const double period_ns = 1000.0 / mhz;
+    const sc_core::sc_time period(period_ns, sc_core::SC_NS);
     tlm::tlm_global_quantum::instance().set(period * 10);
     VPPP_PROPERTY_SET("ISS", "clock_cycle_period", sc_core::sc_time, period);
     VPPP_PROPERTY_SET("ISS", "use_legacy_instr_clock_cycle_model", uint64_t, 0);
@@ -375,7 +495,13 @@ int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz
     rv32::CombinedMemoryInterface memory("n22_memory", cpu);
     memory.bus_lock = std::make_shared<BusLock>();
     memory.dmi_enable(false);
-    memory.isock.bind(bus.in_sock);
+
+    // Tightly-coupled ILM/DLM local timing router (bypasses AXI crossbar for TCM accesses)
+    N22TimingCounters timing_stats;
+    N22LocalBus local_bus("n22_local_bus", dlm, N22_DLM_BASE, period, timing_stats);
+    memory.isock.bind(local_bus.cpu_sock);
+    local_bus.ext_sock.bind(bus.in_sock);
+
     bus.out_sock.bind(ilm.target_sock);
     bus.add_route(code.base, code.get_size(), 7);
     ExitPort exit("n22_exit", cpu);
@@ -383,38 +509,46 @@ int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz
     bus.add_route(TRACE_MMIO_BASE, 4, 8);
 
     TimeSource timer;
-    InstructionPort instructions(memory, cpu, boot.trace_insns);
+    InstructionPort instructions(memory, cpu, boot.trace_insns, &ilm, N22_ILM_BASE, &timing_stats);
     cpu.init(&instructions, false, &memory, false, &timer, entry, data.base + data.get_size());
     rv32::DirectCoreRunner<rv32::ISS> runner(cpu);
-    FwReplayHost host("fw_replay_host", dlm, sram, replay);
+    FwReplayHost host("fw_replay_host", dlm, sram, replay, timing_stats, period_ns);
 
     std::cout << "[VP++ FW Replay] RV32EMAC hart 2 ELF " << boot.elf
-              << " | packets=" << replay.packets.size() << " | N22=" << mhz << " MHz\n";
+              << " | packets=" << replay.packets.size() << " | N22=" << mhz << " MHz"
+              << " | TCM_ILM=0-wait TCM_DLM=1-cyc\n";
     sc_core::sc_start(sim_us, sc_core::SC_US);
 
     const bool finished = sc_core::sc_get_status() == sc_core::SC_STOPPED &&
                           cpu.get_status() == CoreExecStatus::Terminated &&
                           exit.status == 0;
     auto& out = replay.results;
-    out << "arrival_us\tstart_us\tend_us\taction\tl3_hex\tminstret\tmcycle\tdma1_kicks\n"
+    out << "arrival_us\tstart_us\tend_us\taction\tl3_hex\tminstret\tmcycle\tdma1_kicks"
+        << "\tilm_fetches\tdlm_cycles\tmmio_cycles\tdma_poll_cycles\n"
         << std::fixed << std::setprecision(6);
     const auto us = [](sc_core::sc_time tm) { return tm.to_seconds() * 1e6; };
     constexpr char digits[] = "0123456789abcdef";
     for (size_t i = 0; i < replay.packets.size(); ++i) {
         const auto& p = replay.packets[i];
-        out << p.arrival_us << '\t' << us(p.start - host.epoch) << '\t'
-            << us(p.end - host.epoch) << '\t' << (p.action ? p.action : "MISSING") << '\t';
+        const bool ok = host.pkt_done[i];
+        out << p.arrival_us << '\t' << (ok ? us(p.start - host.epoch) : 0.0) << '\t'
+            << (ok ? us(p.end - host.epoch) : 0.0) << '\t'
+            << (ok && p.action ? p.action : "MISSING") << '\t';
         for (uint8_t b : p.payload) out << digits[b >> 4] << digits[b & 15];
         out << '\t' << host.pkt_instret[i] << '\t' << host.pkt_cycles[i]
-            << '\t' << host.pkt_dma1[i] << '\n';
-        ++replay.completed;
+            << '\t' << host.pkt_dma1[i] << '\t' << host.pkt_ilm_fetches[i]
+            << '\t' << host.pkt_dlm_cycles[i] << '\t' << host.pkt_mmio_cycles[i]
+            << '\t' << host.pkt_dma_poll_cycles[i] << '\n';
     }
     PerfettoTracer::instance().dump_json(trace);
-    std::cout << "[VP++ FW Replay] " << (finished ? "halt status=0" : "incomplete/timeout")
+    const bool all_done = (replay.completed == replay.packets.size()) && (replay.submitted == replay.retired);
+    std::cout << "[VP++ FW Replay] " << (finished && all_done ? "halt status=0" : "FAILED/INCOMPLETE")
+              << " completed=" << replay.completed << "/" << replay.packets.size()
+              << " dtd=" << replay.retired << "/" << replay.submitted
               << " total_fetched=" << instructions.fetched
               << " total_minstret=" << cpu.csrs.instret.reg.val
               << " elapsed=" << sc_core::sc_time_stamp() << "\n";
-    return (finished && replay.completed == replay.packets.size() && replay.submitted == replay.retired) ? 0 : 1;
+    return (finished && all_done) ? 0 : 1;
 }
 
 } // namespace u380

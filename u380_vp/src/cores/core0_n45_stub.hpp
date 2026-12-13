@@ -4,7 +4,7 @@
  * @brief Core0 (Andes N45: PS + AP Control Plane) Stub / ISS Mount Point.
  *
  * Day-1 behavior: populates 256 KB NAT Hot Table in HyperRAM and 256 B Client Table in SRAM
- * as the Single-Writer (Core0), then handles completed UL buffers during replay.
+ * as the Single-Writer (Core0), then handles completed UL buffers during replay & bidi replay.
  *
  * TODO (Phase 2): Replace this stub with RISC-V VP++ RV64GC/RV32GC ISS running real FreeRTOS ELF.
  */
@@ -66,7 +66,21 @@ private:
             PerfettoTracer::instance().add_span(TraceLane::N45_CORE0, "N45_Seed_Bidi", "n45",
                 0.0, sc_core::sc_time_stamp().to_seconds() * 1e9);
             bidi_ready_.notify(sc_core::SC_ZERO_TIME);
-            return;
+            while (true) {
+                wait(bidi->chain_ready);
+                const auto index = bidi->chain_index;
+                auto& packet = bidi->packets.at(index);
+                wait(sc_core::sc_time(bidi->timing.dtd_us, sc_core::SC_US));
+                packet.end = sc_core::sc_time_stamp();
+                packet.dtd_wait = packet.end - packet.submitted;
+                ++bidi->n45_events;
+                PerfettoTracer::instance().add_span(
+                    TraceLane::N45_CORE0, "N45_UL_Chain", "n45_chain",
+                    packet.buffer_ready.to_seconds() * 1e9,
+                    (packet.end - packet.buffer_ready).to_seconds() * 1e9,
+                    "{\"packet\":" + std::to_string(index) + "}");
+                bidi->chain_done.notify(sc_core::SC_ZERO_TIME);
+            }
         }
         if (replay) {
             seed_replay();

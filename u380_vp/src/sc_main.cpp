@@ -226,7 +226,7 @@ int sc_main(int argc, char* argv[]) {
         results.open(results_path);
         if (!results) return 1;
         usb.enabled = false;
-        core0.bidi = core2.bidi = bidi.get();
+        core0.bidi = core2.bidi = dtd.bidi = bidi.get();
         core2.bidi_ready = &core0.bidi_ready_;
     } else if (!replay_path.empty()) {
         std::ifstream input(replay_path);
@@ -266,7 +266,7 @@ int sc_main(int argc, char* argv[]) {
     if (bidi) {
         sc_core::sc_start();
         results.close();
-        if (!results || bidi->completed != bidi->packets.size()) {
+        if (!results || bidi->completed != bidi->packets.size() || bidi->ul_submitted != bidi->ul_retired) {
             std::cerr << "Incomplete bidi replay at frame " << bidi->completed + 1 << "\n";
             return 1;
         }

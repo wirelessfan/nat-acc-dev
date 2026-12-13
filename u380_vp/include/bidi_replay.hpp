@@ -25,7 +25,8 @@ struct BidiPacket {
     const char* action = nullptr;
     std::vector<uint8_t> out_l3;
     sc_core::sc_time start, end;
-    sc_core::sc_time dma1_wait, dma2_wait;
+    sc_core::sc_time submitted, buffer_ready;
+    sc_core::sc_time queue_wait, dma1_wait, dma2_wait, dtd_wait;
     bool overflow_hit = false;
 };
 
@@ -39,6 +40,18 @@ struct BidiReplay {
     std::ostream& results;
     size_t completed = 0;
     uint32_t overflow_seeded = 0;
+
+    /* Independent UL DTD + N45 chain synchronization & contention counters */
+    size_t current_ul_idx = 0;
+    size_t ul_submitted = 0;
+    size_t ul_retired = 0;
+    size_t chain_index = 0;
+    uint64_t dtd_events = 0;
+    uint64_t n45_events = 0;
+    uint64_t preemptions = 0;
+    sc_core::sc_event chain_ready;
+    sc_core::sc_event chain_done;
+    sc_core::sc_event dtd_done;
 
     BidiReplay(std::istream& input, std::ostream& output);
 };
