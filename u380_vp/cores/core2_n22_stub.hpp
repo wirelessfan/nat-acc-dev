@@ -25,12 +25,15 @@
 #include "perfetto_tracer.hpp"
 #include "u380_mem_map.hpp"
 #include "ul_replay.hpp"
+#include "bidi_replay.hpp"
 
 namespace u380 {
 
 class Core2N22Stub : public sc_core::sc_module {
 public:
     UlReplay* replay = nullptr;
+    BidiReplay* bidi = nullptr;
+    sc_core::sc_event* bidi_ready = nullptr;
     std::vector<uint32_t> dma_program;
     tlm_utils::simple_initiator_socket<Core2N22Stub> axi_sock;
     sc_core::sc_in<bool>                             irq_usb_rx;
@@ -115,6 +118,7 @@ private:
     }
 
     void replay_loop(uint32_t pp_base);
+    void bidi_replay_loop(uint32_t pp_base);
     void execute_dma(uint32_t base, uint32_t first, uint32_t second,
                      uint32_t length, uint32_t client);
     void wait_dma(sc_core::sc_in<bool>& irq, bool first);
@@ -144,6 +148,7 @@ private:
 
     void dataplane_loop() {
         if (replay) wait(replay->ready);
+        else if (bidi && bidi_ready) wait(*bidi_ready);
         else wait(sc_core::sc_time(2.0, sc_core::SC_US));
         mmio_write32(DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, hot_table_base),
                      DDR_NAT_HOT_BASE);
@@ -156,6 +161,10 @@ private:
         const uint32_t pp_base =
             (NAT_CH1_DST_IS_DLM_SLV != 0U) ? (N22_DLM_BASE + N22_NAT_PP_OFFSET)
                                            : (ONCHIP_SRAM_BASE + SRAM_PP_FALLBACK_OFF);
+        if (bidi) {
+            bidi_replay_loop(pp_base);
+            return;
+        }
         if (replay) {
             replay_loop(pp_base);
             return;

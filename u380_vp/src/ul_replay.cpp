@@ -131,6 +131,10 @@ void Core0N45Stub::seed_replay() {
     std::unordered_map<uint32_t, uint8_t> clients;
     std::vector<ul_hash_bucket_t> buckets(NAT_UL_BUCKETS);
     std::vector<unsigned> used(NAT_UL_BUCKETS);
+    std::vector<unsigned> chain_len(NAT_UL_BUCKETS, 0);
+    std::vector<uint16_t> chain_tail(NAT_UL_BUCKETS, 0xffffU);
+    std::unordered_map<uint16_t, nat_hot_entry_t> staged_entries;
+
     for (const auto& f : replay->flows) {
         auto [client, inserted] = clients.emplace(f.lan_ip, clients.size());
         if (clients.size() > NAT_MAX_CLIENTS) SC_REPORT_FATAL("Core0", "Too many LAN clients");
@@ -140,16 +144,10 @@ void Core0N45Stub::seed_replay() {
             cli.client_gen = 1;
             cli.flags = 1;
             cli.dst_port = DP_PORT_ETHERNET;
+            cli.lan_mac[0] = 0x02U;
+            cli.lan_mac[5] = static_cast<uint8_t>(0x10U + client->second);
             axi_write(CLIENTS + client->second * sizeof(cli), &cli, sizeof(cli));
         }
-
-        const Candidates candidates(f);
-        const auto [first, second] = candidates.buckets;
-        auto bucket = used[first] <= used[second] ? first : second;
-        if (used[bucket] == NAT_UL_BUCKET_WAYS)
-            SC_REPORT_ERROR("Core0", "Both UL buckets full; reduce seeded flows");
-        buckets[bucket].way[used[bucket]++] =
-            nat_ul_slot_pack(candidates.tag, f.index, UL_SLOT_FLAG_VALID);
 
         nat_hot_entry_t entry{};
         entry.flags = entry_flags(f.protocol);
@@ -159,8 +157,34 @@ void Core0N45Stub::seed_replay() {
         entry.lan_port = f.lan_port;
         entry.remote_port = f.remote_port;
         entry.remote_ip = f.remote_ip;
+        const Candidates candidates(f);
         entry.ul_hash_key = candidates.key;
-        entry.next_idx = 0xffff;
+        entry.next_idx = 0xffffU;
+
+        const auto [first, second] = candidates.buckets;
+        auto bucket = used[first] <= used[second] ? first : second;
+        if (used[bucket] < NAT_UL_BUCKET_WAYS) {
+            const unsigned way = used[bucket]++;
+            buckets[bucket].way[way] =
+                nat_ul_slot_pack(candidates.tag, f.index, UL_SLOT_FLAG_VALID);
+            if (way == 0U) chain_tail[bucket] = f.index;
+        } else {
+            /* V0.6.3 [MAJOR-3]: Both candidate buckets full -> attach to first.way[0] overflow chain */
+            if (chain_len[first] >= NAT_UL_MAX_CHAIN_LEN)
+                SC_REPORT_FATAL("Core0", "UL overflow chain exceeded NAT_UL_MAX_CHAIN_LEN (4)");
+            const uint16_t prev_idx = chain_tail[first];
+            auto it = staged_entries.find(prev_idx);
+            if (it == staged_entries.end())
+                SC_REPORT_FATAL("Core0", "Corrupt UL overflow chain tail");
+            it->second.next_idx = f.index;
+            axi_write(DDR_NAT_HOT_BASE + prev_idx * sizeof(nat_hot_entry_t),
+                      &it->second, sizeof(nat_hot_entry_t));
+            buckets[first].way[0] |= UL_SLOT_FLAG_OVERFLOW;
+            chain_tail[first] = f.index;
+            ++chain_len[first];
+        }
+
+        staged_entries[f.index] = entry;
         axi_write(DDR_NAT_HOT_BASE + f.index * sizeof(entry), &entry, sizeof(entry));
     }
     axi_write(INDEX, buckets.data(), buckets.size() * sizeof(ul_hash_bucket_t));
@@ -294,45 +318,77 @@ const char* Core2N22Stub::forward_frame(uint32_t frame_len, uint32_t pp_base) {
 
     const UlFlow flow{be32(ip + 12), be32(ip + 16), be16(l4), be16(l4 + 2), proto, 0, 0};
     const Candidates candidates(flow);
-    for (auto bucket_id : candidates.buckets) {
+
+    auto try_entry = [&](uint16_t idx, nat_hot_entry_t& out_entry) -> const char* {
+        const auto set = idx & (NAT_SW_ELEPHANT_SETS - 1);
+        axi_read_bytes(ONCHIP_SRAM_BASE + SRAM_SW_INV_GEN_OFF,
+                       &inv_ctrl_shadow_, sizeof(inv_ctrl_shadow_));
+        const uint32_t generation = inv_ctrl_shadow_.set_inv_gen[set];
+        auto* cached = nat_sw_cache_lookup(&sw_cache_, &inv_ctrl_shadow_, idx);
+        out_entry = cached ? *cached : prefetch_entry(idx, pp_base);
+
+        if (out_entry.flags != entry_flags(proto) || out_entry.client_idx >= NAT_MAX_CLIENTS ||
+            out_entry.ul_hash_key != candidates.key || out_entry.remote_ip != flow.remote_ip ||
+            out_entry.lan_port != flow.lan_port || out_entry.remote_port != flow.remote_port) {
+            return nullptr;
+        }
+        nat_client_entry_t client{};
+        axi_read_bytes(CLIENTS + out_entry.client_idx * sizeof(client), &client, sizeof(client));
+        if (!(client.flags & 1) || client.dst_port != DP_PORT_ETHERNET ||
+            client.client_gen != out_entry.client_gen || client.lan_ip != flow.lan_ip) {
+            return nullptr;
+        }
+
+        const auto flt_addr = ONCHIP_SRAM_BASE + SRAM_FLT_OFFSET + idx * sizeof(uint16_t);
+        uint16_t last;
+        axi_read_bytes(flt_addr, &last, sizeof(last));
+        uint16_t now = uint16_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100) + 1);
+        if (!cached && nat_sw_cache_should_promote(1, last, now, length))
+            nat_sw_cache_insert(&sw_cache_, &inv_ctrl_shadow_, idx, generation, &out_entry);
+        axi_transfer(tlm::TLM_WRITE_COMMAND, flt_addr, &now, sizeof(now));
+        if (replay->timing.s2_cycles)
+            run_cpu_stage("S2_Prepare_Descriptor", replay->timing.s2_cycles);
+        translate(ip, replay->wan_ip, nat_encode_wan_port(idx, out_entry.port_gen));
+        run_cpu_stage("S3_SNAT", 110);
+        axi_transfer(tlm::TLM_WRITE_COMMAND, RX + ETH, ip, proto == TCP ? 40 : 28);
+        send_to_dtd(RX + ETH, acquire_slot(), length, out_entry.client_idx);
+        if (replay->timing.schedule == "serial") {
+            if (replay->retired < replay->submitted)
+                active_->serial_wait = wait_completion(replay->dtd_done, false, "DTD_Serial");
+        }
+        return cached ? "CACHE_HIT" : "DMA_HIT";
+    };
+
+    ul_hash_bucket_t primary_bucket{};
+    bool have_primary = false;
+    for (size_t bi = 0; bi < candidates.buckets.size(); ++bi) {
+        const auto bucket_id = candidates.buckets[bi];
         ul_hash_bucket_t bucket{};
         axi_read_bytes(INDEX + bucket_id * sizeof(bucket), &bucket, sizeof(bucket));
+        if (bi == 0U) {
+            primary_bucket = bucket;
+            have_primary = true;
+        }
         for (auto slot : bucket.way) {
             if (!nat_ul_slot_is_valid(slot) || nat_ul_slot_tag(slot) != candidates.tag) continue;
-            const uint16_t idx = nat_ul_slot_idx(slot);
-            const auto set = idx & (NAT_SW_ELEPHANT_SETS - 1);
-            axi_read_bytes(ONCHIP_SRAM_BASE + SRAM_SW_INV_GEN_OFF,
-                           &inv_ctrl_shadow_, sizeof(inv_ctrl_shadow_));
-            const uint32_t generation = inv_ctrl_shadow_.set_inv_gen[set];
-            auto* cached = nat_sw_cache_lookup(&sw_cache_, &inv_ctrl_shadow_, idx);
-            const auto entry = cached ? *cached : prefetch_entry(idx, pp_base);
+            nat_hot_entry_t entry{};
+            if (const char* act = try_entry(nat_ul_slot_idx(slot), entry)) return act;
+        }
+    }
 
-            if (entry.flags != entry_flags(proto) || entry.client_idx >= NAT_MAX_CLIENTS ||
-                entry.ul_hash_key != candidates.key || entry.remote_ip != flow.remote_ip ||
-                entry.lan_port != flow.lan_port || entry.remote_port != flow.remote_port) continue;
-            nat_client_entry_t client{};
-            axi_read_bytes(CLIENTS + entry.client_idx * sizeof(client), &client, sizeof(client));
-            if (!(client.flags & 1) || client.dst_port != DP_PORT_ETHERNET ||
-                client.client_gen != entry.client_gen || client.lan_ip != flow.lan_ip) continue;
-
-            const auto flt_addr = ONCHIP_SRAM_BASE + SRAM_FLT_OFFSET + idx * sizeof(uint16_t);
-            uint16_t last;
-            axi_read_bytes(flt_addr, &last, sizeof(last));
-            uint16_t now = uint16_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100) + 1);
-            if (!cached && nat_sw_cache_should_promote(1, last, now, length))
-                nat_sw_cache_insert(&sw_cache_, &inv_ctrl_shadow_, idx, generation, &entry);
-            axi_transfer(tlm::TLM_WRITE_COMMAND, flt_addr, &now, sizeof(now));
-            if (replay->timing.s2_cycles)
-                run_cpu_stage("S2_Prepare_Descriptor", replay->timing.s2_cycles);
-            translate(ip, replay->wan_ip, nat_encode_wan_port(idx, entry.port_gen));
-            run_cpu_stage("S3_SNAT", 110);
-            axi_transfer(tlm::TLM_WRITE_COMMAND, RX + ETH, ip, proto == TCP ? 40 : 28);
-            send_to_dtd(RX + ETH, acquire_slot(), length, entry.client_idx);
-            if (replay->timing.schedule == "serial") {
-                if (replay->retired < replay->submitted)
-                    active_->serial_wait = wait_completion(replay->dtd_done, false, "DTD_Serial");
-            }
-            return cached ? "CACHE_HIT" : "DMA_HIT";
+    /* V0.6.3 [MAJOR-3]: Bounded overflow chain traversal from primary_bucket.way[0] */
+    if (have_primary && nat_ul_slot_is_valid(primary_bucket.way[0]) &&
+        nat_ul_slot_has_overflow(primary_bucket.way[0])) {
+        const uint16_t head_idx = nat_ul_slot_idx(primary_bucket.way[0]);
+        axi_read_bytes(ONCHIP_SRAM_BASE + SRAM_SW_INV_GEN_OFF,
+                       &inv_ctrl_shadow_, sizeof(inv_ctrl_shadow_));
+        auto* cached_head = nat_sw_cache_lookup(&sw_cache_, &inv_ctrl_shadow_, head_idx);
+        const nat_hot_entry_t head_entry = cached_head ? *cached_head : prefetch_entry(head_idx, pp_base);
+        uint16_t cur_idx = head_entry.next_idx;
+        for (unsigned hop = 0; hop < NAT_UL_MAX_CHAIN_LEN && cur_idx < NAT_MAX_FLOWS; ++hop) {
+            nat_hot_entry_t chain_entry{};
+            if (const char* act = try_entry(cur_idx, chain_entry)) return act;
+            cur_idx = chain_entry.next_idx;
         }
     }
     return "PUNT_INDEX";

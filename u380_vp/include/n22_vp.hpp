@@ -5,6 +5,7 @@
 namespace u380 {
 class AxiXbarTlm;
 class SimpleMemTlm;
+struct UlReplay;
 
 struct N22Boot {
     std::string elf;
@@ -15,4 +16,7 @@ struct N22Boot {
 
 int run_n22_elf(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
                 AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram);
+
+int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
+                       AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram, UlReplay& replay);
 }

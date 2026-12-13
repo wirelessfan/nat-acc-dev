@@ -38,6 +38,7 @@ int sc_main(int argc, char* argv[]) {
     uint32_t    dma1_outstand  = NAT_CH1_AXI_OUTSTANDING;
     std::string trace_out      = "u380_trace.json";
     std::string replay_path;
+    std::string bidi_replay_path;
     std::string program_path;
     N22Boot boot;
     std::string results_path   = "packets.tsv";
@@ -67,6 +68,7 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--dma1-out" && i + 1 < argc) dma1_outstand = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (arg == "--trace-out" && i + 1 < argc) trace_out    = argv[++i];
         else if (arg == "--replay" && i + 1 < argc) replay_path = argv[++i];
+        else if (arg == "--bidi-replay" && i + 1 < argc) bidi_replay_path = argv[++i];
 #ifdef U380_VPPP
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
@@ -90,7 +92,7 @@ int sc_main(int argc, char* argv[]) {
         }
     }
 
-    if ((!boot.elf.empty() && (!replay_path.empty() || !(sim_us > 0 && std::isfinite(sim_us)))) ||
+    if ((!boot.elf.empty() && ((!replay_path.empty() && !boot.target) || !(sim_us > 0 && std::isfinite(sim_us)))) ||
         (boot.elf.empty() && (boot.trace_insns || boot.target || !boot.until_uart.empty())) ||
         (boot.target && !boot.until_uart.empty())) {
         std::cerr << "Use standalone --elf with a positive simulation window. UART requires u380_silicon.\n";
@@ -169,6 +171,21 @@ int sc_main(int argc, char* argv[]) {
     if (!boot.elf.empty()) {
         usb.enabled = false;
         try {
+            if (!replay_path.empty()) {
+                std::ifstream input(replay_path);
+                if (!input) { std::cerr << "Cannot open " << replay_path << "\n"; return 2; }
+                std::ofstream fw_results(results_path);
+                if (!fw_results) return 1;
+                UlReplay fw_replay(input, fw_results);
+                fw_replay.timing = timing;
+                Core0N45Stub core0_fw("core0_n45", n45_mhz);
+                core0_fw.axi_sock.bind(xbar.in_sock);
+                core0_fw.replay = dtd.replay = &fw_replay;
+                int rc = run_n22_elf_replay(boot, trace_out, n22_mhz, sim_us,
+                                            xbar, n22_dlm, onchip_sram, fw_replay);
+                fw_results.close();
+                return rc;
+            }
             return run_n22_elf(boot, trace_out, n22_mhz, sim_us, xbar, n22_dlm, onchip_sram);
         } catch (const std::exception& error) {
             std::cerr << "N22 ELF failed: " << error.what() << "\n";
@@ -195,7 +212,23 @@ int sc_main(int argc, char* argv[]) {
     }
     std::ofstream results;
     std::unique_ptr<UlReplay> replay;
-    if (!replay_path.empty()) {
+    std::unique_ptr<BidiReplay> bidi;
+    if (!bidi_replay_path.empty()) {
+        std::ifstream input(bidi_replay_path);
+        if (!input) { std::cerr << "Cannot open " << bidi_replay_path << "\n"; return 2; }
+        try {
+            bidi = std::make_unique<BidiReplay>(input, results);
+            bidi->timing = timing;
+        } catch (const std::exception& error) {
+            std::cerr << "Invalid bidi replay: " << error.what() << "\n";
+            return 2;
+        }
+        results.open(results_path);
+        if (!results) return 1;
+        usb.enabled = false;
+        core0.bidi = core2.bidi = bidi.get();
+        core2.bidi_ready = &core0.bidi_ready_;
+    } else if (!replay_path.empty()) {
         std::ifstream input(replay_path);
         if (!input) {
             std::cerr << "Cannot open " << replay_path << "\n";
@@ -230,7 +263,14 @@ int sc_main(int argc, char* argv[]) {
               << " ns | stream=" << ram.stream_mb_s
               << " MB/s | DMA1 Out=" << dma1_outstand << "\n";
 
-    if (replay) {
+    if (bidi) {
+        sc_core::sc_start();
+        results.close();
+        if (!results || bidi->completed != bidi->packets.size()) {
+            std::cerr << "Incomplete bidi replay at frame " << bidi->completed + 1 << "\n";
+            return 1;
+        }
+    } else if (replay) {
         sc_core::sc_start();
         results.close();
         if (!results || replay->completed != replay->packets.size() ||

@@ -87,6 +87,15 @@ def adapt(root):
         return Operation::OpId::UNDEF;
     }
     return op;""")
+    replace(
+        "util/common.h",
+        "#define SC_NAMED_THREAD(func, name) \\\n\tSC_PROCESS_MACRO_BEGIN_         \\\n\tthis->declare_thread_process(SC_MAKE_FUNC_PTR(SC_CURRENT_USER_MODULE_TYPE, func), name) SC_PROCESS_MACRO_END_",
+        "#if defined(IEEE_1666_SYSTEMC) && IEEE_1666_SYSTEMC < 202300L\n"
+        "#define SC_NAMED_THREAD(func, name) do { \\\n\ttypedef std::remove_reference_t<decltype(*this)> SC_CURRENT_USER_MODULE; \\\n\tdeclare_thread_process(func##_handle, name, SC_CURRENT_USER_MODULE, func); \\\n} while (0)\n"
+        "#else\n"
+        "#define SC_NAMED_THREAD(func, name) \\\n\tSC_PROCESS_MACRO_BEGIN_         \\\n\tthis->declare_thread_process(SC_MAKE_FUNC_PTR(SC_CURRENT_USER_MODULE_TYPE, func), name) SC_PROCESS_MACRO_END_\n"
+        "#endif",
+    )
     normal = "Operation::OpId Instruction::decode_normal(Architecture arch, const RV_ISA_Config &isa_config) {"
     replace("core/common/instr.cpp", normal, normal +
             "\n    if (invalid_rve_operand(*this, isa_config)) return Operation::OpId::UNDEF;")

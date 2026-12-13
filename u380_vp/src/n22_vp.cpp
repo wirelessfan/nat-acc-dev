@@ -2,6 +2,8 @@
 #include "axi_xbar_tlm.hpp"
 #include "hyperram_tlm.hpp"
 #include "u380_mem_map.hpp"
+#include "ul_replay.hpp"
+#include <iomanip>
 
 #include "core/rv32/elf_loader.h"
 #include "core/rv32/iss.h"
@@ -257,6 +259,162 @@ int run_n22_elf(const N22Boot& boot, const std::string& trace, double mhz, doubl
     for (auto value : mailbox) std::cout << " " << std::hex << value;
     std::cout << std::dec << "\n";
     return finished && (boot.until_uart.empty() ? exit.status == 0 : matched) ? 0 : 1;
+}
+
+
+namespace {
+
+struct N22FwMailbox {
+    uint32_t rx_cmd;
+    uint32_t tx_done;
+    uint32_t frame_len;
+    uint32_t wan_ip;
+    uint32_t now_tick;
+    uint32_t ddr_slot;
+    uint32_t action_code;
+    uint32_t out_len;
+    uint32_t instret_delta;
+    uint32_t cycle_delta;
+    uint32_t dma1_kicks;
+    uint32_t rsvd[5];
+};
+
+static const char* fw_action_name(uint32_t code) {
+    switch (code) {
+        case 1U: return "DMA_HIT";
+        case 2U: return "CACHE_HIT";
+        case 3U: return "PUNT_HEADER";
+        case 4U: return "PUNT_TTL";
+        case 5U: return "PUNT_TCP_CONTROL";
+        default: return "PUNT_INDEX";
+    }
+}
+
+struct FwReplayHost : sc_core::sc_module {
+    SimpleMemTlm& dlm;
+    SimpleMemTlm& sram;
+    UlReplay& replay;
+    std::vector<uint32_t> pkt_instret;
+    std::vector<uint32_t> pkt_cycles;
+    std::vector<uint32_t> pkt_dma1;
+    sc_core::sc_time epoch;
+
+    SC_HAS_PROCESS(FwReplayHost);
+
+    FwReplayHost(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref,
+                 SimpleMemTlm& sram_ref, UlReplay& rep)
+        : sc_core::sc_module(name), dlm(dlm_ref), sram(sram_ref), replay(rep),
+          pkt_instret(rep.packets.size(), 0), pkt_cycles(rep.packets.size(), 0),
+          pkt_dma1(rep.packets.size(), 0) {
+        SC_THREAD(host_thread);
+    }
+
+    void host_thread() {
+        auto* mb = reinterpret_cast<volatile N22FwMailbox*>(sram.raw_ptr() + 0xF000U);
+        std::memset(sram.raw_ptr() + 0xF000U, 0, sizeof(N22FwMailbox));
+
+        wait(replay.ready);
+        epoch = sc_core::sc_time_stamp();
+        PerfettoTracer::instance().add_instant(TraceLane::N22_CORE2, "FW_UL_Start", "replay",
+                                               epoch.to_seconds() * 1e9);
+
+        for (size_t i = 0; i < replay.packets.size(); ++i) {
+            auto& pkt = replay.packets[i];
+            const auto arrival = epoch + sc_core::sc_time(double(pkt.arrival_us), sc_core::SC_US);
+            if (arrival > sc_core::sc_time_stamp()) wait(arrival - sc_core::sc_time_stamp());
+            if (replay.submitted - replay.retired >= replay.timing.depth) {
+                wait(replay.dtd_done);
+            }
+            pkt.start = sc_core::sc_time_stamp();
+            std::memcpy(dlm.raw_ptr() + N22_USB_PING_OFFSET, pkt.frame.data(), pkt.frame.size());
+
+            const uint32_t slot_addr = DDR_PKT_POOL_BASE +
+                                       (replay.submitted % replay.timing.depth) * UlReplay::slot_bytes;
+            const uint32_t now_tick = uint32_t(uint64_t(sc_core::sc_time_stamp().to_seconds() * 100.0) + 1U);
+            mb->frame_len = uint32_t(pkt.frame.size());
+            mb->wan_ip    = replay.wan_ip;
+            mb->now_tick  = now_tick;
+            mb->ddr_slot  = slot_addr;
+            mb->tx_done   = 0U;
+            mb->rx_cmd    = 1U;
+
+            while (mb->tx_done == 0U) {
+                wait(sc_core::sc_time(20.0, sc_core::SC_NS));
+            }
+            pkt.action   = fw_action_name(mb->action_code);
+            pkt_instret[i] = mb->instret_delta;
+            pkt_cycles[i]  = mb->cycle_delta;
+            pkt_dma1[i]    = mb->dma1_kicks;
+            pkt.released = sc_core::sc_time_stamp();
+            if (pkt.submitted == sc_core::SC_ZERO_TIME) pkt.end = pkt.released;
+            ++replay.current;
+        }
+
+        while (replay.retired < replay.submitted) wait(replay.dtd_done);
+        mb->rx_cmd = 0xFFFFFFFFU;
+    }
+};
+
+} // namespace
+
+int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
+                       AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram, UlReplay& replay) {
+    const sc_core::sc_time period(1000.0 / mhz, sc_core::SC_NS);
+    tlm::tlm_global_quantum::instance().set(period * 10);
+    VPPP_PROPERTY_SET("ISS", "clock_cycle_period", sc_core::sc_time, period);
+    VPPP_PROPERTY_SET("ISS", "use_legacy_instr_clock_cycle_model", uint64_t, 0);
+    SimpleMemTlm ilm("n22_ilm", N22_ILM_SIZE, 0, 1600);
+    LocalMemory code(ilm, N22_ILM_BASE);
+    LocalMemory data(dlm, N22_DLM_BASE);
+    std::memset(dlm.raw_ptr(), 0, dlm.size());
+    const uint32_t entry = load_image(boot.elf, code, data);
+
+    RV_ISA_Config isa(true);
+    isa.cfg = csr_misa::E | csr_misa::M | csr_misa::A | csr_misa::C;
+    rv32::ISS cpu(&isa, 2);
+    rv32::CombinedMemoryInterface memory("n22_memory", cpu);
+    memory.bus_lock = std::make_shared<BusLock>();
+    memory.dmi_enable(false);
+    memory.isock.bind(bus.in_sock);
+    bus.out_sock.bind(ilm.target_sock);
+    bus.add_route(code.base, code.get_size(), 7);
+    ExitPort exit("n22_exit", cpu);
+    bus.out_sock.bind(exit.socket);
+    bus.add_route(TRACE_MMIO_BASE, 4, 8);
+
+    TimeSource timer;
+    InstructionPort instructions(memory, cpu, boot.trace_insns);
+    cpu.init(&instructions, false, &memory, false, &timer, entry, data.base + data.get_size());
+    rv32::DirectCoreRunner<rv32::ISS> runner(cpu);
+    FwReplayHost host("fw_replay_host", dlm, sram, replay);
+
+    std::cout << "[VP++ FW Replay] RV32EMAC hart 2 ELF " << boot.elf
+              << " | packets=" << replay.packets.size() << " | N22=" << mhz << " MHz\n";
+    sc_core::sc_start(sim_us, sc_core::SC_US);
+
+    const bool finished = sc_core::sc_get_status() == sc_core::SC_STOPPED &&
+                          cpu.get_status() == CoreExecStatus::Terminated &&
+                          exit.status == 0;
+    auto& out = replay.results;
+    out << "arrival_us\tstart_us\tend_us\taction\tl3_hex\tminstret\tmcycle\tdma1_kicks\n"
+        << std::fixed << std::setprecision(6);
+    const auto us = [](sc_core::sc_time tm) { return tm.to_seconds() * 1e6; };
+    constexpr char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < replay.packets.size(); ++i) {
+        const auto& p = replay.packets[i];
+        out << p.arrival_us << '\t' << us(p.start - host.epoch) << '\t'
+            << us(p.end - host.epoch) << '\t' << (p.action ? p.action : "MISSING") << '\t';
+        for (uint8_t b : p.payload) out << digits[b >> 4] << digits[b & 15];
+        out << '\t' << host.pkt_instret[i] << '\t' << host.pkt_cycles[i]
+            << '\t' << host.pkt_dma1[i] << '\n';
+        ++replay.completed;
+    }
+    PerfettoTracer::instance().dump_json(trace);
+    std::cout << "[VP++ FW Replay] " << (finished ? "halt status=0" : "incomplete/timeout")
+              << " total_fetched=" << instructions.fetched
+              << " total_minstret=" << cpu.csrs.instret.reg.val
+              << " elapsed=" << sc_core::sc_time_stamp() << "\n";
+    return (finished && replay.completed == replay.packets.size() && replay.submitted == replay.retired) ? 0 : 1;
 }
 
 } // namespace u380

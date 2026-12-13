@@ -222,3 +222,36 @@ py -3.12 u380_vp/n22_elf.py --elf D:/bw/u380_debug_projects/samples/u380_n22_noo
 ### 后续时序校准
 
 用同一 ELF 测 ALU、分支、ILM/DLM、MMIO、32 B DMA1、297 B DMA2 和 IRQ 返回。先核定板端 `mcycle` 与核心周期的倍率，再对照 `minstret`、独立时基和 Perfetto；指令发射与总线阻塞各计一次。上一轮上板记录见 `d45_bringup/debug_record/2026-10-24_u380_n22_aice_attach.md`。分别报告 200/225/250 MHz 的每包周期、CPU 占用和 DMA 完成至门铃 P99。
+
+## V0.9 · 真实 RV32EMAC N22 固件包回放 + 下行/双向 330 Mbps 争用 + 2-Choice 溢出链
+
+本版本在保留 V0.8.1 全部上行回放与启动回归零退化的前提下，补齐三项关键能力（同时修复 `vp_plus.py` / `CMakeLists.txt` 对 Linux `libsystemc-dev` 2.3.4 与 Windows SystemC 3.0.2 的双版本兼容）：
+
+### 1. 真实 RV32EMAC N22 C 固件接入 VP++ 包级回放（`n22_fw_replay.py`）
+
+将 S1（Ethernet/IPv4/L4 解析 + 2-Choice 哈希 + 溢出链）、SSOT 软件大象流缓存（`nat_dataplane_spec_v06_3.h`）、DMA1 MMIO 预取、S3 SNAT/RFC 1624 校验和、FLT 更新、DMA2 MMIO 与 DTD 门铃全部迁入真实裸机 C 固件（[n22_ul_fw.c](firmware/n22_ul_fw.c)、[n22_ul_start.S](firmware/n22_ul_start.S)、[n22_ul_fw.ld](firmware/n22_ul_fw.ld)），经 `rv32emac_zicsr_zifencei / ilp32e` 交叉编译后直接在 JKU `RISC-V VP++` `rv32::ISS`（关闭 DMI）中运行，驱动真实 `NatDma1Tlm`、`Dma2SgTlm`、`HyperRamTlm` 与 `CellularDtdTlm`。
+
+```bash
+# 8 包冒烟向量（与 V0.8.1 同一套参考模型逐字节比对）
+python3 u380_vp/n22_fw_replay.py --demo smoke
+
+# 16 流轮转（160 包：32 次 DMA1 + 128 次软件缓存命中，47,520 B 逐字节校验）
+python3 u380_vp/n22_fw_replay.py --demo interleaved --packets 160
+```
+
+实测指令数（`-O2`，含轮询等待 DMA1/DMA2 完成与全部快路径逻辑）：`CACHE_HIT` 均值 **782 条指令**（784 mcycle），`DMA_HIT` 均值 **870.8 ~ 935.0 条指令**，`PUNT_TTL` **55 条**，`PUNT_TCP_CONTROL` **68 条**，`PUNT_INDEX` **332 条**。
+
+### 2. 下行 O(1) 反解、双向 330 Mbps 争用与 2-Choice 溢出链（`bidi_replay.py`）
+
+* **2-Choice 溢出链（V0.6.3 MAJOR-3）**：在 [ul_replay.cpp](src/ul_replay.cpp)、[bidi_replay.cpp](src/bidi_replay.cpp) 与 [n22_ul_fw.c](firmware/n22_ul_fw.c) 中统一实现 `UL_SLOT_FLAG_OVERFLOW` → `nat_hot_entry_t.next_idx`（有界 `<= 4` 跳），双候选桶满载时自动挂链与回溯。
+* **下行 O(1) 15-bit 反解 + 双向争用**：[bidi_replay.cpp](src/bidi_replay.cpp) 实现下行 `nat_decode_wan_port()`（零哈希表、Full-Cone + `port_gen` + `client_gen` 校验 + DNAT RFC 1624），与上行共享同一 N22 核、DMA1、DMA2、HyperRAM x16 与软件大象流缓存。
+
+```bash
+# 10 包双向冒烟（含 UL + DL + 共享缓存命中 + 强制 2-Choice 溢出链 + 端口范围/代际/TTL PUNT）
+python3 u380_vp/bidi_replay.py --mode smoke
+
+# 5G NR RedCap 双向峰值（3,000 x 1,460 B，DL 220 Mbps + UL 110 Mbps = 330 Mbps）
+python3 u380_vp/bidi_replay.py --mode redcap330 --packets 3000
+```
+
+实测 330 Mbps 双向满载（16 终端/流，3,000 包全字节校验通过）：**UL 110.032 Mbps + DL 220.064 Mbps = 330.095 Mbps**，全量仅启动 **32 次 DMA1**（共享软件大象流缓存命中率 **98.93%**），UL P99 **5.608 µs**、DL P99 **5.458 µs**。

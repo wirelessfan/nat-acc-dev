@@ -18,6 +18,7 @@
 #include "nat_dataplane_spec_v06_3.h"
 #include "u380_mem_map.hpp"
 #include "ul_replay.hpp"
+#include "bidi_replay.hpp"
 #include "perfetto_tracer.hpp"
 
 namespace u380 {
@@ -25,6 +26,8 @@ namespace u380 {
 class Core0N45Stub : public sc_core::sc_module {
 public:
     UlReplay* replay = nullptr;
+    BidiReplay* bidi = nullptr;
+    sc_core::sc_event bidi_ready_;
     tlm_utils::simple_initiator_socket<Core0N45Stub> axi_sock;
 
     SC_HAS_PROCESS(Core0N45Stub);
@@ -47,7 +50,7 @@ private:
         sc_core::sc_time d = sc_core::SC_ZERO_TIME;
         axi_sock->b_transport(tr, d);
         if (tr.is_response_error()) SC_REPORT_FATAL("Core0", "Initialization write failed");
-        if (replay) {
+        if (replay || bidi) {
             // One issue cycle per blocking boot write, completion sampled on a core edge.
             const auto cycles = (d.value() + cycle_.value() - 1) / cycle_.value();
             wait(sc_core::sc_time::from_value((cycles + 1) * cycle_.value()));
@@ -55,8 +58,16 @@ private:
     }
 
     void seed_replay();
+    void seed_bidi();
 
     void boot_init_thread() {
+        if (bidi) {
+            seed_bidi();
+            PerfettoTracer::instance().add_span(TraceLane::N45_CORE0, "N45_Seed_Bidi", "n45",
+                0.0, sc_core::sc_time_stamp().to_seconds() * 1e9);
+            bidi_ready_.notify(sc_core::SC_ZERO_TIME);
+            return;
+        }
         if (replay) {
             seed_replay();
             PerfettoTracer::instance().add_span(TraceLane::N45_CORE0, "N45_Seed", "n45",

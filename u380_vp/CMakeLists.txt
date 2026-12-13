@@ -16,6 +16,7 @@ add_executable(u380_vp
     src/sc_main.cpp
     src/n22_dma.cpp
     src/ul_replay.cpp
+    src/bidi_replay.cpp
 )
 
 target_include_directories(u380_vp PRIVATE
@@ -81,6 +82,9 @@ if(VPPP_SRC)
     else()
         find_package(Boost REQUIRED COMPONENTS iostreams)
         target_link_libraries(n22_iss PUBLIC Boost::iostreams)
+        if(NOT SystemCLanguage_FOUND)
+            target_compile_definitions(n22_iss PUBLIC SC_CPLUSPLUS=201703L)
+        endif()
     endif()
     target_compile_definitions(u380_vp PRIVATE U380_VPPP)
     target_sources(u380_vp PRIVATE src/n22_vp.cpp)
