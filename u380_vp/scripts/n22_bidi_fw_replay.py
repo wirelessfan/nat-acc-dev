@@ -139,7 +139,7 @@ def build_depth65_scenario():
     return flows, [], packets, expected
 
 
-def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480):
+def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480, static_rule_count: int = 0):
     """5G NR RedCap bidirectional peak: DL 220 Mbps + UL 110 Mbps = 330 Mbps (2:1 DL:UL, 16 flows)."""
     if pkt_bytes < 40:
         raise ValueError("pkt_bytes must be >= 40 (IPv4 20B + TCP 20B)")
@@ -163,7 +163,8 @@ def build_redcap_330_sized(pkt_bytes: int = 297, total_packets: int = 480):
             l3 = tcp_packet(rip, rp, WAN_IP, wp, l3_payload)
             packets.append(("D", t_us, l3))
             expected.append(("D", None, expected_dnat(l3, lip, lp)))
-    return flows, [], packets, expected
+    static_rules = [(10001 + i, 8001 + i, i % 16, 6) for i in range(static_rule_count)]
+    return flows, static_rules, packets, expected
 
 
 def p99(vals: list[float]) -> float:
@@ -229,7 +230,9 @@ def run_once(
 
     m_summary = re.search(
         r"dtd_events=(\d+)\s+n45_events=(\d+)\s+dl_preemptions=(\d+)\s+"
-        r"cpu_busy_us=([0-9.]+)\s+span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)",
+        r"cpu_busy_us=([0-9.]+)\s+compute_us=([0-9.]+)\s+dma_poll_us=([0-9.]+)\s+idle_us=([0-9.]+)\s+"
+        r"span_us=([0-9.]+)\s+cpu_util_pct=([0-9.]+)\s+cpu_headroom_pct=([0-9.]+)\s+"
+        r"dma2_pipelined=(\d+)\s+static_fast_rejects=(\d+)\s+static_mask_hits=(\d+)",
         proc.stdout,
     )
     if not m_summary:
@@ -238,9 +241,15 @@ def run_once(
     n45_events = int(m_summary.group(2))
     dl_preemptions = int(m_summary.group(3))
     cpu_busy_us = float(m_summary.group(4))
-    span_us = float(m_summary.group(5))
-    cpu_util_pct = float(m_summary.group(6))
-    cpu_headroom_pct = float(m_summary.group(7))
+    compute_us = float(m_summary.group(5))
+    dma_poll_us = float(m_summary.group(6))
+    idle_us = float(m_summary.group(7))
+    span_us = float(m_summary.group(8))
+    cpu_util_pct = float(m_summary.group(9))
+    cpu_headroom_pct = float(m_summary.group(10))
+    dma2_pipelined = int(m_summary.group(11))
+    static_fast_rejects = int(m_summary.group(12))
+    static_mask_hits = int(m_summary.group(13))
 
     raw_tsv = res_path.read_bytes()
     tsv_sha256 = hashlib.sha256(raw_tsv).hexdigest()
@@ -379,17 +388,24 @@ def run_once(
         "max_queue_us": round(max_queue_us, 3),
         "tail_max_queue_us": round(tail_max_queue_us, 3),
         "cpu_busy_us": round(cpu_busy_us, 3),
+        "compute_us": round(compute_us, 3),
+        "dma_poll_us": round(dma_poll_us, 3),
+        "idle_us": round(idle_us, 3),
         "span_us": round(span_us, 3),
         "cpu_util_pct": round(cpu_util_pct, 2),
         "cpu_headroom_pct": round(cpu_headroom_pct, 2),
-        "mean_total_cycles_per_pkt": round(total_busy_cycles / max(len(expected), 1), 1),
+        "dma2_pipelined": dma2_pipelined,
+        "static_fast_rejects": static_fast_rejects,
+        "static_mask_hits": static_mask_hits,
+        "mean_total_cycles_per_pkt": round((cpu_busy_us * n22_mhz) / max(len(expected), 1), 1),
         "tsv_sha256": tsv_sha256,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["smoke", "contention", "redcap330", "matrix"], default="smoke")
+    parser.add_argument("--mode", choices=["smoke", "contention", "redcap330", "matrix", "static_sweep"], default="smoke")
+    parser.add_argument("--static-rules", type=int, default=0)
     parser.add_argument("--pkt-bytes", type=int, default=297)
     parser.add_argument("--packets", type=int, default=480)
     parser.add_argument("--n22-mhz", type=float, default=200.0)
@@ -462,7 +478,7 @@ def main() -> int:
         return 0
 
     if args.mode == "redcap330":
-        flows, static_rules, packets, expected = build_redcap_330_sized(args.pkt_bytes, args.packets)
+        flows, static_rules, packets, expected = build_redcap_330_sized(args.pkt_bytes, args.packets, args.static_rules)
         report = run_once(
             vp, elf, folder, flows, static_rules, packets, expected,
             args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us,
@@ -488,13 +504,35 @@ def main() -> int:
                 f"total={report['total_mbps']:.2f} Mbps (<325), util={report['cpu_util_pct']:.1f}% (>=98), "
                 f"maxQ={report['max_queue_us']:.1f}us (>=200), tailQ={report['tail_max_queue_us']:.1f}us (>=50)"
             )
+        status_tag = "PASS" if sustains else "INFO (SATURATED / --no-assert-sustains)"
         print(
-            f"PASS [N22 Bidi FW redcap330/{args.opt}] {args.pkt_bytes}B @ {args.n22_mhz:.0f}MHz: "
+            f"{status_tag} [N22 Bidi FW redcap330/{args.opt}] {args.pkt_bytes}B @ {args.n22_mhz:.0f}MHz: "
             f"total={report['total_mbps']:.2f} Mbps (UL={report['ul_mbps']:.2f}, DL={report['dl_mbps']:.2f}), "
             f"cpu_util={report['cpu_util_pct']:.1f}%, headroom={report['cpu_headroom_pct']:.1f}%, "
             f"maxQ={report['max_queue_us']:.1f}us, tailQ={report['tail_max_queue_us']:.1f}us, "
             f"cycles/pkt={report['mean_total_cycles_per_pkt']:.1f}/{budget_cyc:.1f}"
         )
+        return 0
+
+    if args.mode == "static_sweep":
+        results = []
+        for s_cnt in (0, 1, 4, 8, 16):
+            flows, static_rules, packets, expected = build_redcap_330_sized(args.pkt_bytes, args.packets, s_cnt)
+            rep = run_once(
+                vp, elf, folder, flows, static_rules, packets, expected,
+                args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us,
+                f"static{s_cnt}_{args.pkt_bytes}B_{int(args.n22_mhz)}MHz_{args.opt}",
+            )
+            rep["static_rules"] = s_cnt
+            results.append(rep)
+            print(
+                f"  [static={s_cnt:2d} | {args.pkt_bytes}B @ {args.n22_mhz:.0f}MHz {args.opt}] "
+                f"out={rep['total_mbps']:6.2f} Mbps | cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f} | "
+                f"util={rep['cpu_util_pct']:5.1f}% headroom={rep['cpu_headroom_pct']:5.1f}% | "
+                f"dma2_pipe={rep['dma2_pipelined']} fast_rej={rep['static_fast_rejects']} mask_hit={rep['static_mask_hits']}",
+                flush=True,
+            )
+        (folder / "static_sweep.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
         return 0
 
     # mode == "matrix": 5 packet sizes x 3 frequencies at 330 Mbps

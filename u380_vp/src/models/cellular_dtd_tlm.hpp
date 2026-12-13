@@ -81,7 +81,7 @@ private:
                     if (bidi->ul_submitted - bidi->ul_retired >= bidi->timing.depth)
                         SC_REPORT_FATAL("DTD", "Bidi descriptor FIFO overflow");
                     ++bidi->ul_submitted;
-                    pkt_idx = bidi->current_ul_idx;
+                    pkt_idx = bidi->dtd_pkt_idx_ptr ? size_t(*bidi->dtd_pkt_idx_ptr) : bidi->current_ul_idx;
                     bidi->packets.at(pkt_idx).submitted = ready;
                 }
                 pending_.push_back({db_, pkt_idx, ready});
@@ -161,6 +161,7 @@ private:
                 replay->dtd_done.notify(sc_core::SC_ZERO_TIME);
             } else if (bidi) {
                 ++bidi->ul_retired;
+                if (bidi->dtd_retired_ptr) *bidi->dtd_retired_ptr = uint32_t(bidi->ul_retired);
                 bidi->dtd_done.notify(sc_core::SC_ZERO_TIME);
             }
         }

@@ -33,7 +33,7 @@ struct BidiPacket {
 
 struct BidiReplay {
     static constexpr unsigned slot_bytes = 2048;
-    static constexpr unsigned dl_slots   = 4;
+    static constexpr unsigned dl_slots   = 8;
     ReplayTiming timing;
     uint32_t wan_ip = 0;
     std::vector<UlFlow> flows;
@@ -45,6 +45,8 @@ struct BidiReplay {
 
     /* Independent UL DTD + N45 chain synchronization & contention counters */
     size_t current_ul_idx = 0;
+    volatile uint32_t* dtd_pkt_idx_ptr = nullptr;
+    volatile uint32_t* dtd_retired_ptr = nullptr;
     size_t ul_submitted = 0;
     size_t ul_retired = 0;
     size_t chain_index = 0;
