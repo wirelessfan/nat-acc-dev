@@ -87,8 +87,14 @@ struct SdioScenario {
     double   usb_rate_mb_s = 48.0;
     double   usb_setup_us = 2.0;
 
+    struct CtrlEvent {
+        double         time_us = 0.0;
+        std::string    type; /* flow_add | flow_evict | client_update | static_update | full_cache_inv */
+        nlohmann::json payload;
+    };
     std::vector<SdioUlAggInput>   ul_aggs;
     std::vector<SdioDlBatchInput> dl_batches;
+    std::vector<CtrlEvent>        ctrl_events;
     uint32_t total_expected_ul_frames = 0;
     uint32_t total_expected_dl_frames = 0;
     nlohmann::json raw;
@@ -261,6 +267,19 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
         }
     }
 
+    if (j.contains("ctrl_events")) {
+        for (const auto& ce : j["ctrl_events"]) {
+            SdioScenario::CtrlEvent ev;
+            ev.time_us = ce.value("time_us", 0.0);
+            ev.type    = ce.value("type", std::string(""));
+            ev.payload = ce;
+            sc.ctrl_events.push_back(std::move(ev));
+        }
+        std::stable_sort(sc.ctrl_events.begin(), sc.ctrl_events.end(),
+                         [](const SdioScenario::CtrlEvent& a, const SdioScenario::CtrlEvent& b) {
+                             return a.time_us < b.time_us;
+                         });
+    }
     return sc;
 }
 
@@ -431,7 +450,9 @@ struct PendingDlTxInfo {
 class FwSdioReplayHost : public sc_core::sc_module {
 public:
     SimpleMemTlm& dlm;
+    SimpleMemTlm& sram;
     HyperRamTlm&  hyperram;
+    uint32_t      ctrl_events_applied = 0U;
     SdioScenario& sc;
     N22TimingCounters& stats;
     const double period_ns;
@@ -604,11 +625,11 @@ public:
     SC_HAS_PROCESS(FwSdioReplayHost);
 
     FwSdioReplayHost(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref,
-                     HyperRamTlm& hyperram_ref, SdioScenario& sc_ref,
+                     SimpleMemTlm& sram_ref, HyperRamTlm& hyperram_ref, SdioScenario& sc_ref,
                      N22TimingCounters& counters, double cyc_ns,
                      rv32::ISS& cpu_ref, std::string irq_m, double t_us,
                      uint32_t bg_c, RndisDtdHook& hook_ref)
-        : sc_core::sc_module(name), dlm(dlm_ref), hyperram(hyperram_ref), sc(sc_ref),
+        : sc_core::sc_module(name), dlm(dlm_ref), sram(sram_ref), hyperram(hyperram_ref), sc(sc_ref),
           stats(counters), period_ns(cyc_ns), cpu(cpu_ref), irq_mode(std::move(irq_m)),
           tick_us(t_us), bg_cycles(bg_c), dtd_hook(hook_ref),
           sdio_free_credits(sc_ref.sdio_init_credits),
@@ -625,6 +646,9 @@ public:
         SC_THREAD(usb_tx_bus_thread);
         SC_THREAD(sdio_tx_bus_thread);
         SC_THREAD(sdio_cfm_thread);
+        if (!sc.ctrl_events.empty()) {
+            SC_THREAD(ctrl_plane_thread);
+        }
         if (tick_us > 0.0 && irq_mode == "irq") {
             SC_THREAD(tick_irq_thread);
         }
@@ -762,6 +786,138 @@ public:
             if (!sc.coalesce_dtd_irq || !is_active) {
                 cpu.trigger_external_interrupt(MachineMode);
             }
+        }
+    }
+
+    void push_ctrl_inv(volatile n22_sdio_ctrl_t* ctrl, uint32_t op, uint32_t arg0, uint32_t arg1) {
+        while ((ctrl->ctrl_inv_prod - ctrl->ctrl_inv_cons) >= SDI1_CTRL_INV_RING_SIZE) {
+            wait(1.0, sc_core::SC_US);
+        }
+        const uint32_t idx = ctrl->ctrl_inv_prod & SDI1_CTRL_INV_RING_MASK;
+        ctrl->ctrl_inv_ring[idx].op   = op;
+        ctrl->ctrl_inv_ring[idx].arg0 = arg0;
+        ctrl->ctrl_inv_ring[idx].arg1 = arg1;
+        ctrl->ctrl_inv_ring[idx].seq  = ctrl->ctrl_inv_prod + 1U;
+        ctrl->ctrl_inv_prod = ctrl->ctrl_inv_prod + 1U;
+        trigger_mei_doorbell();
+    }
+
+    void ctrl_plane_thread() {
+        wait(fw_booted_ev);
+        auto* ctrl    = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
+        auto* clients = reinterpret_cast<nat_client_entry_t*>(sram.raw_ptr() + SRAM_CLIENT_OFFSET);
+        auto* srules  = reinterpret_cast<nat_static_rule_t*>(sram.raw_ptr() + SRAM_STATIC_OFFSET);
+        auto* ul_idx  = reinterpret_cast<ul_hash_bucket_t*>(sram.raw_ptr() + SRAM_UL_IDX_OFFSET);
+        auto* hot     = reinterpret_cast<nat_hot_entry_t*>(hyperram.raw_ptr());
+
+        for (const auto& ev : sc.ctrl_events) {
+            sc_core::sc_time target = epoch + sc_core::sc_time(ev.time_us, sc_core::SC_US);
+            if (target > sc_core::sc_time_stamp()) wait(target - sc_core::sc_time_stamp());
+
+            const auto& p = ev.payload;
+            if (ev.type == "flow_add") {
+                const auto& f     = p.contains("flow") ? p["flow"] : p;
+                uint16_t idx      = uint16_t(f.value("idx", 0U));
+                uint8_t  proto    = uint8_t(f.value("proto", uint32_t(NAT_PROTO_TCP)));
+                uint8_t  cidx     = uint8_t(f.value("client_idx", 0U));
+                uint8_t  cgen     = uint8_t(f.value("client_gen", 1U));
+                uint8_t  pgen     = uint8_t(f.value("port_gen", 0U));
+                uint32_t lan_ip   = f.value("lan_ip", 0U);
+                uint32_t rem_ip   = f.value("remote_ip", 0U);
+                uint16_t lan_port = uint16_t(f.value("lan_port", 0U));
+                uint16_t rem_port = uint16_t(f.value("remote_port", 0U));
+
+                uint32_t h1 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 2166136261U);
+                uint32_t h2 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 0x9E3779B9U);
+                uint32_t b1 = h1 & 0xFFFU;
+                uint32_t b2 = h2 & 0xFFFU;
+                uint16_t tag16 = uint16_t((h1 >> 16) ^ (h1 & 0xFFFFU));
+
+                hot[idx].flags       = uint8_t(NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED | (proto << NAT_FLAG_PROTO_SHIFT));
+                hot[idx].client_idx  = cidx;
+                hot[idx].client_gen  = cgen;
+                hot[idx].port_gen    = pgen;
+                hot[idx].lan_port    = lan_port;
+                hot[idx].remote_port = rem_port;
+                hot[idx].remote_ip   = rem_ip;
+                hot[idx].ul_hash_key = h1;
+                hot[idx].next_idx    = 0xFFFFU;
+
+                bool placed = false;
+                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
+                    if (!nat_ul_slot_is_valid(ul_idx[b1].way[w])) {
+                        ul_idx[b1].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
+                        placed = true;
+                    }
+                }
+                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
+                    if (!nat_ul_slot_is_valid(ul_idx[b2].way[w])) {
+                        ul_idx[b2].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
+                        placed = true;
+                    }
+                }
+                if (!placed) {
+                    uint16_t head = nat_ul_slot_idx(ul_idx[b1].way[0]);
+                    hot[idx].next_idx = head;
+                    ul_idx[b1].way[0] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID | UL_SLOT_FLAG_OVERFLOW);
+                }
+                push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(idx), 0U);
+            } else if (ev.type == "flow_evict") {
+                uint16_t idx = uint16_t(p.value("idx", 0U));
+                uint32_t h1  = hot[idx].ul_hash_key;
+                uint32_t b1  = h1 & 0xFFFU;
+                hot[idx].flags = 0U;
+                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS; ++w) {
+                    if (nat_ul_slot_is_valid(ul_idx[b1].way[w]) && nat_ul_slot_idx(ul_idx[b1].way[w]) == idx) {
+                        ul_idx[b1].way[w] = 0U;
+                    }
+                }
+                if (p.contains("lan_ip")) {
+                    uint8_t  proto    = uint8_t(p.value("proto", uint32_t(NAT_PROTO_TCP)));
+                    uint32_t h2       = rnd1_hash_tuple(p.value("lan_ip", 0U), p.value("remote_ip", 0U),
+                                                        uint16_t(p.value("lan_port", 0U)), uint16_t(p.value("remote_port", 0U)),
+                                                        proto, 0x9E3779B9U);
+                    uint32_t b2       = h2 & 0xFFFU;
+                    for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS; ++w) {
+                        if (nat_ul_slot_is_valid(ul_idx[b2].way[w]) && nat_ul_slot_idx(ul_idx[b2].way[w]) == idx) {
+                            ul_idx[b2].way[w] = 0U;
+                        }
+                    }
+                }
+                push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(idx), 0U);
+            } else if (ev.type == "client_update") {
+                const auto& c = p.contains("client") ? p["client"] : p;
+                uint32_t cidx = c.value("idx", 0U) & 0x0FU;
+                if (c.contains("lan_ip"))     clients[cidx].lan_ip     = c.value("lan_ip", 0U);
+                if (c.contains("client_gen")) clients[cidx].client_gen = uint8_t(c.value("client_gen", 1U));
+                if (c.contains("flags"))      clients[cidx].flags      = uint8_t(c.value("flags", 1U));
+                if (c.contains("dst_port"))   clients[cidx].dst_port   = uint8_t(c.value("dst_port", uint32_t(DP_PORT_SDIO_WIFI)));
+                push_ctrl_inv(ctrl, SDI1_INV_OP_CLIENT_LEASE, cidx, uint32_t(clients[cidx].client_gen));
+            } else if (ev.type == "static_update") {
+                uint32_t si = 0U;
+                std::memset(srules, 0, sizeof(nat_static_rule_t) * NAT_MAX_STATIC_RULES);
+                if (p.contains("static_rules")) {
+                    for (const auto& r : p["static_rules"]) {
+                        if (si >= NAT_MAX_STATIC_RULES) break;
+                        srules[si].wan_port   = uint16_t(r.value("wan_port", 0U));
+                        srules[si].lan_port   = uint16_t(r.value("lan_port", 0U));
+                        srules[si].proto      = uint8_t(r.value("proto", uint32_t(NAT_PROTO_TCP)));
+                        const uint8_t cidx    = uint8_t(r.value("client_idx", 0U));
+                        srules[si].client_idx = cidx;
+                        srules[si].flags      = uint8_t(r.value("flags", 1U));
+                        const uint8_t def_gen = clients[cidx & 0x0FU].client_gen;
+                        srules[si].client_gen = uint8_t(r.value("client_gen", uint32_t(def_gen)));
+                        ++si;
+                    }
+                }
+                const uint32_t new_gen = ctrl->static_rule_gen + 1U;
+                ctrl->static_rule_count = si;
+                ctrl->static_rule_gen   = new_gen;
+                push_ctrl_inv(ctrl, SDI1_INV_OP_STATIC_RULES, si, new_gen);
+            } else if (ev.type == "full_cache_inv") {
+                push_ctrl_inv(ctrl, SDI1_INV_OP_FULL_CACHE, 0U, 0U);
+            }
+            ++ctrl_events_applied;
         }
     }
 
@@ -1864,7 +2020,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     RndisDtdHook dtd_hook;
     dtd.rndis_dtd = &dtd_hook;
 
-    FwSdioReplayHost host("fw_sdio_replay_host", dlm, hyperram, sc, timing_stats,
+    FwSdioReplayHost host("fw_sdio_replay_host", dlm, sram, hyperram, sc, timing_stats,
                           period_ns, cpu, boot.irq_mode, boot.tick_us, boot.bg_cycles, dtd_hook);
     local_bus.on_active_flag   = [&](uint32_t f, sc_core::sc_time ts) { host.handle_active_flag(f, ts); };
     local_bus.on_phase_hook    = [&](uint32_t v, sc_core::sc_time ts) { host.handle_phase_hook(v, ts); };
@@ -2144,7 +2300,11 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"fw_sdio_credit_stalls", uint32_t(ctrl->fw_sdio_credit_stalls)},
             {"fw_dma2_kicks",         uint32_t(ctrl->fw_dma2_kicks)},
             {"fw_dma2_sg_chains",     uint32_t(ctrl->fw_dma2_sg_chains)},
-            {"fw_dma2_sg_descs",      uint32_t(ctrl->fw_dma2_sg_descs)}
+            {"fw_dma2_sg_descs",      uint32_t(ctrl->fw_dma2_sg_descs)},
+            {"fw_ctrl_inv_processed", uint32_t(ctrl->fw_ctrl_inv_processed)},
+            {"fw_sw_cache_evictions", uint32_t(ctrl->fw_sw_cache_evictions)},
+            {"fw_static_rule_reloads",uint32_t(ctrl->fw_static_rule_reloads)},
+            {"ctrl_events_applied",   host.ctrl_events_applied}
         }},
         {"dtd_l3_hex",        dtd_map},
         {"frame_completions", host.frame_completions},

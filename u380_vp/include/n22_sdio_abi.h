@@ -64,6 +64,14 @@ extern "C" {
 #define SDI1_TX_SLOT_REL_RING_MASK (SDI1_TX_SLOT_REL_RING_SIZE - 1U)
 #define SDI1_CFM_MSG_RING_SIZE     32U
 #define SDI1_CFM_MSG_RING_MASK     (SDI1_CFM_MSG_RING_SIZE - 1U)
+#define SDI1_CTRL_INV_RING_SIZE    32U
+#define SDI1_CTRL_INV_RING_MASK    (SDI1_CTRL_INV_RING_SIZE - 1U)
+
+/* V0.9.6 Core0 -> Core2 live control-plane invalidation opcodes */
+#define SDI1_INV_OP_FLOW_ENTRY     1U /* arg0 = nat_idx */
+#define SDI1_INV_OP_CLIENT_LEASE   2U /* arg0 = client_idx */
+#define SDI1_INV_OP_STATIC_RULES   3U /* arg0 = static_rule_count, arg1 = static_rule_gen */
+#define SDI1_INV_OP_FULL_CACHE     4U /* flush entire SW Elephant Cache */
 
 /* SDIO ADMA hardware constants */
 #define SDI1_ADMA_MAX_DESCS        136U
@@ -194,6 +202,13 @@ typedef struct {
 } sdi1_cfm_msg_t;
 
 typedef struct {
+    uint32_t op;
+    uint32_t arg0;
+    uint32_t arg1;
+    uint32_t seq;
+} sdi1_ctrl_inv_t;
+
+typedef struct {
     volatile uint32_t fw_ready;
     volatile uint32_t shutdown;
     volatile uint32_t wan_ip;
@@ -227,6 +242,8 @@ typedef struct {
     volatile uint32_t tx_slot_rel_cons;
     volatile uint32_t cfm_msg_prod;
     volatile uint32_t cfm_msg_cons;
+    volatile uint32_t ctrl_inv_prod;          /* V0.9.6 Core0 -> Core2 live invalidation ring */
+    volatile uint32_t ctrl_inv_cons;
 
     /* DTD doorbell & retire counter */
     volatile uint32_t dtd_doorbell_pkt_idx;
@@ -256,6 +273,9 @@ typedef struct {
     volatile uint32_t fw_dma2_kicks;
     volatile uint32_t fw_dma2_sg_chains;
     volatile uint32_t fw_dma2_sg_descs;
+    volatile uint32_t fw_ctrl_inv_processed;
+    volatile uint32_t fw_sw_cache_evictions;
+    volatile uint32_t fw_static_rule_reloads;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile sdi1_agg_owner_t     owners[SDI1_AGG_OWNER_COUNT];
@@ -266,6 +286,7 @@ typedef struct {
     volatile sdi1_tx_comp_t       tx_comp_ring[SDI1_TX_COMP_RING_SIZE];
     volatile uint32_t             tx_slot_rel_ring[SDI1_TX_SLOT_REL_RING_SIZE];
     volatile sdi1_cfm_msg_t       cfm_msg_ring[SDI1_CFM_MSG_RING_SIZE];
+    volatile sdi1_ctrl_inv_t      ctrl_inv_ring[SDI1_CTRL_INV_RING_SIZE];
 } n22_sdio_ctrl_t;
 
 #ifdef __cplusplus

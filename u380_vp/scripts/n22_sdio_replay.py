@@ -1897,6 +1897,97 @@ def run_v0953_guard(vp_bin: Path, out_dir: Path) -> None:
         pass
     print("[V0.9.6 C1] DMA2 SSOT Header & Real-Board SDIO Profile JSON Loader PASS")
 
+    # ---- V0.9.6 C2: Core0 <-> Core2 Live Flow Add/Evict, Client Lease Churn & SW Cache Invalidation (-O2 & -Os) ----
+    clients_c2, flows_c2 = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO], n_flows=4)
+    new_flow_4 = {
+        "idx": 40, "proto": 1, "client_idx": 0, "client_gen": 1, "port_gen": 0,
+        "lan_ip": clients_c2[0]["lan_ip"], "remote_ip": 0xC6336428,
+        "lan_port": 44040, "remote_port": 443,
+    }
+    def _mk_dl_f(fl: dict, tag_b: int) -> bytes:
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
+            WAN_IP_STR, encode_wan_port(fl["idx"], fl["port_gen"]),
+            bytes([tag_b & 0xFF]) * 160, ttl=64,
+        )
+    def _mk_ul_f(fl: dict, tag_b: int) -> bytes:
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl["lan_ip"])), fl["lan_port"],
+            str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
+            bytes([tag_b & 0xFF]) * 120, ttl=64,
+        )
+    dl_static_pkt = tcp_packet("198.51.100.77", 54321, WAN_IP_STR, 8080, b"\xA5" * 100, ttl=64)
+
+    for opt_lbl, elf_cur in (("O2", elf_o2), ("Os", elf_os)):
+        sc_c2 = dict(
+            common_cal,
+            clients=clients_c2,
+            flows=flows_c2,
+            static_rules=[],
+            sdio_cfm_policy="piggyback_hybrid",
+            sdio_cfm_timeout_us=300.0,
+            dl_batches=[
+                {"batch_id": 0, "arrival_us": 20.0,  "first_frame_id": 10000, "now_tick": 1,
+                 "l3_hex": [_mk_dl_f(flows_c2[0], 0x10).hex(), _mk_dl_f(flows_c2[1], 0x11).hex(),
+                            _mk_dl_f(flows_c2[2], 0x12).hex(), _mk_dl_f(new_flow_4, 0x14).hex()]},
+                {"batch_id": 1, "arrival_us": 120.0, "first_frame_id": 10010, "now_tick": 1,
+                 "l3_hex": [_mk_dl_f(flows_c2[0], 0x20).hex(), _mk_dl_f(flows_c2[1], 0x21).hex()]},
+                {"batch_id": 2, "arrival_us": 700.0, "first_frame_id": 10020, "now_tick": 2,
+                 "l3_hex": [_mk_dl_f(flows_c2[0], 0x30).hex(), _mk_dl_f(flows_c2[1], 0x31).hex(),
+                            _mk_dl_f(flows_c2[2], 0x32).hex(), _mk_dl_f(new_flow_4, 0x34).hex(),
+                            dl_static_pkt.hex()]},
+            ],
+            ul_aggregates=[
+                {"batch_id": 0, "arrival_us": 60.0, "first_frame_id": 10100, "expected_frames": 2,
+                 "now_tick": 1, "src_port": DP_PORT_WIFI_SDIO,
+                 "wire_hex": _pack_sdio_rx_l3_list([_mk_ul_f(flows_c2[0], 0x40), _mk_ul_f(flows_c2[1], 0x41)]).hex()},
+                {"batch_id": 1, "arrival_us": 800.0, "first_frame_id": 10110, "expected_frames": 3,
+                 "now_tick": 2, "src_port": DP_PORT_WIFI_SDIO,
+                 "wire_hex": _pack_sdio_rx_l3_list([_mk_ul_f(flows_c2[0], 0x50), _mk_ul_f(flows_c2[1], 0x51), _mk_ul_f(new_flow_4, 0x54)]).hex()},
+            ],
+            ctrl_events=[
+                {"time_us": 400.0, "type": "flow_evict", "idx": flows_c2[0]["idx"],
+                 "lan_ip": flows_c2[0]["lan_ip"], "remote_ip": flows_c2[0]["remote_ip"],
+                 "lan_port": flows_c2[0]["lan_port"], "remote_port": flows_c2[0]["remote_port"], "proto": 1},
+                {"time_us": 405.0, "type": "flow_add", "flow": new_flow_4},
+                {"time_us": 410.0, "type": "client_update", "client": {"idx": 1, "client_gen": 2}},
+                {"time_us": 415.0, "type": "static_update", "static_rules": [
+                    {"wan_port": 8080, "lan_port": 8080, "proto": 1, "client_idx": 0, "flags": 1, "client_gen": 1}
+                ]},
+            ],
+        )
+        r_c2 = run_vp_sdio(vp_bin, elf_cur, sc_c2, out_dir, f"v096_c2_dyn_{opt_lbl}", irq_mode="irq", sim_us=20000.0)
+        assert r_c2["abi_ok"] and r_c2["sim_done"] and r_c2["lifecycle_ok"] and r_c2["end_sdio_free_credits"] == 32
+        fw_c2 = r_c2["fw_counters"]
+        assert fw_c2["ctrl_events_applied"] == 4 and fw_c2["fw_ctrl_inv_processed"] == 4, fw_c2
+        assert fw_c2["fw_sw_cache_evictions"] >= 2, f"Expected >=2 SW cache evictions, got {fw_c2}"
+        assert fw_c2["fw_static_rule_reloads"] >= 1, f"Expected >=1 static reload, got {fw_c2}"
+        c_by_fid = {c["frame_id"]: c["action_code"] for c in r_c2["frame_completions"]}
+        # Phase 1: warmup DL batch 0 (10000..10003): 0,1,2=DL_DMA_HIT(6), 3(new_flow_4)=PUNT_ENTRY(15)
+        assert c_by_fid[10000] == 6 and c_by_fid[10001] == 6 and c_by_fid[10002] == 6 and c_by_fid[10003] == 15, c_by_fid
+        # Phase 1: warmup DL batch 1 (10010,10011): both hit SW Elephant Cache -> DL_CACHE_HIT(7)
+        assert c_by_fid[10010] == 7 and c_by_fid[10011] == 7, c_by_fid
+        # Phase 2: post-churn DL batch 2 (10020..10024):
+        #   10020 (flow 0 evicted) -> PUNT_ENTRY(15)
+        #   10021 (flow 1 client_gen bumped) -> PUNT_CLIENT_GEN(16)
+        #   10022 (flow 2 untouched) -> DL_CACHE_HIT(7)
+        #   10023 (new_flow_4 added live) -> DL_DMA_HIT(6)
+        #   10024 (static rule added live) -> DL_STATIC_HIT(8)
+        assert c_by_fid[10020] == 15, f"Evicted flow 0 should PUNT_ENTRY(15), got {c_by_fid[10020]}"
+        assert c_by_fid[10021] == 16, f"Stale client_gen flow 1 should PUNT_CLIENT_GEN(16), got {c_by_fid[10021]}"
+        assert c_by_fid[10022] == 7,  f"Untouched flow 2 should stay DL_CACHE_HIT(7), got {c_by_fid[10022]}"
+        assert c_by_fid[10023] == 6,  f"Live-added flow 4 should DL_DMA_HIT(6), got {c_by_fid[10023]}"
+        assert c_by_fid[10024] == 8,  f"Live-added static rule should DL_STATIC_HIT(8), got {c_by_fid[10024]}"
+        # Phase 2: post-churn UL batch 1 (10110..10112):
+        #   10110 (flow 0 evicted) -> PUNT_INDEX(5)
+        #   10111 (flow 1 client_gen bumped) -> PUNT_CLIENT_GEN(16)
+        #   10112 (new_flow_4 added live) -> CACHE_HIT(2) or DMA_HIT(1)
+        assert c_by_fid[10110] == 5,  f"Evicted UL flow 0 should PUNT_INDEX(5), got {c_by_fid[10110]}"
+        assert c_by_fid[10111] == 16, f"Stale client_gen UL flow 1 should PUNT_CLIENT_GEN(16), got {c_by_fid[10111]}"
+        assert c_by_fid[10112] in (1, 2), f"Live-added UL flow 4 should forward (1/2), got {c_by_fid[10112]}"
+        assert r_c2["dl_fwd_frames"] == 8 and r_c2["ul_fwd_frames"] == 3
+    print("[V0.9.6 C2] Core0<->Core2 Live Flow Add/Evict, Lease Churn & SW Cache Invalidation (-O2 & -Os) PASS")
+
 
 def run_sdio_cal_mode(
     vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int

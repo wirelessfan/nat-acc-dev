@@ -453,6 +453,63 @@ static void static_cache_refresh(sdi1_static_cache_t *sc, uint32_t count, uint32
     }
 }
 
+/* V0.9.6: Core0 -> Core2 live control-plane invalidation handler */
+static inline void drain_ctrl_inv_ring(
+    n22_sdio_ctrl_t *ctrl,
+    nat_sw_elephant_cache_t *cache,
+    sdi1_static_cache_t *sc
+) {
+    while (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+        uint32_t ridx = ctrl->ctrl_inv_cons & SDI1_CTRL_INV_RING_MASK;
+        uint32_t op   = ctrl->ctrl_inv_ring[ridx].op;
+        uint32_t arg0 = ctrl->ctrl_inv_ring[ridx].arg0;
+        uint32_t arg1 = ctrl->ctrl_inv_ring[ridx].arg1;
+        __asm__ volatile("" ::: "memory");
+        if (op == SDI1_INV_OP_FLOW_ENTRY) {
+            uint16_t idx = (uint16_t)arg0;
+            uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
+            uint8_t vm = cache->valid_mask[set];
+            for (uint32_t w = 0U; w < NAT_SW_ELEPHANT_WAYS; ++w) {
+                uint8_t bit = (uint8_t)(1U << w);
+                if ((vm & bit) && cache->tag_idx[set][w] == idx) {
+                    cache->valid_mask[set] &= (uint8_t)(~bit);
+                    cache->ref_mask[set]   &= (uint8_t)(~bit);
+                    ctrl->fw_sw_cache_evictions++;
+                }
+            }
+        } else if (op == SDI1_INV_OP_CLIENT_LEASE) {
+            uint8_t cidx = (uint8_t)(arg0 & 0x0FU);
+            for (uint32_t s = 0U; s < NAT_SW_ELEPHANT_SETS; ++s) {
+                uint8_t vm = cache->valid_mask[s];
+                if (!vm) continue;
+                for (uint32_t w = 0U; w < NAT_SW_ELEPHANT_WAYS; ++w) {
+                    uint8_t bit = (uint8_t)(1U << w);
+                    if ((vm & bit) && cache->data[s][w].client_idx == cidx) {
+                        cache->valid_mask[s] &= (uint8_t)(~bit);
+                        cache->ref_mask[s]   &= (uint8_t)(~bit);
+                        ctrl->fw_sw_cache_evictions++;
+                    }
+                }
+            }
+        } else if (op == SDI1_INV_OP_STATIC_RULES) {
+            static_cache_refresh(sc, arg0, arg1);
+            ctrl->fw_static_rule_reloads++;
+        } else if (op == SDI1_INV_OP_FULL_CACHE) {
+            for (uint32_t s = 0U; s < NAT_SW_ELEPHANT_SETS; ++s) {
+                uint8_t vm = cache->valid_mask[s];
+                for (uint32_t w = 0U; w < NAT_SW_ELEPHANT_WAYS; ++w) {
+                    if (vm & (1U << w)) ctrl->fw_sw_cache_evictions++;
+                }
+                cache->valid_mask[s] = 0U;
+                cache->ref_mask[s]   = 0U;
+                cache->clock_hand[s] = 0U;
+            }
+        }
+        ctrl->fw_ctrl_inv_processed++;
+        ctrl->ctrl_inv_cons = ctrl->ctrl_inv_cons + 1U;
+    }
+}
+
 static inline int sw_cache_lookup(nat_sw_elephant_cache_t *c, uint16_t idx, uint32_t now_tick, nat_hot_entry_t *out) {
     (void)now_tick;
     uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
@@ -2076,6 +2133,9 @@ int main(void) {
 
     while (!ctrl->shutdown) {
         tx_slot_drain_releases(ctrl, &tx_pool);
+        if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+            drain_ctrl_inv_ring(ctrl, sw_cache_ptr, &sc);
+        }
 
         uint32_t has_dl = (ctrl->dl_batch_cons != ctrl->dl_batch_prod);
         uint32_t dtd_inflight = dtd_submitted - ctrl->dtd_retired_cnt;
@@ -2089,10 +2149,11 @@ int main(void) {
             }
             if (ctrl->irq_ctrl_flags & 3U) {
                 if (ctrl->irq_ctrl_flags & 2U) __asm__ volatile("csrci mstatus, 8");
+                uint32_t recheck_inv = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
                 uint32_t recheck_dl = (ctrl->dl_batch_cons != ctrl->dl_batch_prod);
                 uint32_t recheck_ul = (ul_st.active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
                 uint32_t recheck_dtd = ((dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
-                if (!ctrl->shutdown && !recheck_dl && (!recheck_ul || !recheck_dtd)) {
+                if (!ctrl->shutdown && !recheck_inv && !recheck_dl && (!recheck_ul || !recheck_dtd)) {
                     ctrl->fw_wfi_count++;
                     __asm__ volatile("wfi");
                 }
