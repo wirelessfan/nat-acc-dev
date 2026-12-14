@@ -72,6 +72,7 @@ struct SdioScenario {
     uint32_t sdio_max_frames = 28U;
     uint32_t sdio_adma_max_descs = SDI1_ADMA_MAX_DESCS;
     uint32_t inject_dma2_err_nth = 0U;
+    std::string sdio_cfm_mode = "timer"; /* "timer" (chip model) or "rx_0x12" (strict RX 0x12 confirm only) */
 
     /* USB bus parameters */
     double   usb_rate_mb_s = 48.0;
@@ -108,6 +109,7 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
     sc.sdio_max_frames       = j.value("sdio_max_frames", 28U);
     sc.sdio_adma_max_descs   = j.value("sdio_adma_max_descs", uint32_t(SDI1_ADMA_MAX_DESCS));
     sc.inject_dma2_err_nth   = j.value("inject_dma2_err_nth", 0U);
+    sc.sdio_cfm_mode         = j.value("sdio_cfm_mode", std::string("timer"));
     sc.usb_rate_mb_s         = j.value("usb_rate_mb_s", 48.0);
     sc.usb_setup_us          = j.value("usb_setup_us", 2.0);
 
@@ -339,8 +341,18 @@ public:
     uint32_t sdio_credit_underflows = 0U;
     uint32_t sdio_credit_backpressure_count = 0U;
     double   sdio_credit_wait_us = 0.0;
+    bool     in_fw_credit_wait = false;
+    sc_core::sc_time fw_credit_wait_start;
+    double   fw_sdio_credit_wait_us = 0.0;
     uint32_t sdio_inflight_frames = 0U;
     uint32_t peak_sdio_inflight_frames = 0U;
+    uint32_t sdio_timer_cfm_batches = 0U;
+    uint32_t sdio_rx_0x12_cfm_msgs = 0U;
+    uint32_t sdio_rx_0x12_cfm_frames = 0U;
+    uint32_t tx_aborted_batches = 0U;
+    uint32_t tx_aborted_frames = 0U;
+    std::vector<uint32_t> confirmed_hostids;
+    std::vector<nlohmann::json> tx_aborts;
 
     uint32_t stage1_dma2_done_batches = 0U;
     uint32_t stage1_dma2_done_frames = 0U;
@@ -369,8 +381,10 @@ public:
     bool have_first_activity = false;
     double first_activity_us = 0.0;
     double last_active_exit_us = 0.0;
+    double last_work_active_exit_us = 0.0;
     double last_egress_us = 0.0;
     double last_comp_us = 0.0;
+    double last_cfm_us = 0.0;
 
     double total_active_ns = 0.0;
     double unwrap_ns = 0.0;
@@ -516,13 +530,29 @@ public:
             flush_phase(ts);
             total_active_ns += (ts > active_enter_ts) ? (ts - active_enter_ts).to_seconds() * 1e9 : 0.0;
             last_active_exit_us = ts.to_seconds() * 1e6;
+            if (!sim_done) last_work_active_exit_us = last_active_exit_us;
             is_active = false;
             phase = Phase::IDLE;
         }
     }
 
     void handle_phase_hook(uint32_t val, sc_core::sc_time ts) {
-        if (!boot_done || !is_active) return;
+        if (!boot_done) return;
+        if (val == SDI1_PHASE_CREDIT_WAIT) {
+            if (!in_fw_credit_wait) {
+                in_fw_credit_wait = true;
+                fw_credit_wait_start = ts;
+            }
+            return;
+        }
+        if (val == SDI1_PHASE_CREDIT_DONE) {
+            if (in_fw_credit_wait) {
+                fw_sdio_credit_wait_us += (ts - fw_credit_wait_start).to_seconds() * 1e6;
+                in_fw_credit_wait = false;
+            }
+            return;
+        }
+        if (!is_active) return;
         flush_phase(ts);
         if (val == SDI1_PHASE_UNWRAP)     phase = Phase::UNWRAP;
         else if (val == SDI1_PHASE_NAT)   phase = Phase::NAT;
@@ -874,16 +904,6 @@ public:
             sdio_inflight_frames += job.frame_count;
             if (sdio_inflight_frames > peak_sdio_inflight_frames) peak_sdio_inflight_frames = sdio_inflight_frames;
 
-            std::vector<uint32_t> batch_hostids;
-            batch_hostids.reserve(job.frame_count);
-            for (uint32_t k = 0; k < job.frame_count; ++k) {
-                const uint32_t hid = job.first_hostid + k;
-                if (!inflight_hostids.insert(hid).second) {
-                    hostid_err = true;
-                }
-                batch_hostids.push_back(hid);
-            }
-
             /* Stage 2: HyperRAM read + Half-duplex SDIO CMD53 block transfer */
             const uint32_t tbase = SDI1_TX_AGG_POOL_BASE + (job.tx_slot & SDI1_AGG_OWNER_MASK) * SDI1_AGG_SLOT_BYTES;
             const uint32_t safe_bytes = std::min<uint32_t>(job.bus_bytes, SDI1_AGG_SLOT_BYTES);
@@ -892,10 +912,37 @@ public:
             const double dur_us = sc.sdio_cmd53_us + double(job.bus_bytes) / sc.sdio_rate_mb_s;
             sdio_bus.transfer(dur_us);
 
-            /* Capture wire_hex AFTER CMD53 finishes, proving slot was not overwritten in flight */
+            /* Capture wire_hex and parse exact ADMA HostDesc hostids AFTER CMD53 finishes */
             const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
+            std::vector<uint32_t> batch_hostids;
+            batch_hostids.reserve(job.frame_count);
+            {
+                const uint32_t valid_lim = std::min<uint32_t>(job.valid_bytes, safe_bytes);
+                uint32_t off = 0U;
+                while (off + 36U <= valid_lim) {
+                    const uint32_t env_len = uint32_t(ptr[off]) | (uint32_t(ptr[off + 1U]) << 8);
+                    const uint32_t member_len = env_len + 4U;
+                    if (env_len < 32U || (off + member_len) > valid_lim) {
+                        hostid_err = true;
+                        break;
+                    }
+                    const uint32_t hid = uint32_t(ptr[off + 12U]) |
+                                         (uint32_t(ptr[off + 13U]) << 8) |
+                                         (uint32_t(ptr[off + 14U]) << 16) |
+                                         (uint32_t(ptr[off + 15U]) << 24);
+                    if (!inflight_hostids.insert(hid).second) {
+                        hostid_err = true;
+                    }
+                    batch_hostids.push_back(hid);
+                    off += member_len;
+                }
+                if (batch_hostids.size() != job.frame_count) {
+                    hostid_err = true;
+                }
+            }
             if (job.tx_comp_idx < tx_completions.size()) {
                 tx_completions[job.tx_comp_idx]["wire_hex"] = bytes_to_hex(ptr, safe_bytes);
+                tx_completions[job.tx_comp_idx]["hostids"]  = batch_hostids;
             }
             release_tx_slot_to_fw(job.tx_slot);
 
@@ -929,9 +976,44 @@ public:
         }
     }
 
+    void apply_sdio_cfm(SdioCfmJob& cfm, bool from_rx_msg) {
+        auto* ctrl = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
+        for (uint32_t hid : cfm.hostids) {
+            if (inflight_hostids.erase(hid) != 1U) {
+                hostid_err = true;
+            }
+            confirmed_hostids.push_back(hid);
+        }
+        sdio_free_credits += cfm.credits;
+        if (sdio_inflight_frames >= cfm.frames) sdio_inflight_frames -= cfm.frames;
+        else sdio_inflight_frames = 0U;
+        ++stage3_tx_cfm_done_batches;
+        stage3_tx_cfm_done_frames += cfm.frames;
+        if (from_rx_msg) {
+            sdio_rx_0x12_cfm_frames += cfm.frames;
+        } else {
+            ++sdio_timer_cfm_batches;
+        }
+        const double abs_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
+        if (abs_us > last_cfm_us) last_cfm_us = abs_us;
+        const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
+        for (uint32_t fid : cfm.frame_ids) {
+            auto oit = frame_orig_arrival_us.find(fid);
+            if (oit != frame_orig_arrival_us.end()) {
+                sdio_cfm_e2e_lat_us.push_back(std::max(0.0, rel_us - oit->second));
+            }
+        }
+        ctrl->sdio_credits_returned = ctrl->sdio_credits_returned + cfm.frames;
+        trigger_mei_doorbell();
+        sdio_credit_ev.notify(sc_core::SC_ZERO_TIME);
+    }
+
     void sdio_cfm_thread() {
         wait(fw_booted_ev);
-        auto* ctrl = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
+        if (sc.sdio_cfm_mode == "rx_0x12") {
+            /* Strict RX-driven confirm mode: never auto-confirm on a host timer */
+            return;
+        }
         while (!sim_done || !sdio_cfm_queue.empty()) {
             if (sdio_cfm_queue.empty()) {
                 wait(sdio_cfm_ev);
@@ -942,27 +1024,7 @@ public:
             if (cfm.due > sc_core::sc_time_stamp()) {
                 wait(cfm.due - sc_core::sc_time_stamp());
             }
-            for (uint32_t hid : cfm.hostids) {
-                if (inflight_hostids.erase(hid) != 1U) {
-                    hostid_err = true;
-                }
-            }
-            sdio_free_credits += cfm.credits;
-            if (sdio_inflight_frames >= cfm.frames) sdio_inflight_frames -= cfm.frames;
-            else sdio_inflight_frames = 0U;
-            ++stage3_tx_cfm_done_batches;
-            stage3_tx_cfm_done_frames += cfm.frames;
-            const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
-            for (uint32_t fid : cfm.frame_ids) {
-                auto oit = frame_orig_arrival_us.find(fid);
-                if (oit != frame_orig_arrival_us.end()) {
-                    sdio_cfm_e2e_lat_us.push_back(std::max(0.0, rel_us - oit->second));
-                }
-            }
-            /* Return confirmed credits to FW and wake N22 if stalled on TX credits */
-            ctrl->sdio_credits_returned = ctrl->sdio_credits_returned + cfm.frames;
-            trigger_mei_doorbell();
-            sdio_credit_ev.notify(sc_core::SC_ZERO_TIME);
+            apply_sdio_cfm(cfm, false);
         }
     }
 
@@ -1074,12 +1136,22 @@ public:
             /* 3. Reap SDIO RX non-data msg forwards (0x12 TX confirm / 0x11 ctrl / 0x13 log) */
             while (ctrl->cfm_msg_cons != ctrl->cfm_msg_prod) {
                 uint32_t midx = ctrl->cfm_msg_cons & SDI1_CFM_MSG_RING_MASK;
+                const uint32_t mtype = uint32_t(ctrl->cfm_msg_ring[midx].msg_type);
+                const uint32_t mlen  = uint32_t(ctrl->cfm_msg_ring[midx].body_len);
                 cfm_msgs_rx.push_back({
                     {"owner_id",   uint32_t(ctrl->cfm_msg_ring[midx].owner_id)},
                     {"generation", uint32_t(ctrl->cfm_msg_ring[midx].generation)},
-                    {"msg_type",   uint32_t(ctrl->cfm_msg_ring[midx].msg_type)},
-                    {"body_len",   uint32_t(ctrl->cfm_msg_ring[midx].body_len)}
+                    {"msg_type",   mtype},
+                    {"body_len",   mlen}
                 });
+                if (mtype == 0x12U) {
+                    ++sdio_rx_0x12_cfm_msgs;
+                    if (sc.sdio_cfm_mode == "rx_0x12" && !sdio_cfm_queue.empty()) {
+                        SdioCfmJob cfm = std::move(sdio_cfm_queue.front());
+                        sdio_cfm_queue.pop_front();
+                        apply_sdio_cfm(cfm, true);
+                    }
+                }
                 ctrl->cfm_msg_cons = ctrl->cfm_msg_cons + 1U;
                 progress = true;
             }
@@ -1097,6 +1169,22 @@ public:
                 uint32_t adescs = uint32_t(ctrl->tx_comp_ring[tidx].adma_descs);
                 uint32_t pbytes = uint32_t(ctrl->tx_comp_ring[tidx].pad_bytes);
                 uint32_t fhid   = uint32_t(ctrl->tx_comp_ring[tidx].first_hostid);
+
+                if ((eport & SDI1_TX_ABORT_FLAG) != 0U) {
+                    pending_dl_tx_info.erase(req_id);
+                    ++tx_aborted_batches;
+                    tx_aborted_frames += fcnt;
+                    tx_aborts.push_back({
+                        {"req_id",      req_id},
+                        {"tx_slot",     tslot},
+                        {"batch_id",    bid},
+                        {"egress_port", eport & ~SDI1_TX_ABORT_FLAG},
+                        {"frame_count", fcnt}
+                    });
+                    ctrl->tx_comp_cons = ctrl->tx_comp_cons + 1U;
+                    progress = true;
+                    continue;
+                }
 
                 if (bbytes > SDI1_AGG_SLOT_BYTES || tslot >= SDI1_AGG_OWNER_COUNT) {
                     buf_overflow_err = true;
@@ -1290,12 +1378,18 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     const double sched_us    = host.sched_ns * 1e-3;
     const double isr_us      = host.isr_ns * 1e-3;
 
-    const double win_start   = host.have_first_activity ? host.first_activity_us : 0.0;
-    const double win_end     = std::max({host.last_egress_us, host.last_comp_us, host.last_active_exit_us});
-    const double span_us     = (win_end > win_start) ? (win_end - win_start) : 1e-6;
-    const double idle_us     = (span_us > cpu_busy_us) ? (span_us - cpu_busy_us) : 0.0;
-    const double util_pct    = std::min(100.0, (cpu_busy_us / span_us) * 100.0);
-    const double headroom_pct = std::max(0.0, 100.0 - util_pct);
+    const double epoch_us       = host.epoch.to_seconds() * 1e6;
+    const double cpu_start_us   = host.have_first_activity ? host.first_activity_us : epoch_us;
+    const double cpu_end_us     = std::max({host.last_egress_us, host.last_comp_us,
+                                            host.last_work_active_exit_us > 0.0 ? host.last_work_active_exit_us : host.last_active_exit_us});
+    const double cpu_span_us    = (cpu_end_us > cpu_start_us) ? (cpu_end_us - cpu_start_us) : 1e-6;
+    const double egress_end_us  = (host.last_egress_us > epoch_us) ? host.last_egress_us : cpu_end_us;
+    const double egress_span_us = (egress_end_us > epoch_us) ? (egress_end_us - epoch_us) : cpu_span_us;
+    const double cfm_drain_span_us = (host.last_cfm_us > egress_end_us) ? (host.last_cfm_us - egress_end_us) : 0.0;
+    const double span_us        = egress_span_us;
+    const double idle_us        = (cpu_span_us > cpu_busy_us) ? (cpu_span_us - cpu_busy_us) : 0.0;
+    const double util_pct       = std::min(100.0, (cpu_busy_us / cpu_span_us) * 100.0);
+    const double headroom_pct   = std::max(0.0, 100.0 - util_pct);
 
     /* Hardware DMA1+DMA2 busy time from PerfettoTracer spans */
     double dma_hw_busy_us = 0.0;
@@ -1366,6 +1460,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         !host.tx_slot_err &&
         !host.hostid_err &&
         host.inflight_hostids.empty() &&
+        host.pending_dl_tx_info.empty() &&
         (uint32_t(ctrl->fw_ref_underflows) == 0U);
 
     nlohmann::json dtd_map = nlohmann::json::object();
@@ -1394,6 +1489,9 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"dl_fwd_frames",              host.dl_fwd_frames},
         {"total_frames",               total_frames},
         {"span_us",                    span_us},
+        {"egress_span_us",             egress_span_us},
+        {"cpu_span_us",                cpu_span_us},
+        {"cfm_drain_span_us",          cfm_drain_span_us},
         {"cpu_busy_us",                cpu_busy_us},
         {"idle_us",                    idle_us},
         {"cpu_util_pct",               util_pct},
@@ -1429,8 +1527,16 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"sdio_cfm_e2e_p99_us",        pct_of(host.sdio_cfm_e2e_lat_us, 0.99)},
         {"usb_queue_wait_us",          host.usb_bus.total_wait_us},
         {"sdio_queue_wait_us",         host.sdio_bus.total_wait_us},
-        {"sdio_credit_wait_us",        host.sdio_credit_wait_us},
-        {"sdio_credit_backpressure",   host.sdio_credit_backpressure_count},
+        {"sdio_credit_wait_us",        host.sdio_credit_wait_us + host.fw_sdio_credit_wait_us},
+        {"fw_sdio_credit_wait_us",     host.fw_sdio_credit_wait_us},
+        {"host_sdio_credit_wait_us",   host.sdio_credit_wait_us},
+        {"sdio_credit_backpressure",   std::max(host.sdio_credit_backpressure_count, uint32_t(ctrl->fw_sdio_credit_stalls))},
+        {"sdio_cfm_mode",              sc.sdio_cfm_mode},
+        {"sdio_timer_cfm_batches",     host.sdio_timer_cfm_batches},
+        {"sdio_rx_0x12_cfm_msgs",      host.sdio_rx_0x12_cfm_msgs},
+        {"unclosed_tx_reqs",           host.pending_dl_tx_info.size()},
+        {"tx_aborted_batches",         host.tx_aborted_batches},
+        {"tx_aborted_frames",          host.tx_aborted_frames},
         {"sdio_credit_underflows",     host.sdio_credit_underflows},
         {"min_sdio_free_credits",      host.min_sdio_free_credits},
         {"end_sdio_free_credits",      host.sdio_free_credits},
@@ -1483,6 +1589,8 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"frame_completions", host.frame_completions},
         {"owner_releases",    host.owner_releases},
         {"tx_completions",    host.tx_completions},
+        {"tx_aborts",         host.tx_aborts},
+        {"confirmed_hostids", host.confirmed_hostids},
         {"cfm_msgs_rx",       host.cfm_msgs_rx}
     };
 

@@ -120,3 +120,10 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - **1H 全路径 DMA2 故障注入（P1-4）**：注入 SDIO 尾补齐 DMA2 `AXI_ERR` 与 Pure L3 DMA2 `AXI_ERR`，验证固件即时中止批次、释放 TX 槽位并递增 `fw_tx_aborts`（无半包发布、无槽位泄漏）。
     - **1I 因果 TCP ACK 与首帧定时器守卫（P1-2）**：验证 T1 480 帧精确生成 48 个反向 ACK 且零未来确认/零停滞，同时验证 `[0, 20, 100]` 类首帧 50 µs 聚合超时触发准确。
   - **独立性能评估入口（默认产品参数 `irq + 1 ms tick + 1% bg + 8 B Wi-Fi sec hdr`）**：`--mode paths`（四路径对照）、`--mode split_sweep`（USB/Wi-Fi `25/75`、`50/50`、`62.5/37.5`、`75/25` 固定客户端分流扫描）、`--mode timer_sweep`（`0 / 50 / 125 / 150 / 500 µs` 聚合定时器扫描）。
+  - **V0.9.5.2 Patch 2 独立交叉回归守卫（2A..2F，`-O2` & `-Os`）**：
+    - **2A V0.9.2 15 包 Smoke 跨口迁移（P0-1）**：将 V0.9.2 15 包混合向（含 TCP `data_offset` 异常、UDP `ulen` 不一致、非本机 WAN IP）分别通过 USB RNDIS、SDIO ADMA 与 Pure L3 跑入共享 `SDI1` 固件，断言第 11、12、15 包全部返回 `PUNT_HEADER`（`dl_fwd_frames=6`），且 6 条转发 L3 逐字节一致。
+    - **2B 无效客户端与 `client_gen` 代际失配守卫（P0-2）**：将目标客户端置为 `flags=0` 或写入过期 `client_gen`，验证 UL / DL 动态 / DL 静态三条路径均返回 `SDI1_ACT_PUNT_CLIENT_GEN (16)`，零错误转发。
+    - **2C 中段 DMA2 故障 `hostid` 精确匹配 & 尾补齐中止闭环（P1-1 / P1-3）**：3 帧中段 DMA2 故障下，校验线缆解析出的 `HostDesc.hostid` 与 Stage-3 确认集合严格等于 `[1, 2]`（`hostid_err=False`）；512 B 块尾补齐故障下，校验固件显式回送 `SDI1_TX_ABORT_FLAG` 并由宿主关闭挂起记录（`tx_aborted_batches=1, unclosed_tx_reqs=0`）。
+    - **2D 严格 `rx_0x12` 确认模式守卫（P1-2）**：开启 `sdio_cfm_mode="rx_0x12"` 且无 RX `0x12` 消息时，验证宿主定时器不自动代确认（`stage2=3, stage3=0, timer_cfm=0, lifecycle_ok=False`）；注入 1 条 RX `0x12` 后正常推进至 `stage3=3, rx_0x12=1, timer_cfm=0, lifecycle_ok=True`。
+    - **2E 固件信用等待遥测 & 三时间窗拆分（P1-4 / P1-5）**：在 `init_credits=4, reserved=2` 背压下，验证固件 `SDI1_PHASE_CREDIT_WAIT/DONE` 真实上报 `fw_sdio_credit_wait_us > 0` 并计入 `sdio_credit_wait_us`；同时校验 `egress_span_us`（含首帧聚合等待）、`cpu_span_us`（仅含活跃 CPU 区间）与 `cfm_drain_span_us`（收尾确认排空窗）三窗严格独立。
+    - **2F T2 / T3 多用户常规产品回归**：在标准产品参数（D40L `50 µs`、IRQ + 1 ms tick + 1% bg + 8 B sec hdr）下纳入 `T2`（4 用户 / 32 流）与 `T3`（16 用户 / 128 流）常规回归守卫并逐帧 L3 校验。

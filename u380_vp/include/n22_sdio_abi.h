@@ -72,6 +72,11 @@ extern "C" {
 #define SDI1_PHASE_NAT             2U
 #define SDI1_PHASE_ENCAP           3U
 #define SDI1_PHASE_DMA             4U
+#define SDI1_PHASE_CREDIT_WAIT     6U
+#define SDI1_PHASE_CREDIT_DONE     7U
+
+/* Flag set in sdi1_tx_comp_t.egress_port when a partially-built TX batch aborts during finalize */
+#define SDI1_TX_ABORT_FLAG         0x80000000U
 
 /* Action codes */
 #define SDI1_ACT_DMA_HIT            1U
@@ -88,6 +93,8 @@ extern "C" {
 #define SDI1_ACT_PUNT_PORT_GEN      12U
 #define SDI1_ACT_PUNT_HEADER        13U
 #define SDI1_ACT_DMA_ERR            14U
+#define SDI1_ACT_PUNT_ENTRY         15U
+#define SDI1_ACT_PUNT_CLIENT_GEN    16U
 #define SDI1_ACT_PUNT_PROTO_EXT     17U /* RNDIS OOB/PPI or SDIO 802.11 slow-path/EAPOL/A-MSDU */
 
 /* Owner states */

@@ -544,9 +544,16 @@ static void finalize_usb_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t bat
     if (ctrl->usb_term_policy && (valid_b & 511U) == 0U) {
         set_phase(SDI1_PHASE_DMA);
         if (dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, b->tx_base + valid_b, 1U, 0U) != 0) {
+            uint32_t ab_req  = b->req_id;
+            uint32_t ab_slot = b->tx_slot;
+            uint32_t ab_cnt  = b->fwd_cnt;
             ctrl->fw_dma_err_count++;
             ctrl->fw_tx_aborts++;
             tx_builder_abort(b, pool);
+            set_phase(SDI1_PHASE_SCHED);
+            post_tx_comp(ctrl, ab_req, ab_slot, batch_id,
+                         DP_PORT_USB_RNDIS | SDI1_TX_ABORT_FLAG,
+                         ab_cnt, 0U, 0U, 0U, 0U, 0U);
             return;
         }
         bus_b += 1U;
@@ -578,9 +585,16 @@ static void finalize_sdio_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t ba
         while (rem > 0U) {
             uint32_t chunk = (rem > 64U) ? 64U : rem;
             if (dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, b->tx_base + off, chunk, 0U) != 0) {
+                uint32_t ab_req  = b->req_id;
+                uint32_t ab_slot = b->tx_slot;
+                uint32_t ab_cnt  = b->fwd_cnt;
                 ctrl->fw_dma_err_count++;
                 ctrl->fw_tx_aborts++;
                 tx_builder_abort(b, pool);
+                set_phase(SDI1_PHASE_SCHED);
+                post_tx_comp(ctrl, ab_req, ab_slot, batch_id,
+                             DP_PORT_WIFI_SDIO | SDI1_TX_ABORT_FLAG,
+                             ab_cnt, 0U, 0U, 0U, 0U, 0U);
                 return;
             }
             off += chunk;
@@ -668,25 +682,50 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
         uint8_t  client_idx = 0U;
         uint32_t ip_tot_len = 0U;
 
-        if (l3_len >= 40U && (l3[0] >> 4) == 4U && (l3[0] & 0x0FU) == 5U) {
+        if (l3_len >= 20U && hdr_fetch >= 20U && (l3[0] >> 4) == 4U) {
+            uint32_t ihl = (uint32_t)(l3[0] & 0x0FU) * 4U;
             uint8_t ip_proto = l3[9];
             uint8_t ttl = l3[8];
             uint16_t frag = rd_be16(l3 + 6U);
             ip_tot_len = rd_be16(l3 + 2U);
-            if ((frag & 0x3FFFU) != 0U || ip_tot_len < 28U || ip_tot_len > l3_len) {
+            uint32_t dst_ip = rd_be32(l3 + 16U);
+
+            if (ihl < 20U || ihl > ip_tot_len || ip_tot_len > l3_len || (frag & 0x3FFFU) != 0U) {
                 act = SDI1_ACT_PUNT_HEADER;
             } else if (ttl <= 1U) {
                 act = SDI1_ACT_PUNT_TTL;
+            } else if (dst_ip != ctrl->wan_ip) {
+                act = SDI1_ACT_PUNT_HEADER;
             } else if (ip_proto == 6U || ip_proto == 17U) {
-                uint8_t nat_proto = (ip_proto == 6U) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
-                uint32_t src_ip   = rd_be32(l3 + 12U);
-                uint32_t dst_ip   = rd_be32(l3 + 16U);
-                uint16_t src_port = rd_be16(l3 + 20U);
-                uint16_t dst_port = rd_be16(l3 + 22U);
-
-                if (ip_proto == 6U && (l3[33U] & 0x07U) != 0U) {
-                    act = SDI1_ACT_PUNT_TCP_CTRL;
+                int l4_ok = 0;
+                if (ip_proto == 6U) {
+                    if (ihl + 20U <= ip_tot_len && ihl + 20U <= hdr_fetch) {
+                        uint32_t tcp_doff = (uint32_t)(l3[ihl + 12U] >> 4) * 4U;
+                        if (tcp_doff < 20U || ihl + tcp_doff > ip_tot_len) {
+                            act = SDI1_ACT_PUNT_HEADER;
+                        } else if ((l3[ihl + 13U] & 0x07U) != 0U) {
+                            act = SDI1_ACT_PUNT_TCP_CTRL;
+                        } else {
+                            l4_ok = 1;
+                        }
+                    }
                 } else {
+                    if (ihl + 8U <= ip_tot_len && ihl + 8U <= hdr_fetch) {
+                        uint16_t ulen = rd_be16(l3 + ihl + 4U);
+                        if (ulen < 8U || (uint32_t)ulen != (ip_tot_len - ihl)) {
+                            act = SDI1_ACT_PUNT_HEADER;
+                        } else {
+                            l4_ok = 1;
+                        }
+                    }
+                }
+
+                if (l4_ok) {
+                    uint8_t nat_proto = (ip_proto == 6U) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
+                    uint32_t src_ip   = rd_be32(l3 + 12U);
+                    uint16_t src_port = rd_be16(l3 + ihl);
+                    uint16_t dst_port = rd_be16(l3 + ihl + 2U);
+
                     int static_hit = 0;
                     if (sc->count > 0U) {
                         uint8_t b = (uint8_t)((dst_port ^ (dst_port >> 8)) & 0xFFU);
@@ -694,9 +733,14 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                             for (uint32_t si = 0; si < sc->count; ++si) {
                                 if ((sc->flags[si] & 1U) && sc->wan_port[si] == dst_port && sc->proto[si] == nat_proto) {
                                     client_idx = sc->client_idx[si];
-                                    lan_ip     = clients[client_idx & 0x0FU].lan_ip;
-                                    lan_port   = sc->lan_port[si];
-                                    act        = SDI1_ACT_DL_STATIC_HIT;
+                                    const volatile nat_client_entry_t *cl_chk = &clients[client_idx & 0x0FU];
+                                    if (!(cl_chk->flags & 1U)) {
+                                        act = SDI1_ACT_PUNT_CLIENT_GEN;
+                                    } else {
+                                        lan_ip   = cl_chk->lan_ip;
+                                        lan_port = sc->lan_port[si];
+                                        act      = SDI1_ACT_DL_STATIC_HIT;
+                                    }
                                     static_hit = 1;
                                     break;
                                 }
@@ -728,14 +772,19 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                 uint8_t eproto = (uint8_t)((entry.flags & NAT_FLAG_PROTO_MASK) >> NAT_FLAG_PROTO_SHIFT);
                                 if (!(entry.flags & NAT_FLAG_VALID) || eproto != nat_proto ||
                                     entry.remote_ip != src_ip || entry.remote_port != src_port) {
-                                    act = SDI1_ACT_PUNT_INDEX;
-                                } else if (entry.port_gen != pgen) {
+                                    act = SDI1_ACT_PUNT_ENTRY;
+                                } else if ((entry.port_gen & 0x3U) != pgen) {
                                     act = SDI1_ACT_PUNT_PORT_GEN;
                                 } else {
                                     client_idx = entry.client_idx;
-                                    lan_ip     = clients[client_idx & 0x0FU].lan_ip;
-                                    lan_port   = entry.lan_port;
-                                    act = from_cache ? SDI1_ACT_DL_CACHE_HIT : SDI1_ACT_DL_DMA_HIT;
+                                    const volatile nat_client_entry_t *cl_chk = &clients[client_idx & 0x0FU];
+                                    if (!(cl_chk->flags & 1U) || cl_chk->client_gen != entry.client_gen) {
+                                        act = SDI1_ACT_PUNT_CLIENT_GEN;
+                                    } else {
+                                        lan_ip   = cl_chk->lan_ip;
+                                        lan_port = entry.lan_port;
+                                        act = from_cache ? SDI1_ACT_DL_CACHE_HIT : SDI1_ACT_DL_DMA_HIT;
+                                    }
                                 }
                             }
                         }
@@ -751,18 +800,18 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                         uint16_t c2 = csum_update_u32(c1, dst_ip, lan_ip);
                         wr_be16(l3 + 10U, c2);
 
-                        wr_be16(l3 + 22U, lan_port);
+                        wr_be16(l3 + ihl + 2U, lan_port);
                         if (ip_proto == 6U) {
-                            uint16_t old_l4 = rd_be16(l3 + 36U);
+                            uint16_t old_l4 = rd_be16(l3 + ihl + 16U);
                             uint16_t nc = csum_update_u32(old_l4, dst_ip, lan_ip);
                             nc = csum_update_u16(nc, dst_port, lan_port);
-                            wr_be16(l3 + 36U, nc);
+                            wr_be16(l3 + ihl + 16U, nc);
                         } else {
-                            uint16_t old_l4 = rd_be16(l3 + 26U);
+                            uint16_t old_l4 = rd_be16(l3 + ihl + 6U);
                             if (old_l4 != 0U) {
                                 uint16_t nc = csum_update_u32(old_l4, dst_ip, lan_ip);
                                 nc = csum_update_u16(nc, dst_port, lan_port);
-                                wr_be16(l3 + 26U, (nc == 0U) ? 0xFFFFU : nc);
+                                wr_be16(l3 + ihl + 6U, (nc == 0U) ? 0xFFFFU : nc);
                             }
                         }
                     }
@@ -808,9 +857,11 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     ctrl->fw_sdio_tx_splits++;
                 }
                 ctrl->fw_sdio_credit_stalls++;
+                set_phase(SDI1_PHASE_CREDIT_WAIT);
                 while (sdio_usable_credits(ctrl, pool) == 0U && !ctrl->shutdown) {
                     fw_wait_sdio_credit(ctrl, pool->sdio_credits_spent);
                 }
+                set_phase(SDI1_PHASE_CREDIT_DONE);
                 set_phase(SDI1_PHASE_ENCAP);
             }
 
@@ -831,7 +882,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             /* 28 B HostDesc at pfx + 8 */
             uint8_t *hd_raw = tx_scratch + 30U;
             volatile uint8_t *hd = (volatile uint8_t *)hd_raw;
-            uint32_t hid = pool->hostid_cursor++;
+            uint32_t hid = pool->hostid_cursor;
             wr_le16(hd_raw + 0U, (uint16_t)l3_len);
             wr_le16(hd_raw + 2U, 0U);
             wr_le32(hd_raw + 4U, hid);
@@ -860,6 +911,8 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
                 continue;
             }
+            if (sdio_b.fwd_cnt == 0U) sdio_b.first_hostid = hid;
+            pool->hostid_cursor = hid + 1U;
             sdio_b.tx_off    += member_len;
             sdio_b.segs      += 2U; /* 2 ADMA SG descriptors per frame */
             sdio_b.pad_bytes += p4;
@@ -1011,26 +1064,48 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
     uint32_t ip_tot_len = 0U;
     uint8_t  client_idx = 0U;
 
-    if (l3_avail >= 40U && (l3_ptr[0] >> 4) == 4U && (l3_ptr[0] & 0x0FU) == 5U) {
+    if (l3_avail >= 20U && l3_in_scratch >= 20U && (l3_ptr[0] >> 4) == 4U) {
+        uint32_t ihl      = (uint32_t)(l3_ptr[0] & 0x0FU) * 4U;
         uint8_t  ip_proto = l3_ptr[9];
         uint8_t  ttl      = l3_ptr[8];
         uint16_t frag     = rd_be16(l3_ptr + 6U);
         ip_tot_len        = rd_be16(l3_ptr + 2U);
 
-        if ((frag & 0x3FFFU) != 0U || ip_tot_len < 28U || ip_tot_len > l3_avail) {
+        if (ihl < 20U || ihl > ip_tot_len || ip_tot_len > l3_avail || (frag & 0x3FFFU) != 0U) {
             act = SDI1_ACT_PUNT_HEADER;
         } else if (ttl <= 1U) {
             act = SDI1_ACT_PUNT_TTL;
         } else if (ip_proto == 6U || ip_proto == 17U) {
-            uint8_t  nat_proto = (ip_proto == 6U) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
-            uint32_t src_ip    = rd_be32(l3_ptr + 12U);
-            uint32_t dst_ip    = rd_be32(l3_ptr + 16U);
-            uint16_t src_port  = rd_be16(l3_ptr + 20U);
-            uint16_t dst_port  = rd_be16(l3_ptr + 22U);
-
-            if (ip_proto == 6U && (l3_ptr[33U] & 0x07U) != 0U) {
-                act = SDI1_ACT_PUNT_TCP_CTRL;
+            int l4_ok = 0;
+            if (ip_proto == 6U) {
+                if (ihl + 20U <= ip_tot_len && ihl + 20U <= l3_in_scratch) {
+                    uint32_t tcp_doff = (uint32_t)(l3_ptr[ihl + 12U] >> 4) * 4U;
+                    if (tcp_doff < 20U || ihl + tcp_doff > ip_tot_len) {
+                        act = SDI1_ACT_PUNT_HEADER;
+                    } else if ((l3_ptr[ihl + 13U] & 0x07U) != 0U) {
+                        act = SDI1_ACT_PUNT_TCP_CTRL;
+                    } else {
+                        l4_ok = 1;
+                    }
+                }
             } else {
+                if (ihl + 8U <= ip_tot_len && ihl + 8U <= l3_in_scratch) {
+                    uint16_t ulen = rd_be16(l3_ptr + ihl + 4U);
+                    if (ulen < 8U || (uint32_t)ulen != (ip_tot_len - ihl)) {
+                        act = SDI1_ACT_PUNT_HEADER;
+                    } else {
+                        l4_ok = 1;
+                    }
+                }
+            }
+
+            if (l4_ok) {
+                uint8_t  nat_proto = (ip_proto == 6U) ? NAT_PROTO_TCP : NAT_PROTO_UDP;
+                uint32_t src_ip    = rd_be32(l3_ptr + 12U);
+                uint32_t dst_ip    = rd_be32(l3_ptr + 16U);
+                uint16_t src_port  = rd_be16(l3_ptr + ihl);
+                uint16_t dst_port  = rd_be16(l3_ptr + ihl + 2U);
+
                 uint32_t h1 = hash_tuple(src_ip, dst_ip, src_port, dst_port, nat_proto, 2166136261U);
                 uint32_t h2 = hash_tuple(src_ip, dst_ip, src_port, dst_port, nat_proto, 0x9E3779B9U);
                 uint32_t b1 = h1 & 0xFFFU;
@@ -1072,7 +1147,8 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
                             uint32_t clip = clients[entry.client_idx & 0x0FU].lan_ip;
                             if ((entry.flags & NAT_FLAG_VALID) && ep == nat_proto &&
                                 clip == src_ip && entry.remote_ip == dst_ip &&
-                                entry.lan_port == src_port && entry.remote_port == dst_port) {
+                                entry.lan_port == src_port && entry.remote_port == dst_port &&
+                                entry.ul_hash_key == h1) {
                                 matched = 1;
                                 is_ovf = (hops > 0U);
                                 from_cache = fc;
@@ -1087,34 +1163,39 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
                 }
 
                 if (matched) {
-                    uint16_t wan_port = nat_encode_wan_port(match_idx, entry.port_gen);
-                    uint32_t wan_ip   = ctrl->wan_ip;
-
-                    uint16_t old_ip_csum = rd_be16(l3_ptr + 10U);
-                    uint16_t old_ttl_p   = rd_be16(l3_ptr + 8U);
-                    l3_ptr[8] = (uint8_t)(ttl - 1U);
-                    uint16_t new_ttl_p   = rd_be16(l3_ptr + 8U);
-                    wr_be32(l3_ptr + 12U, wan_ip);
-                    uint16_t c1 = csum_update_u16(old_ip_csum, old_ttl_p, new_ttl_p);
-                    uint16_t c2 = csum_update_u32(c1, src_ip, wan_ip);
-                    wr_be16(l3_ptr + 10U, c2);
-
-                    wr_be16(l3_ptr + 20U, wan_port);
-                    if (ip_proto == 6U) {
-                        uint16_t old_l4 = rd_be16(l3_ptr + 36U);
-                        uint16_t nc = csum_update_u32(old_l4, src_ip, wan_ip);
-                        nc = csum_update_u16(nc, src_port, wan_port);
-                        wr_be16(l3_ptr + 36U, nc);
+                    const volatile nat_client_entry_t *cl_chk = &clients[client_idx & 0x0FU];
+                    if (!(cl_chk->flags & 1U) || cl_chk->client_gen != entry.client_gen || cl_chk->lan_ip != src_ip) {
+                        act = SDI1_ACT_PUNT_CLIENT_GEN;
                     } else {
-                        uint16_t old_l4 = rd_be16(l3_ptr + 26U);
-                        if (old_l4 != 0U) {
+                        uint16_t wan_port = nat_encode_wan_port(match_idx, entry.port_gen);
+                        uint32_t wan_ip   = ctrl->wan_ip;
+
+                        uint16_t old_ip_csum = rd_be16(l3_ptr + 10U);
+                        uint16_t old_ttl_p   = rd_be16(l3_ptr + 8U);
+                        l3_ptr[8] = (uint8_t)(ttl - 1U);
+                        uint16_t new_ttl_p   = rd_be16(l3_ptr + 8U);
+                        wr_be32(l3_ptr + 12U, wan_ip);
+                        uint16_t c1 = csum_update_u16(old_ip_csum, old_ttl_p, new_ttl_p);
+                        uint16_t c2 = csum_update_u32(c1, src_ip, wan_ip);
+                        wr_be16(l3_ptr + 10U, c2);
+
+                        wr_be16(l3_ptr + ihl, wan_port);
+                        if (ip_proto == 6U) {
+                            uint16_t old_l4 = rd_be16(l3_ptr + ihl + 16U);
                             uint16_t nc = csum_update_u32(old_l4, src_ip, wan_ip);
                             nc = csum_update_u16(nc, src_port, wan_port);
-                            wr_be16(l3_ptr + 26U, (nc == 0U) ? 0xFFFFU : nc);
+                            wr_be16(l3_ptr + ihl + 16U, nc);
+                        } else {
+                            uint16_t old_l4 = rd_be16(l3_ptr + ihl + 6U);
+                            if (old_l4 != 0U) {
+                                uint16_t nc = csum_update_u32(old_l4, src_ip, wan_ip);
+                                nc = csum_update_u16(nc, src_port, wan_port);
+                                wr_be16(l3_ptr + ihl + 6U, (nc == 0U) ? 0xFFFFU : nc);
+                            }
                         }
+                        if (is_ovf) act = from_cache ? SDI1_ACT_OVERFLOW_CACHE_HIT : SDI1_ACT_OVERFLOW_DMA_HIT;
+                        else        act = from_cache ? SDI1_ACT_CACHE_HIT : SDI1_ACT_DMA_HIT;
                     }
-                    if (is_ovf) act = from_cache ? SDI1_ACT_OVERFLOW_CACHE_HIT : SDI1_ACT_OVERFLOW_DMA_HIT;
-                    else        act = from_cache ? SDI1_ACT_CACHE_HIT : SDI1_ACT_DMA_HIT;
                 } else if (act != SDI1_ACT_DMA_ERR) {
                     act = SDI1_ACT_PUNT_INDEX;
                 }
@@ -1291,7 +1372,7 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         uint32_t l3_rel = 60U + snap_off + 8U;
         uint32_t l3_avail = (uint32_t)n - (snap_off + 8U);
         uint32_t l3_in_s = (fetch > l3_rel) ? (fetch - l3_rel) : 0U;
-        if (l3_in_s < 40U && l3_avail >= 40U) {
+        if (l3_in_s < 40U && l3_avail > l3_in_s && l3_avail >= 28U) {
             /* Fetch 64 B of L3 if 802.11+sec+SNAP pushed L3 past initial 160 B fetch */
             set_phase(SDI1_PHASE_DMA);
             uint32_t need = (l3_avail < 64U) ? l3_avail : 64U;
