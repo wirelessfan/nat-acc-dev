@@ -33,6 +33,7 @@ from traffic_models import (
     build_imix_burst_scenario,
     build_static_rules,
     load_pcap_scenario,
+    verify_pcap_and_pcapng_fidelity,
     write_synthetic_imix_pcap,
 )
 
@@ -563,6 +564,7 @@ def main() -> int:
     parser.add_argument("--static-rules", type=int, default=0)
     parser.add_argument("--pkt-bytes", type=int, default=297)
     parser.add_argument("--packets", type=int, default=480)
+    parser.add_argument("--warmup-packets", type=int, default=0, help="Warmup packets before steady-state measurement in flow_scale mode.")
     parser.add_argument("--n22-mhz", type=float, default=200.0)
     parser.add_argument("--dtd-us", type=float, default=3.0)
     parser.add_argument("--dtd-depth", type=int, default=2)
@@ -727,6 +729,8 @@ def main() -> int:
         return 0
 
     if args.mode == "pcap":
+        fidelity = verify_pcap_and_pcapng_fidelity(folder)
+        is_synthetic = args.pcap is None
         pcap_path = args.pcap.resolve() if args.pcap else write_synthetic_imix_pcap(folder / "synthetic_imix.pcap", total_packets=args.packets)
         flows, static_rules, packets, expected, meta = load_pcap_scenario(
             pcap_path,
@@ -742,7 +746,9 @@ def main() -> int:
             f"pcap_{args.opt}",
             irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
         )
+        meta["is_synthetic"] = is_synthetic
         rep["pcap_meta"] = meta
+        rep["pcap_fidelity_check"] = fidelity
         (folder / "pcap_report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
         print(json.dumps(rep, indent=2))
         print(
@@ -785,9 +791,11 @@ def main() -> int:
         flow_counts = (16, 64, 256, 512, 1024)
         for dist in ("zipf", "uniform"):
             for nf in flow_counts:
+                tag = f"fscale_{dist}_{nf}_{args.opt}"
                 flows, static_rules, packets, expected, meta = build_flow_scale_scenario(
                     num_flows=nf,
                     total_packets=args.packets,
+                    warmup_packets=args.warmup_packets,
                     pkt_bytes=args.pkt_bytes,
                     target_mbps=args.target_mbps,
                     distribution=dist,
@@ -796,15 +804,31 @@ def main() -> int:
                 rep = run_once(
                     vp, elf, folder, flows, static_rules, packets, expected,
                     args.n22_mhz, args.dtd_us, args.dtd_depth, args.sim_us,
-                    f"fscale_{dist}_{nf}_{args.opt}",
+                    tag,
                 )
+                tsv_lines = (folder / f"bidi_fw_packets_{tag}.tsv").read_text(encoding="utf-8").splitlines()[1:]
+                steady_rows = tsv_lines[args.warmup_packets :]
+                st_hit = 0
+                st_tot = 0
+                st_dma1 = 0
+                for line in steady_rows:
+                    cols = line.split("\t")
+                    act = cols[5]
+                    if act in ("CACHE_HIT", "DL_CACHE_HIT", "OVERFLOW_CACHE_HIT"):
+                        st_hit += 1
+                        st_tot += 1
+                    elif act in ("DMA_HIT", "DL_DMA_HIT", "OVERFLOW_DMA_HIT"):
+                        st_tot += 1
+                    st_dma1 += int(cols[10])
+                rep["steady_sw_cache_hit_rate_pct"] = round(100.0 * st_hit / max(st_tot, 1), 2)
+                rep["steady_dma1_kicks_per_pkt"] = round(st_dma1 / max(len(steady_rows), 1), 4)
                 rep["flow_meta"] = meta
                 results.append(rep)
                 print(
-                    f"  [flows={nf:4d} {dist:<7s}] out={rep['total_mbps']:6.2f} Mbps | "
-                    f"sw_hit={rep['sw_cache_hit_rate_pct']:5.1f}% | dma1/pkt={rep['dma1_kicks_per_pkt']:.3f} | "
-                    f"cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f} | headroom={rep['cpu_headroom_pct']:5.1f}% | "
-                    f"maxQ={rep['max_queue_us']:6.1f}us",
+                    f"  [flows={nf:4d} {dist:<7s} touched={meta['unique_flows_touched']:4d}/{nf:<4d}] "
+                    f"out={rep['total_mbps']:6.2f} Mbps | sw_hit={rep['steady_sw_cache_hit_rate_pct']:5.1f}% | "
+                    f"dma1/pkt={rep['steady_dma1_kicks_per_pkt']:.3f} | cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f} | "
+                    f"headroom={rep['cpu_headroom_pct']:5.1f}% | maxQ={rep['max_queue_us']:6.1f}us",
                     flush=True,
                 )
         (folder / "flow_scale_report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
@@ -843,6 +867,27 @@ def main() -> int:
             raise RuntimeError("IRQ eval FAILED: wfi mode recorded wfi_count == 0")
         if results[4]["ext_irq_count"] == 0 or results[4]["timer_irq_count"] == 0 or results[4]["isr_us"] <= 0.0:
             raise RuntimeError(f"IRQ eval FAILED: irq_1ms_bg2k did not observe expected ISRs: {results[4]}")
+        # P1-4 Verification: per-packet minstret/mcycle must NOT absorb timer-ISR background cycles
+        tsv_bg2k = (folder / f"bidi_fw_packets_irq_irq_1ms_bg2k_{args.opt}.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        tsv_bg10k = (folder / f"bidi_fw_packets_irq_irq_1ms_bg10k_{args.opt}.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        max_ins_diff = 0
+        max_cyc_diff = 0
+        compared = 0
+        for r2, r10 in zip(tsv_bg2k, tsv_bg10k):
+            c2, c10 = r2.split("\t"), r10.split("\t")
+            if c2[5] == c10[5] and c2[5] in ("CACHE_HIT", "DL_CACHE_HIT") and c2[11] == c10[11]:
+                max_ins_diff = max(max_ins_diff, abs(int(c10[8]) - int(c2[8])))
+                max_cyc_diff = max(max_cyc_diff, abs(int(c10[9]) - int(c2[9])))
+                compared += 1
+        if compared == 0:
+            raise RuntimeError("P1-4 ISR attribution FAILED: no matching CACHE_HIT packets to compare")
+        if max_ins_diff > 15 or max_cyc_diff > 15:
+            raise RuntimeError(
+                f"P1-4 ISR attribution FAILED: bg2k vs bg10k CACHE_HIT packet counters diverged "
+                f"(max_ins_diff={max_ins_diff}, max_cyc_diff={max_cyc_diff}, expected <= 15)"
+            )
+        results[5]["bg2k_vs_bg10k_max_pkt_ins_diff"] = max_ins_diff
+        results[5]["bg2k_vs_bg10k_max_pkt_cyc_diff"] = max_cyc_diff
         (folder / "irq_eval_report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
         print(f"PASS [N22 Bidi FW irq_eval/{args.opt}] 6 scheduling/IRQ modes verified -> {folder / 'irq_eval_report.json'}")
         return 0

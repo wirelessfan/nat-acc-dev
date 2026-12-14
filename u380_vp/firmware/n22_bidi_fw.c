@@ -153,7 +153,9 @@ typedef struct {
     volatile uint32_t fw_ext_irq_count;      /* 0x68: number of MEI trap invocations */
     volatile uint32_t fw_timer_irq_count;    /* 0x6C: number of MTI trap invocations */
     volatile uint32_t fw_isr_cycles;         /* 0x70: cumulative mcycle inside n22_irq_handler */
-    volatile uint32_t rsvd[3];               /* 0x74..0x7F (pad header to 128 B) */
+    volatile uint32_t vp_isr_instret_total;  /* 0x74: ISS exact trap-entry..MRET cumulative minstret */
+    volatile uint32_t vp_isr_mcycle_total;   /* 0x78: ISS exact trap-entry..MRET cumulative mcycle */
+    volatile uint32_t rsvd[1];               /* 0x7C..0x7F (pad header to 128 B) */
 
     volatile n22_rx_desc_t   ul_ring[RX_RING_SIZE];
     volatile n22_rx_desc_t   dl_ring[RX_RING_SIZE];
@@ -212,13 +214,13 @@ static inline void csr_clear_mstatus_mie(void) {
     __asm__ volatile("csrci mstatus, 8");
 }
 
-/* RV32E Machine-Mode Interrupt Handler (called from _n22_trap_entry in n22_ul_start.S) */
+/* RV32E Machine-Mode Interrupt Handler (called from _n22_trap_entry in n22_ul_start.S).
+ * Phase split is performed directly at ISS trap-entry and MRET in n22_vp.cpp so
+ * register save/restore, handler body, background work, and MRET are all charged to ISR. */
 void n22_irq_handler(uint32_t mcause) {
-    volatile uint32_t *phase_hook = (volatile uint32_t *)N22_FW_PHASE_HOOK_ADDR;
-    volatile uint32_t *irq_ack    = (volatile uint32_t *)N22_FW_IRQ_ACK_ADDR;
-    n22_v093_ring_ctrl_t *ctrl    = (n22_v093_ring_ctrl_t *)DLM_RING_CTRL_ADDR;
+    volatile uint32_t *irq_ack = (volatile uint32_t *)N22_FW_IRQ_ACK_ADDR;
+    n22_v093_ring_ctrl_t *ctrl = (n22_v093_ring_ctrl_t *)DLM_RING_CTRL_ADDR;
 
-    *phase_hook = 0x20000000U;
     uint32_t c0 = read_mcycle();
 
     if (mcause == 0x80000007U) {
@@ -241,7 +243,6 @@ void n22_irq_handler(uint32_t mcause) {
     }
 
     ctrl->fw_isr_cycles = ctrl->fw_isr_cycles + (read_mcycle() - c0);
-    *phase_hook = 0x20000001U;
 }
 
 static inline uint16_t be16(const uint8_t *p) {
@@ -493,12 +494,22 @@ static void reap_pending_dma2(n22_v093_ring_ctrl_t *ctrl,
         ctrl->ul_cons = ctrl->ul_cons + 1U;
     }
 
-    /* Include DMA completion in the originating descriptor's CSR sample. */
-    pend->instret_delta += read_minstret() - reap_ins;
-    pend->cycle_delta += read_mcycle() - reap_cyc;
-    post_completion(ctrl, pend->pkt_idx, pend->is_dl, act, olen, pend->ddr_slot,
-                    pend->instret_delta, pend->cycle_delta, pend->dma1_kicks,
-                    pend->overflow_hit);
+    /* Populate descriptor first, then sample CSRs right before bumping comp_prod. */
+    while ((ctrl->comp_prod - ctrl->comp_cons) >= COMP_RING_SIZE) {
+    }
+    uint32_t cidx = ctrl->comp_prod & COMP_RING_MASK;
+    volatile n22_comp_desc_t *c = &ctrl->comp_ring[cidx];
+    c->pkt_idx      = pend->pkt_idx;
+    c->is_dl        = pend->is_dl;
+    c->action_code  = act;
+    c->out_len      = olen;
+    c->ddr_slot     = pend->ddr_slot;
+    c->dma1_kicks   = pend->dma1_kicks;
+    c->overflow_hit = pend->overflow_hit;
+    c->instret_delta = pend->instret_delta + (read_minstret() - reap_ins);
+    c->cycle_delta   = pend->cycle_delta   + (read_mcycle()   - reap_cyc);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    ctrl->comp_prod = ctrl->comp_prod + 1U;
     pend->active = 0U;
 }
 
@@ -925,8 +936,8 @@ int main(void) {
             pick_dl = 1U;
         }
 
-        uint32_t ins0 = read_minstret();
-        uint32_t cyc0 = read_mcycle();
+        uint32_t ins0 = 0U;
+        uint32_t cyc0 = 0U;
         uint32_t d1_kicks = 0U;
         pkt_exec_res_t res;
         res.need_dma2 = 0U;
@@ -951,6 +962,8 @@ int main(void) {
             ul_read_idx++;
 
             *pkt_start_hook = pkt_idx;
+            ins0 = read_minstret();
+            cyc0 = read_mcycle();
             process_ul(sw_cache, inv_ctrl, ul_idx, rx_buf, frame_len, wan_ip,
                        now_tick, &d1_kicks, &res);
         } else {
@@ -963,6 +976,8 @@ int main(void) {
             dl_read_idx++;
 
             *pkt_start_hook = pkt_idx;
+            ins0 = read_minstret();
+            cyc0 = read_mcycle();
             process_dl(sw_cache, inv_ctrl, static_cache, ctrl, rx_buf, frame_len,
                        wan_ip, now_tick, &d1_kicks, &res);
         }
@@ -1004,6 +1019,7 @@ int main(void) {
             pend.cid_pdn       = res.cid_pdn;
             pend.instret_delta = read_minstret() - ins0;
             pend.cycle_delta   = read_mcycle() - cyc0;
+            *phase_hook = 0xFFFFFFFFU;
             pend.dma1_kicks    = d1_kicks;
             pend.overflow_hit  = res.overflow_hit;
         } else {

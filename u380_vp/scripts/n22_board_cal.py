@@ -29,13 +29,25 @@ KERNELS = [
 CAL_ITERS = 64
 
 
-def compile_cal_elf(folder: Path, opt: str = "-O2", board_uart_base: str | None = None) -> Path:
+def compile_cal_elf(
+    folder: Path,
+    opt: str = "-O2",
+    profile: str = "natacc_target",
+    board_uart_base: str | None = None,
+) -> Path:
     compiler, flags = n22_toolchain()
     fw_dir = ROOT / "firmware"
     inc_dir = ROOT / "include"
-    suffix = "_board_uart" if board_uart_base else ""
+    is_board = profile == "u380_silicon"
+    suffix = "_u380_silicon" if is_board else "_natacc_target"
+    if board_uart_base:
+        suffix += "_uart"
     elf = folder / f"n22_board_cal_{opt.lstrip('-')}{suffix}.elf"
-    extra = [f"-DBOARD_UART_BASE={board_uart_base}"] if board_uart_base else []
+    extra: list[str] = []
+    if board_uart_base:
+        extra.append(f"-DBOARD_UART_BASE={board_uart_base}")
+    if is_board:
+        extra.append("-Wl,--defsym=board_silicon=1")
     subprocess.run(
         [
             str(compiler),
@@ -53,7 +65,7 @@ def compile_cal_elf(folder: Path, opt: str = "-O2", board_uart_base: str | None 
             *extra,
             f"-I{inc_dir}",
             "-T",
-            str(fw_dir / "n22_ul_fw.ld"),
+            str(fw_dir / "n22_board_cal.ld"),
             str(fw_dir / "n22_ul_start.S"),
             str(fw_dir / "n22_board_cal.c"),
             "-o",
@@ -64,23 +76,33 @@ def compile_cal_elf(folder: Path, opt: str = "-O2", board_uart_base: str | None 
     return elf
 
 
-def run_vp_calibration(vp: Path, folder: Path, opt: str = "-O2", n22_mhz: float = 200.0) -> dict:
-    elf = compile_cal_elf(folder, opt=opt)
-    trace_path = folder / f"cal_trace_{opt.lstrip('-')}.json"
+def run_vp_calibration(
+    vp: Path,
+    folder: Path,
+    opt: str = "-O2",
+    n22_mhz: float = 200.0,
+    profile: str = "natacc_target",
+    board_uart_base: str | None = None,
+) -> dict:
+    elf = compile_cal_elf(folder, opt=opt, profile=profile, board_uart_base=board_uart_base)
+    trace_path = folder / f"cal_trace_{profile}_{opt.lstrip('-')}.json"
+    cmd = [
+        str(vp),
+        "--elf",
+        str(elf),
+        "--profile",
+        profile,
+        "--n22-mhz",
+        str(n22_mhz),
+        "--sim-us",
+        "20000",
+        "--trace-out",
+        str(trace_path),
+    ]
+    if profile == "u380_silicon" and board_uart_base:
+        cmd.extend(["--until-uart", "CAL_DONE"])
     proc = subprocess.run(
-        [
-            str(vp),
-            "--elf",
-            str(elf),
-            "--profile",
-            "natacc_target",
-            "--n22-mhz",
-            str(n22_mhz),
-            "--sim-us",
-            "20000",
-            "--trace-out",
-            str(trace_path),
-        ],
+        cmd,
         check=True,
         cwd=folder,
         capture_output=True,
@@ -111,11 +133,15 @@ def run_vp_calibration(vp: Path, folder: Path, opt: str = "-O2", n22_mhz: float 
             "cpi": round(mean_cyc / mean_ins, 3),
         }
 
+    uart_lines = [line for line in proc.stdout.splitlines() if line.startswith("CAL ")]
     return {
         "opt": opt,
+        "profile": profile,
         "n22_mhz": n22_mhz,
         "elf": str(elf),
         "kernels": results,
+        "uart_lines": uart_lines,
+        "stdout": proc.stdout,
     }
 
 
@@ -126,7 +152,10 @@ def parse_board_log(path: Path) -> dict[str, dict]:
     if txt.lstrip().startswith("{"):
         data = json.loads(txt)
         return data.get("kernels", data)
+    return parse_uart_text(txt, str(path))
 
+
+def parse_uart_text(txt: str, label: str = "uart") -> dict[str, dict]:
     parsed: dict[str, dict] = {}
     for line in txt.splitlines():
         m = re.search(r"CAL\s+(\S+)\s+iters=(\d+)\s+minstret=(\d+)\s+mcycle=(\d+)", line)
@@ -144,7 +173,7 @@ def parse_board_log(path: Path) -> dict[str, dict]:
                 "cpi": round(cyc / max(ins, 1), 3),
             }
     if not parsed:
-        raise ValueError(f"No valid 'CAL ...' entries found in {path}")
+        raise ValueError(f"No valid 'CAL ...' entries found in {label}")
     return parsed
 
 
@@ -174,7 +203,11 @@ def main() -> int:
     parser.add_argument("--opt", choices=["O2", "Os"], default="O2")
     parser.add_argument("--n22-mhz", type=float, default=200.0)
     parser.add_argument("--compare-board", type=Path, help="Real-board UART log or JSON to compare against VP++.")
-    parser.add_argument("--emit-board-elf", action="store_true", help="Also compile UART-enabled ELF for real U380 board.")
+    parser.add_argument(
+        "--emit-board-elf",
+        action="store_true",
+        help="Also compile & verify u380_silicon (32K ILM @ 0x00200000, 8K DLM @ 0x00208000) UART-enabled board ELF.",
+    )
     parser.add_argument("--vp", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -185,16 +218,41 @@ def main() -> int:
     vp = args.vp.resolve() if args.vp else build(with_vpp=True)
 
     opt_flag = f"-{args.opt}"
-    res = run_vp_calibration(vp, folder, opt=opt_flag, n22_mhz=args.n22_mhz)
+    res = run_vp_calibration(vp, folder, opt=opt_flag, n22_mhz=args.n22_mhz, profile="natacc_target")
+    res.pop("stdout", None)
+
     if args.emit_board_elf:
-        board_elf = compile_cal_elf(folder, opt=opt_flag, board_uart_base="0x10000020U")
-        res["board_uart_elf"] = str(board_elf)
+        board_res = run_vp_calibration(
+            vp,
+            folder,
+            opt=opt_flag,
+            n22_mhz=args.n22_mhz,
+            profile="u380_silicon",
+            board_uart_base="0x10000020U",
+        )
+        uart_log = folder / f"u380_silicon_uart_{args.opt}.log"
+        uart_log.write_text(board_res["stdout"], encoding="utf-8")
+        parsed_uart = parse_uart_text(board_res["stdout"], str(uart_log))
+        if len(parsed_uart) != len(KERNELS):
+            raise RuntimeError(
+                f"u380_silicon board ELF UART output incomplete: expected {len(KERNELS)} kernels, got {len(parsed_uart)}"
+            )
+        for kname, _ in KERNELS:
+            if parsed_uart[kname]["total_minstret"] != board_res["kernels"][kname]["total_minstret"]:
+                raise RuntimeError(f"UART vs SRAM mismatch on u380_silicon for {kname}")
+        res["board_uart_elf"] = board_res["elf"]
+        res["u380_silicon_verified"] = True
+        res["u380_silicon_uart_log"] = str(uart_log)
+        res["u380_silicon_kernels"] = board_res["kernels"]
 
     print(f"\n=== N22 Board Calibration Baseline (VP++ {opt_flag} @ {args.n22_mhz:.0f} MHz) ===")
     print(f"{'Kernel':<24} {'minstret':>10} {'mcycle':>10} {'CPI':>8}  Description")
     for kname, _ in KERNELS:
         k = res["kernels"][kname]
         print(f"{kname:<24} {k['mean_minstret']:>10.2f} {k['mean_mcycle']:>10.2f} {k['cpi']:>8.3f}  {k['desc']}")
+
+    if args.emit_board_elf:
+        print(f"\nVerified u380_silicon board ELF (0x00200000/0x00208000 + UART2): {res['board_uart_elf']}")
 
     if args.compare_board:
         board_k = parse_board_log(args.compare_board)

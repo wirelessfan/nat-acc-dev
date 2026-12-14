@@ -6,9 +6,14 @@
  * Runs 8 deterministic NAT-dataplane micro-kernels (64 iterations each after warm-up)
  * and writes exact (total_minstret, total_mcycle) pairs to SRAM 0x2000_FF00 (16 words).
  *
+ * All local working buffers are placed in .bss (DLM) so the exact same source links
+ * cleanly for both:
+ *   - natacc_target (64K ILM @ 0x00000000, 24K DLM @ 0x1000A000)
+ *   - u380_silicon  (32K ILM @ 0x00200000,  8K DLM @ 0x00208000, UART2 @ 0x10000020)
+ *
  * Optional real-board UART output: compile with -DBOARD_UART_BASE=0x10000020U
  * to emit machine-readable "CAL <name> iters=64 minstret=<I> mcycle=<C>" lines
- * directly consumable by u380_vp/scripts/n22_board_cal.py --compare-board.
+ * followed by "CAL_DONE", directly consumable by n22_board_cal.py --compare-board.
  */
 
 #include <stdint.h>
@@ -18,8 +23,6 @@
 #define CAL_ITERS           64U
 #define CAL_SRAM_BASE       0x20000000U
 #define CAL_MAILBOX_ADDR    0x2000FF00U /* 16 x uint32_t read back by run_n22_elf */
-#define CAL_DLM_WORK_ADDR   0x10002000U /* Scratch packet & cache buffers in DLM */
-#define CAL_DLM_CACHE_ADDR  0x10000200U
 
 typedef uint32_t __attribute__((may_alias)) u32_alias_t;
 
@@ -170,7 +173,14 @@ static int __attribute__((noinline)) lookup_static(const cal_static_cache_t *sc,
     return -1;
 }
 
-static volatile uint32_t g_sink;
+/* DLM-resident working buffers (~3.5 KiB total, fits in 8 KiB u380_silicon DLM) */
+static nat_sw_elephant_cache_t g_sw_cache;
+static nat_sw_cache_inv_ctrl_t g_inv_ctrl;
+static cal_static_cache_t      g_sc_fast;
+static cal_static_cache_t      g_sc_coll;
+static uint8_t                 g_pkt_a[320] __attribute__((aligned(4)));
+static uint8_t                 g_pkt_b[320] __attribute__((aligned(4)));
+static volatile uint32_t       g_sink;
 
 #ifdef BOARD_UART_BASE
 static void uart_putc(char c) {
@@ -211,12 +221,9 @@ static void emit_uart_line(const char *name, uint32_t ins, uint32_t cyc) {
 
 int main(void) {
     volatile uint32_t *mb = (volatile uint32_t *)CAL_MAILBOX_ADDR;
-    uint8_t *pkt_a = (uint8_t *)(CAL_DLM_WORK_ADDR + 0x0000U);
-    uint8_t *pkt_b = (uint8_t *)(CAL_DLM_WORK_ADDR + 0x0400U);
-    nat_sw_elephant_cache_t *sw_cache = (nat_sw_elephant_cache_t *)CAL_DLM_CACHE_ADDR;
-    nat_sw_cache_inv_ctrl_t inv_ctrl;
-    cal_static_cache_t sc_fast;
-    cal_static_cache_t sc_coll;
+    uint8_t *pkt_a = g_pkt_a;
+    uint8_t *pkt_b = g_pkt_b;
+    nat_sw_elephant_cache_t *sw_cache = &g_sw_cache;
 
     memset(pkt_a, 0x5A, 297U);
     pkt_a[0] = 0x45U; pkt_a[8] = 64U; pkt_a[9] = 6U;
@@ -226,36 +233,36 @@ int main(void) {
     put16(pkt_a + 22, 443U);
 
     memset(sw_cache, 0, sizeof(*sw_cache));
-    memset(&inv_ctrl, 0, sizeof(inv_ctrl));
+    memset(&g_inv_ctrl, 0, sizeof(g_inv_ctrl));
     nat_hot_entry_t seed;
     memset(&seed, 0, sizeof(seed));
     seed.flags = NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED;
     seed.remote_ip = 0xC633640AU;
     seed.lan_port = 50000U;
     seed.remote_port = 443U;
-    nat_sw_cache_insert(sw_cache, &inv_ctrl, 5U, 0U, &seed);
+    nat_sw_cache_insert(sw_cache, &g_inv_ctrl, 5U, 0U, &seed);
 
-    memset(&sc_fast, 0, sizeof(sc_fast));
-    sc_fast.valid_count = NAT_MAX_STATIC_RULES;
+    memset(&g_sc_fast, 0, sizeof(g_sc_fast));
+    g_sc_fast.valid_count = NAT_MAX_STATIC_RULES;
     for (uint32_t i = 0; i < NAT_MAX_STATIC_RULES; ++i) {
         uint16_t wp = (uint16_t)(10001U + i);
-        sc_fast.rules[i].wan_port = wp;
-        sc_fast.rules[i].proto = 6U;
-        sc_fast.rules[i].flags = 1U;
+        g_sc_fast.rules[i].wan_port = wp;
+        g_sc_fast.rules[i].proto = 6U;
+        g_sc_fast.rules[i].flags = 1U;
         uint32_t b = static_port_bit(wp);
-        sc_fast.port_mask[b >> 5] |= (1U << (b & 31U));
+        g_sc_fast.port_mask[b >> 5] |= (1U << (b & 31U));
     }
 
-    memset(&sc_coll, 0, sizeof(sc_coll));
-    sc_coll.valid_count = NAT_MAX_STATIC_RULES;
+    memset(&g_sc_coll, 0, sizeof(g_sc_coll));
+    g_sc_coll.valid_count = NAT_MAX_STATIC_RULES;
     for (uint32_t i = 0; i < NAT_MAX_STATIC_RULES; ++i) {
         /* All 16 rules share static_port_bit(0x8000) == 128 -> forces full 16-rule miss scan */
         uint16_t wp = (uint16_t)((i << 8) | (i ^ 0x80U));
-        sc_coll.rules[i].wan_port = wp;
-        sc_coll.rules[i].proto = 6U;
-        sc_coll.rules[i].flags = 1U;
+        g_sc_coll.rules[i].wan_port = wp;
+        g_sc_coll.rules[i].proto = 6U;
+        g_sc_coll.rules[i].flags = 1U;
         uint32_t b = static_port_bit(wp);
-        sc_coll.port_mask[b >> 5] |= (1U << (b & 31U));
+        g_sc_coll.port_mask[b >> 5] |= (1U << (b & 31U));
     }
 
     /* Seed 32 words in SRAM for AXI+SRAM read calibration */
@@ -298,10 +305,10 @@ int main(void) {
     emit_uart_line("k2_csum_dnat", ins, cyc);
 
     /* k3: DLM SW Elephant Cache lookup (hit) */
-    (void)nat_sw_cache_lookup(sw_cache, &inv_ctrl, 5U);
+    (void)nat_sw_cache_lookup(sw_cache, &g_inv_ctrl, 5U);
     i0 = read_minstret(); c0 = read_mcycle();
     for (uint32_t k = 0; k < CAL_ITERS; ++k) {
-        const nat_hot_entry_t *e = nat_sw_cache_lookup(sw_cache, &inv_ctrl, 5U);
+        const nat_hot_entry_t *e = nat_sw_cache_lookup(sw_cache, &g_inv_ctrl, 5U);
         if (e) acc ^= e->remote_ip;
     }
     ins = read_minstret() - i0; cyc = read_mcycle() - c0;
@@ -309,21 +316,21 @@ int main(void) {
     emit_uart_line("k3_sw_cache_hit", ins, cyc);
 
     /* k4: 256-bit static rule fast-reject (miss, 0 rule scans) */
-    acc ^= (uint32_t)lookup_static(&sc_fast, 40000U, 6U);
+    acc ^= (uint32_t)lookup_static(&g_sc_fast, 40000U, 6U);
     i0 = read_minstret(); c0 = read_mcycle();
     for (uint32_t k = 0; k < CAL_ITERS; ++k) {
-        acc ^= (uint32_t)lookup_static(&sc_fast, (uint16_t)(40000U + (k & 7U)), 6U);
+        acc ^= (uint32_t)lookup_static(&g_sc_fast, (uint16_t)(40000U + (k & 7U)), 6U);
     }
     ins = read_minstret() - i0; cyc = read_mcycle() - c0;
     mb[8] = ins; mb[9] = cyc;
     emit_uart_line("k4_static_fast_reject", ins, cyc);
 
     /* k5: 256-bit static rule worst-case all-collision (16-rule linear scan miss) */
-    acc ^= (uint32_t)lookup_static(&sc_coll, 0x8000U, 6U);
+    acc ^= (uint32_t)lookup_static(&g_sc_coll, 0x8000U, 6U);
     i0 = read_minstret(); c0 = read_mcycle();
     for (uint32_t k = 0; k < CAL_ITERS; ++k) {
         uint16_t p = (uint16_t)(0x8000U | ((k & 7U) << 8) | (k & 7U));
-        acc ^= (uint32_t)lookup_static(&sc_coll, p, 6U);
+        acc ^= (uint32_t)lookup_static(&g_sc_coll, p, 6U);
     }
     ins = read_minstret() - i0; cyc = read_mcycle() - c0;
     mb[10] = ins; mb[11] = cyc;
@@ -352,5 +359,8 @@ int main(void) {
     emit_uart_line("k7_dlm_memcpy297", ins, cyc);
 
     g_sink = acc;
+#ifdef BOARD_UART_BASE
+    uart_puts("CAL_DONE\n");
+#endif
     return 0;
 }

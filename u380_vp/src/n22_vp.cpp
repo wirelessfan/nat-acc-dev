@@ -191,6 +191,10 @@ struct InstructionPort : instr_memory_if {
     N22TimingCounters* stats = nullptr;
     uint64_t fetched = 0;
     uint64_t compressed = 0;
+    std::function<void(sc_core::sc_time)> on_trap_enter;
+    std::function<void(sc_core::sc_time)> on_trap_exit;
+    bool in_isr = false;
+    bool pending_mret = false;
 
     InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace,
                     SimpleMemTlm* ilm_ptr = nullptr, uint32_t ilm_base = 0,
@@ -199,6 +203,21 @@ struct InstructionPort : instr_memory_if {
           direct_ilm(ilm_ptr), direct_ilm_base(ilm_base), stats(counters) {}
 
     uint32_t load_instr(uint64_t pc) override {
+        if (on_trap_enter || on_trap_exit) {
+            const uint32_t mtvec_base = cpu.csrs.mtvec.reg.val & ~3U;
+            if (pending_mret) {
+                pending_mret = false;
+                if (mtvec_base != 0U && pc == mtvec_base) {
+                    /* Back-to-back interrupt right after MRET: remain in ISR */
+                } else {
+                    in_isr = false;
+                    if (on_trap_exit) on_trap_exit(cpu.quantum_keeper.get_current_time());
+                }
+            } else if (!in_isr && mtvec_base != 0U && pc == mtvec_base) {
+                in_isr = true;
+                if (on_trap_enter) on_trap_enter(cpu.quantum_keeper.get_current_time());
+            }
+        }
         uint32_t word = 0;
         if (direct_ilm && pc >= direct_ilm_base &&
             pc + 2 <= uint64_t(direct_ilm_base) + direct_ilm->size()) {
@@ -224,6 +243,9 @@ struct InstructionPort : instr_memory_if {
             PerfettoTracer::instance().add_instant(TraceLane::N22_CORE2, "N22_Fetch", "fetch",
                 cpu.quantum_keeper.get_current_time().to_seconds() * 1e9,
                 "{\"pc\":" + std::to_string(pc) + ",\"opcode\":" + std::to_string(word) + "}");
+        }
+        if (in_isr && word == 0x30200073U) {
+            pending_mret = true;
         }
         return word;
     }
@@ -639,7 +661,9 @@ struct N22V093RingCtrl {
     uint32_t fw_ext_irq_count;
     uint32_t fw_timer_irq_count;
     uint32_t fw_isr_cycles;
-    uint32_t rsvd[3];
+    uint32_t vp_isr_instret_total;
+    uint32_t vp_isr_mcycle_total;
+    uint32_t rsvd[1];
 
     N22RxDesc   ul_ring[V093_RX_RING_SIZE];
     N22RxDesc   dl_ring[V093_RX_RING_SIZE];
@@ -711,6 +735,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
     bool isr_woke_from_idle = false;
     sc_core::sc_time phase_ts;
     uint64_t phase_ilm = 0;
+    uint64_t phase_mcycle = 0;
     double phase_dlm_ns = 0.0;
     double phase_mmio_ns = 0.0;
     double phase_dma_poll_ns = 0.0;
@@ -723,6 +748,10 @@ struct FwBidiReplayHost : sc_core::sc_module {
     double scheduler_ns = 0.0;
     double dma2_reap_ns = 0.0;
     double isr_ns = 0.0;
+    uint64_t isr_enter_instret = 0;
+    uint64_t isr_enter_mcycle = 0;
+    uint64_t total_isr_instret = 0;
+    uint64_t total_isr_mcycle = 0;
     uint32_t fw_wfi_count = 0;
     uint32_t fw_ext_irq_count = 0;
     uint32_t fw_timer_irq_count = 0;
@@ -803,6 +832,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
     void snapshot_phase(sc_core::sc_time ts) {
         phase_ts          = ts;
         phase_ilm         = stats.ilm_fetches;
+        phase_mcycle      = cpu._compute_and_get_current_cycles();
         phase_dlm_ns      = stats.dlm_delay_ns;
         phase_mmio_ns     = stats.mmio_delay_ns;
         phase_dma_poll_ns = stats.dma_poll_ns;
@@ -817,8 +847,13 @@ struct FwBidiReplayHost : sc_core::sc_module {
             isr_ns += dt_ns;
         } else if (phase_pkt_idx >= 0 && size_t(phase_pkt_idx) < bidi.packets.size()) {
             const size_t i = size_t(phase_pkt_idx);
+            const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
+            const uint32_t d_ilm   = uint32_t(stats.ilm_fetches - phase_ilm);
+            const uint32_t d_cyc   = (now_cyc >= phase_mcycle) ? uint32_t(now_cyc - phase_mcycle) : d_ilm;
             pkt_cpu_busy_us[i]     += dt_ns * 1e-3;
-            pkt_ilm_fetches[i]     += uint32_t(stats.ilm_fetches - phase_ilm);
+            pkt_ilm_fetches[i]     += d_ilm;
+            pkt_instret[i]         += d_ilm;
+            pkt_cycles[i]          += d_cyc;
             pkt_dlm_cycles[i]      += (stats.dlm_delay_ns - phase_dlm_ns) / period_ns;
             pkt_mmio_cycles[i]     += (stats.mmio_delay_ns - phase_mmio_ns) / period_ns;
             pkt_dma_poll_cycles[i] += (stats.dma_poll_ns - phase_dma_poll_ns) / period_ns;
@@ -875,6 +910,48 @@ struct FwBidiReplayHost : sc_core::sc_module {
         phase = ActivePhase::PKT;
         phase_pkt_idx = int(pkt_idx);
         snapshot_phase(ts);
+    }
+
+    void handle_trap_enter(sc_core::sc_time ts) {
+        if (!boot_done) return;
+        isr_enter_instret = cpu.csrs.instret.reg.val;
+        isr_enter_mcycle  = cpu._compute_and_get_current_cycles();
+        if (!is_active) {
+            isr_woke_from_idle = true;
+            handle_active_flag(1U, ts);
+            saved_phase = ActivePhase::IDLE;
+            saved_pkt_idx = -1;
+        } else {
+            isr_woke_from_idle = false;
+            flush_phase(ts);
+            saved_phase = phase;
+            saved_pkt_idx = phase_pkt_idx;
+        }
+        phase = ActivePhase::ISR;
+        phase_pkt_idx = -1;
+        snapshot_phase(ts);
+    }
+
+    void handle_trap_exit(sc_core::sc_time ts) {
+        if (!boot_done) return;
+        const uint64_t now_ins = cpu.csrs.instret.reg.val;
+        const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
+        const uint64_t d_ins = (now_ins >= isr_enter_instret) ? (now_ins - isr_enter_instret) : 0ULL;
+        const uint64_t d_cyc = (now_cyc >= isr_enter_mcycle)  ? (now_cyc - isr_enter_mcycle)  : 0ULL;
+        total_isr_instret += d_ins;
+        total_isr_mcycle  += d_cyc;
+        auto* ctrl = reinterpret_cast<volatile N22V093RingCtrl*>(dlm.raw_ptr() + 0x1800U);
+        ctrl->vp_isr_instret_total = uint32_t(total_isr_instret);
+        ctrl->vp_isr_mcycle_total  = uint32_t(total_isr_mcycle);
+        if (is_active) flush_phase(ts);
+        if (isr_woke_from_idle) {
+            isr_woke_from_idle = false;
+            handle_active_flag(0U, ts);
+        } else if (is_active) {
+            phase = saved_phase;
+            phase_pkt_idx = saved_pkt_idx;
+            snapshot_phase(ts);
+        }
     }
 
     void handle_phase_hook(uint32_t val, sc_core::sc_time ts) {
@@ -1072,8 +1149,8 @@ struct FwBidiReplayHost : sc_core::sc_module {
                     const auto now = sc_core::sc_time_stamp();
                     p.action                = bidi_fw_action_name(act);
                     p.overflow_hit          = (ovf != 0U);
-                    pkt_instret[pkt_idx]    = instret;
-                    pkt_cycles[pkt_idx]     = cyc;
+                    (void)instret;
+                    (void)cyc;
                     pkt_dma1[pkt_idx]       = d1k;
                     pkt_done[pkt_idx]       = true;
                     ++bidi.completed;
@@ -1126,7 +1203,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
         fw_wfi_count           = ctrl->fw_wfi_count;
         fw_ext_irq_count       = ctrl->fw_ext_irq_count;
         fw_timer_irq_count     = ctrl->fw_timer_irq_count;
-        fw_isr_cycles          = ctrl->fw_isr_cycles;
+        fw_isr_cycles          = total_isr_mcycle ? uint32_t(total_isr_mcycle) : ctrl->fw_isr_cycles;
         sim_done               = true;
         ctrl->shutdown = 1U;
         wake_n22_ext_irq();
@@ -1178,6 +1255,8 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
     local_bus.on_active_flag = [&](uint32_t f, sc_core::sc_time ts) { host.handle_active_flag(f, ts); };
     local_bus.on_pkt_start   = [&](uint32_t idx, sc_core::sc_time ts) { host.handle_pkt_start(idx, ts); };
     local_bus.on_phase_hook  = [&](uint32_t val, sc_core::sc_time ts) { host.handle_phase_hook(val, ts); };
+    instructions.on_trap_enter = [&](sc_core::sc_time ts) { host.handle_trap_enter(ts); };
+    instructions.on_trap_exit  = [&](sc_core::sc_time ts) { host.handle_trap_exit(ts); };
     local_bus.on_irq_ack     = [&](uint32_t mask) {
         if (mask & 1U) cpu.clear_external_interrupt(MachineMode);
         if (mask & 2U) cpu.clear_timer_interrupt();

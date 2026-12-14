@@ -94,7 +94,7 @@ def main() -> int:
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "imix", "--packets", "600", "--static-rules", "16", "--static-rules-collision", "--opt", "O2"])
 
     run_step("12/13 V0.9.4 Large Concurrent Flow Scale (16..1024 Zipf/Uniform) & WFI/IRQ/Tick Eval (-O2)",
-             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "flow_scale", "--packets", "600", "--pkt-bytes", "297", "--static-rules", "16", "--opt", "O2"])
+             [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "flow_scale", "--warmup-packets", "256", "--packets", "600", "--pkt-bytes", "297", "--static-rules", "16", "--opt", "O2"])
     run_step("12/13 V0.9.4 WFI Idle Yield, Doorbell IRQ & 1 ms Tick Overhead Eval (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "irq_eval", "--packets", "480", "--pkt-bytes", "297", "--static-rules", "16", "--opt", "O2"])
 
