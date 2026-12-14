@@ -332,8 +332,8 @@ def load_pcap_scenario(
     framing: IngressFraming | None = None,
 ):
     """Load real or synthetic PCAP/PCAPNG into a verified BidiReplay scenario.
-    Supports both LAN-side captures (DL addressed to LAN IP -> lossless in-place
-    RFC 1624 re-addressing to WAN port) and WAN-side captures."""
+    Select IPv4 packets with a 20-byte header and one LAN endpoint. Re-address
+    LAN-side DL captures to the WAN port using RFC 1624 checksum updates."""
     framer = framing or IngressFraming("eth_raw")
     lan_net = ipaddress.IPv4Network(lan_cidr, strict=False)
     raw_records = read_pcap_or_pcapng(pcap_path)

@@ -101,7 +101,7 @@ def main() -> int:
     run_step("13/13 V0.9.4 N22 Real-Board vs. VP++ mcycle/minstret Calibration Suite (-O2 + Board ELF & -Os)",
              [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "O2", "--emit-board-elf"])
     run_step("13/13 V0.9.4 N22 Real-Board vs. VP++ Calibration Suite (-Os)",
-             [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "Os"])
+             [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "Os", "--emit-board-elf"])
 
     print("\nALL 13 REGRESSION SUITES PASSED!")
     return 0

@@ -234,7 +234,7 @@ def size_bucket(nbytes: int) -> str:
         return "129-512B"
     if nbytes <= 1024:
         return "513-1024B"
-    return ">1024B" 
+    return ">1024B"
 
 
 def run_once(
@@ -580,6 +580,8 @@ def main() -> int:
     parser.add_argument("--vp", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.mode == "flow_scale" and (args.warmup_packets < 0 or args.packets <= 0):
+        parser.error("flow_scale requires --warmup-packets >= 0 and --packets > 0")
 
     BUILD.mkdir(exist_ok=True)
     folder = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix=f"n22-bidi-fw-{args.mode}-", dir=BUILD))
@@ -787,6 +789,8 @@ def main() -> int:
         return 0
 
     if args.mode == "flow_scale":
+        print(f"Full run: {args.warmup_packets} warmup + {args.packets} measured packets. "
+              "Only steady_* metrics exclude warmup.")
         results = []
         flow_counts = (16, 64, 256, 512, 1024)
         for dist in ("zipf", "uniform"):
@@ -826,8 +830,9 @@ def main() -> int:
                 results.append(rep)
                 print(
                     f"  [flows={nf:4d} {dist:<7s} touched={meta['unique_flows_touched']:4d}/{nf:<4d}] "
-                    f"out={rep['total_mbps']:6.2f} Mbps | sw_hit={rep['steady_sw_cache_hit_rate_pct']:5.1f}% | "
-                    f"dma1/pkt={rep['steady_dma1_kicks_per_pkt']:.3f} | cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f} | "
+                    f"steady_touched={meta['unique_flows_touched_steady']:4d} | "
+                    f"out={rep['total_mbps']:6.2f} Mbps | steady_sw_hit={rep['steady_sw_cache_hit_rate_pct']:5.1f}% | "
+                    f"steady_dma1/pkt={rep['steady_dma1_kicks_per_pkt']:.3f} | cyc/pkt={rep['mean_total_cycles_per_pkt']:6.1f} | "
                     f"headroom={rep['cpu_headroom_pct']:5.1f}% | maxQ={rep['max_queue_us']:6.1f}us",
                     flush=True,
                 )
@@ -881,11 +886,12 @@ def main() -> int:
                 compared += 1
         if compared == 0:
             raise RuntimeError("P1-4 ISR attribution FAILED: no matching CACHE_HIT packets to compare")
-        if max_ins_diff > 15 or max_cyc_diff > 15:
+        if max_ins_diff or max_cyc_diff:
             raise RuntimeError(
                 f"P1-4 ISR attribution FAILED: bg2k vs bg10k CACHE_HIT packet counters diverged "
-                f"(max_ins_diff={max_ins_diff}, max_cyc_diff={max_cyc_diff}, expected <= 15)"
+                f"(max_ins_diff={max_ins_diff}, max_cyc_diff={max_cyc_diff}, expected 0)"
             )
+        results[5]["bg2k_vs_bg10k_compared_packets"] = compared
         results[5]["bg2k_vs_bg10k_max_pkt_ins_diff"] = max_ins_diff
         results[5]["bg2k_vs_bg10k_max_pkt_cyc_diff"] = max_cyc_diff
         (folder / "irq_eval_report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")

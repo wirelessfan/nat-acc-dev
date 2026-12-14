@@ -735,6 +735,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
     bool isr_woke_from_idle = false;
     sc_core::sc_time phase_ts;
     uint64_t phase_ilm = 0;
+    uint64_t phase_instret = 0;
     uint64_t phase_mcycle = 0;
     double phase_dlm_ns = 0.0;
     double phase_mmio_ns = 0.0;
@@ -832,6 +833,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
     void snapshot_phase(sc_core::sc_time ts) {
         phase_ts          = ts;
         phase_ilm         = stats.ilm_fetches;
+        phase_instret     = cpu.csrs.instret.reg.val;
         phase_mcycle      = cpu._compute_and_get_current_cycles();
         phase_dlm_ns      = stats.dlm_delay_ns;
         phase_mmio_ns     = stats.mmio_delay_ns;
@@ -849,11 +851,10 @@ struct FwBidiReplayHost : sc_core::sc_module {
             const size_t i = size_t(phase_pkt_idx);
             const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
             const uint32_t d_ilm   = uint32_t(stats.ilm_fetches - phase_ilm);
-            const uint32_t d_cyc   = (now_cyc >= phase_mcycle) ? uint32_t(now_cyc - phase_mcycle) : d_ilm;
             pkt_cpu_busy_us[i]     += dt_ns * 1e-3;
             pkt_ilm_fetches[i]     += d_ilm;
-            pkt_instret[i]         += d_ilm;
-            pkt_cycles[i]          += d_cyc;
+            pkt_instret[i]         += uint32_t(cpu.csrs.instret.reg.val - phase_instret);
+            pkt_cycles[i]          += uint32_t(now_cyc - phase_mcycle);
             pkt_dlm_cycles[i]      += (stats.dlm_delay_ns - phase_dlm_ns) / period_ns;
             pkt_mmio_cycles[i]     += (stats.mmio_delay_ns - phase_mmio_ns) / period_ns;
             pkt_dma_poll_cycles[i] += (stats.dma_poll_ns - phase_dma_poll_ns) / period_ns;

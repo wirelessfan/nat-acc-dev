@@ -74,6 +74,11 @@ def adapt(root):
     # minstret must count only retired instructions, even on exception return.
     replace("core/rv32/iss_ctemplate.cpp", "ninstr++;\n\n\t\t\thandle_trap(e, last_pc);",
             "handle_trap(e, last_pc);")
+    # DLM phase markers are observed inside SW. Publish prior retirements
+    # before the callback, without advancing SystemC time or counting SW early.
+    store_word = "lscache.store_word(addr, regs[instr.rs2()]);"
+    replace("core/rv32/iss_ctemplate.cpp", store_word,
+            "commit_instructions(ninstr);\n\t\t\t\t\t" + store_word)
     for bit in (32, 33):
         replace("core/common/core_defs.h", f"1l << {bit}", f"1ULL << {bit}")
     # Build only the standard RV32 ISS instantiation, omitting the GD32 variant.

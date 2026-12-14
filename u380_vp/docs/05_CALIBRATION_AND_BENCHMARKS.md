@@ -162,7 +162,9 @@ python3 u380_vp/scripts/replay.py --pcap /path/to/uplink.pcapng --lan-ip 192.168
 | IMIX + 16 包微突发（正常快速拒绝） | 600 / 664.6 B | 330.05 | 1,126.1 | **65.0%** | 93.5% | 109.7 / 105.4 µs |
 | IMIX + 16 包微突发（256-bit 全碰撞边界） | 600 / 664.6 B | 330.01 | 1,203.3 | **62.7%** | 93.5% | 119.6 / 114.7 µs |
 
-### 8.2 大并发流表稳态压力（297 B，330 Mbps，1,024 预热 + 2,048 稳态 = 3,072 包，16 静态规则，64-Slot SW Cache）
+### 8.2 大并发流表压力（297 B，330 Mbps，1,024 预热 + 3,072 测量 = 4,096 包，16 静态规则，64-Slot SW Cache）
+
+复现参数为 `--mode flow_scale --warmup-packets 1024 --packets 3072 --static-rules 16 --opt O2`。触达流数、cycles/包、CPU 余量按全部 4,096 包统计。稳态命中率和 DMA1/包只统计后 3,072 包。JSON 中 `unique_flows_touched_steady` 单列测量窗口的触达流数。
 
 | 并发流数 | Zipf 触达流数 | Zipf 稳态命中率 / DMA1/包 | Zipf cycles/包 / 余量 | Uniform 触达流数 | Uniform 稳态命中率 / DMA1/包 | Uniform cycles/包 / 余量 |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -186,6 +188,8 @@ Patch 1 将中断入口（`mtvec` 首条取指）至 `MRET` 退出全区间计�
 | `irq` + 1 ms tick（`bg=10,000` cyc = 5% 负载） | 330.18 | 1,201.8 | **16.5%** | 480.54 | 344 / 774 / 4 | 50.7 µs |
 
 ### 8.4 N22 实板 `mcycle`/`minstret` 校准用法（`u380_silicon` 地址图）
+
+`--compare-board` 使用同一优化等级的 UART ELF 在 VP++ 的 `u380_silicon` 配置下生成对照值。要求输入含全部 8 个内核，每项 64 次迭代且两种计数都为正。UART 日志每个内核只出现一次。使用 VP++ 自身输出的日志可验证工具链，实际 CPI 需要从物理板另行采集。
 
 ```bash
 # 1. 生成 VP++ 基线 + u380_silicon 实板 UART2 校准镜像（并在 VP++ u380_silicon 配置下自动交叉验真）

@@ -145,13 +145,30 @@ def run_vp_calibration(
     }
 
 
+def validate_board_kernels(kernels: dict[str, dict], label: str) -> None:
+    expected = {name for name, _ in KERNELS}
+    missing = expected.difference(kernels)
+    if missing:
+        raise ValueError(f"{label}: missing calibration kernels {sorted(missing)}")
+    for name in expected:
+        sample = kernels[name]
+        if sample.get("iters") != CAL_ITERS:
+            raise ValueError(f"{label}: {name} requires {CAL_ITERS} iterations")
+        for field in ("total_minstret", "total_mcycle"):
+            value = sample.get(field)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{label}: invalid {name} {field}={value}")
+
+
 def parse_board_log(path: Path) -> dict[str, dict]:
     """Parse either JSON (same schema as vp_cal.json) or UART lines:
        CAL <name> iters=<N> minstret=<I> mcycle=<C>"""
     txt = path.read_text(encoding="utf-8")
     if txt.lstrip().startswith("{"):
         data = json.loads(txt)
-        return data.get("kernels", data)
+        kernels = data.get("u380_silicon_kernels", data.get("kernels", data))
+        validate_board_kernels(kernels, str(path))
+        return kernels
     return parse_uart_text(txt, str(path))
 
 
@@ -161,6 +178,8 @@ def parse_uart_text(txt: str, label: str = "uart") -> dict[str, dict]:
         m = re.search(r"CAL\s+(\S+)\s+iters=(\d+)\s+minstret=(\d+)\s+mcycle=(\d+)", line)
         if m:
             kname = m.group(1)
+            if kname in parsed:
+                raise ValueError(f"{label}: duplicate calibration kernel {kname}")
             iters = int(m.group(2))
             ins = int(m.group(3))
             cyc = int(m.group(4))
@@ -172,16 +191,13 @@ def parse_uart_text(txt: str, label: str = "uart") -> dict[str, dict]:
                 "mean_mcycle": round(cyc / max(iters, 1), 2),
                 "cpi": round(cyc / max(ins, 1), 3),
             }
-    if not parsed:
-        raise ValueError(f"No valid 'CAL ...' entries found in {label}")
+    validate_board_kernels(parsed, label)
     return parsed
 
 
 def compare_board_vs_vp(vp_res: dict, board_kernels: dict[str, dict]) -> dict:
     diffs = {}
     for kname, vp_k in vp_res["kernels"].items():
-        if kname not in board_kernels:
-            continue
         bk = board_kernels[kname]
         ins_diff_pct = ((bk["mean_minstret"] - vp_k["mean_minstret"]) / max(vp_k["mean_minstret"], 1e-9)) * 100.0
         cyc_diff_pct = ((bk["mean_mcycle"] - vp_k["mean_mcycle"]) / max(vp_k["mean_mcycle"], 1e-9)) * 100.0
@@ -211,6 +227,7 @@ def main() -> int:
     parser.add_argument("--vp", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    board_k = parse_board_log(args.compare_board) if args.compare_board else None
 
     BUILD.mkdir(exist_ok=True)
     folder = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="n22-board-cal-", dir=BUILD))
@@ -221,7 +238,7 @@ def main() -> int:
     res = run_vp_calibration(vp, folder, opt=opt_flag, n22_mhz=args.n22_mhz, profile="natacc_target")
     res.pop("stdout", None)
 
-    if args.emit_board_elf:
+    if args.emit_board_elf or args.compare_board:
         board_res = run_vp_calibration(
             vp,
             folder,
@@ -231,15 +248,14 @@ def main() -> int:
             board_uart_base="0x10000020U",
         )
         uart_log = folder / f"u380_silicon_uart_{args.opt}.log"
+        if args.compare_board and args.compare_board.resolve() == uart_log:
+            uart_log = folder / f"vp_{uart_log.name}"
         uart_log.write_text(board_res["stdout"], encoding="utf-8")
         parsed_uart = parse_uart_text(board_res["stdout"], str(uart_log))
-        if len(parsed_uart) != len(KERNELS):
-            raise RuntimeError(
-                f"u380_silicon board ELF UART output incomplete: expected {len(KERNELS)} kernels, got {len(parsed_uart)}"
-            )
         for kname, _ in KERNELS:
-            if parsed_uart[kname]["total_minstret"] != board_res["kernels"][kname]["total_minstret"]:
-                raise RuntimeError(f"UART vs SRAM mismatch on u380_silicon for {kname}")
+            for field in ("total_minstret", "total_mcycle"):
+                if parsed_uart[kname][field] != board_res["kernels"][kname][field]:
+                    raise RuntimeError(f"UART vs SRAM mismatch on u380_silicon for {kname} {field}")
         res["board_uart_elf"] = board_res["elf"]
         res["u380_silicon_verified"] = True
         res["u380_silicon_uart_log"] = str(uart_log)
@@ -254,11 +270,12 @@ def main() -> int:
     if args.emit_board_elf:
         print(f"\nVerified u380_silicon board ELF (0x00200000/0x00208000 + UART2): {res['board_uart_elf']}")
 
-    if args.compare_board:
-        board_k = parse_board_log(args.compare_board)
-        diffs = compare_board_vs_vp(res, board_k)
+    if board_k is not None:
+        # Use the UART-enabled image for both sides of the comparison.
+        diffs = compare_board_vs_vp(board_res, board_k)
+        res["board_comparison_profile"] = board_res["profile"]
         res["board_comparison"] = diffs
-        print(f"\n=== Board vs. VP++ Calibration Diff ({args.compare_board}) ===")
+        print(f"\n=== Board vs. VP++ u380_silicon Calibration Diff ({args.compare_board}) ===")
         print(f"{'Kernel':<24} {'VP cyc':>9} {'Brd cyc':>9} {'Delta%':>8} {'VP CPI':>7} {'Brd CPI':>8}")
         for kname, d in diffs.items():
             print(
@@ -266,8 +283,11 @@ def main() -> int:
                 f"{d['mcycle_delta_pct']:>+7.2f}% {d['vp_cpi']:>7.3f} {d['board_cpi']:>8.3f}"
             )
 
-    (folder / "vp_cal.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
-    print(f"\nPASS [N22 Board Calibration {opt_flag}] 8/8 micro-kernels verified -> {folder / 'vp_cal.json'}")
+    output = folder / "vp_cal.json"
+    if args.compare_board and args.compare_board.resolve() == output:
+        output = folder / "vp_cal_comparison.json"
+    output.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    print(f"\nPASS [N22 Board Calibration {opt_flag}] 8/8 micro-kernels verified -> {output}")
     return 0
 
 
