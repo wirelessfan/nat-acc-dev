@@ -10,6 +10,7 @@ class SimpleMemTlm;
 class HyperRamTlm;
 struct UlReplay;
 struct BidiReplay;
+class CellularDtdTlm;
 
 struct N22Boot {
     std::string elf;
@@ -31,4 +32,10 @@ int run_n22_elf_replay(const N22Boot& boot, const std::string& trace, double mhz
 int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
                             AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
                             HyperRamTlm& hyperram, BidiReplay& bidi, sc_core::sc_event& bidi_ready);
+
+int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
+                             const std::string& scenario_path, const std::string& out_json_path,
+                             double mhz, double sim_us,
+                             AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                             HyperRamTlm& hyperram, CellularDtdTlm& dtd);
 }

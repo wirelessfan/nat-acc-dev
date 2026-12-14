@@ -13,6 +13,8 @@
 #include <tlm_utils/simple_target_socket.h>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <vector>
 #include <sstream>
 
 #include "perfetto_tracer.hpp"
@@ -29,10 +31,21 @@ struct CellDtdDoorbell {
     uint32_t kick;      /* 0x0C: W1P doorbell */
 };
 
+struct RndisDtdHook {
+    double chain_us = 3.0;
+    uint32_t depth = 2U;
+    volatile uint32_t* pkt_idx_ptr = nullptr;
+    volatile uint32_t* retired_ptr = nullptr;
+    uint32_t submitted = 0U;
+    uint32_t retired = 0U;
+    std::function<void(uint32_t pkt_idx, const std::vector<uint8_t>& l3)> on_retired;
+};
+
 class CellularDtdTlm : public sc_core::sc_module {
 public:
-    UlReplay*   replay = nullptr;
-    BidiReplay* bidi   = nullptr;
+    UlReplay*     replay    = nullptr;
+    BidiReplay*   bidi      = nullptr;
+    RndisDtdHook* rndis_dtd = nullptr;
     tlm_utils::simple_target_socket<CellularDtdTlm>    cfg_sock;
     tlm_utils::simple_initiator_socket<CellularDtdTlm> axi_sock;
     sc_core::sc_out<bool>                              irq_dl_rx;
@@ -83,6 +96,11 @@ private:
                     ++bidi->ul_submitted;
                     pkt_idx = bidi->dtd_pkt_idx_ptr ? size_t(*bidi->dtd_pkt_idx_ptr) : bidi->current_ul_idx;
                     bidi->packets.at(pkt_idx).submitted = ready;
+                } else if (rndis_dtd) {
+                    if (rndis_dtd->submitted - rndis_dtd->retired >= rndis_dtd->depth)
+                        SC_REPORT_FATAL("DTD", "RNDIS descriptor FIFO overflow");
+                    ++rndis_dtd->submitted;
+                    pkt_idx = rndis_dtd->pkt_idx_ptr ? size_t(*rndis_dtd->pkt_idx_ptr) : size_t(rndis_dtd->submitted - 1U);
                 }
                 pending_.push_back({db_, pkt_idx, ready});
                 tx_ev_.notify(sc_core::SC_ZERO_TIME);
@@ -144,6 +162,26 @@ private:
                 bidi->chain_index = descriptor.index;
                 bidi->chain_ready.notify(sc_core::SC_ZERO_TIME);
                 wait(bidi->chain_done);
+            } else if (rndis_dtd) {
+                if (db.pkt_bytes == 0 || db.pkt_bytes > 1500)
+                    SC_REPORT_FATAL("DTD", "Invalid IPv4 packet length in RNDIS replay");
+                std::vector<uint8_t> buf(db.pkt_bytes);
+                tlm::tlm_generic_payload read;
+                read.set_command(tlm::TLM_READ_COMMAND);
+                read.set_address(db.ddr_addr);
+                read.set_data_ptr(buf.data());
+                read.set_data_length(db.pkt_bytes);
+                read.set_streaming_width(db.pkt_bytes);
+                sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+                axi_sock->b_transport(read, delay);
+                if (read.is_response_error()) SC_REPORT_FATAL("DTD", "HyperRAM read failed in RNDIS replay");
+                wait(delay);
+                if (rndis_dtd->chain_us > 0.0) {
+                    wait(sc_core::sc_time(rndis_dtd->chain_us, sc_core::SC_US));
+                }
+                ++rndis_dtd->retired;
+                if (rndis_dtd->retired_ptr) *rndis_dtd->retired_ptr = rndis_dtd->retired;
+                if (rndis_dtd->on_retired) rndis_dtd->on_retired(uint32_t(descriptor.index), buf);
             } else {
                 // Synthetic USB mode models an entire 16 KiB batch per kick.
                 wait(sc_core::sc_time(15.0, sc_core::SC_US));

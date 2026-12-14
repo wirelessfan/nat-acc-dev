@@ -30,7 +30,7 @@ sudo apt-get update && sudo apt-get install -y \
    export N22_GCC=$HOME/toolchains/riscv-none-elf-gcc/bin/riscv-none-elf-gcc
    ```
 
-## 2. 一键全量回归（13 组测试套件）
+## 2. 一键全量回归（14 组测试套件）
 
 在仓库根目录执行：
 
@@ -42,7 +42,7 @@ python3 u380_vp/test/run_all.py
 py -3.12 u380_vp/test/run_all.py
 ```
 
-> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，13 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
+> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，14 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
 
 ## 3. 回归测试矩阵（V0.9.3）
 
@@ -88,3 +88,12 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
   - `n22_bidi_fw_replay.py --mode irq_eval`：在 ISS `InstructionPort` 精确捕获 `mtvec` 陷阱入口至 `MRET` 退出全区间归属至 `ISR` 阶段，逐包 `minstret`/`mcycle` 与 `cpu_busy_us` 同步按阶段累计（彻底隔离后台负载，回归自动断言 `bg2k` 与 `bg10k` 下同包 `minstret`/`mcycle` 偏差为 `0`），并断言时间守恒 `|sum_pkt_busy_us + scheduler_us + isr_us - cpu_busy_us| <= 0.05`。
 - **13/13 N22 实板 `mcycle`/`minstret` 对照校准套件（`u380_silicon` 地址图验证）**：
   - `n22_board_cal.py --emit-board-elf` 在 `--opt O2` 与 `--opt Os` 下均使用独立链接脚本 `n22_board_cal.ld`（`board_silicon=1` 时切换至 `u380_silicon` 32K ILM `0x00200000` / 8K DLM `0x00208000` + UART2 `0x10000020`），并在 VP++ `--profile u380_silicon --until-uart CAL_DONE` 上自动装载运行，逐项核对 8 条 UART `CAL` 输出与 SRAM 的 `minstret` 和 `mcycle`。
+
+## V0.9.5.1 新增回归套件（14/14）
+
+- **14/14 RNDIS 聚合包回放、`uni_netbuf` Type-B 生命周期与批量调度/中断合并**：
+  - `scripts/rndis_models.py`：纯 Python RNDIS 44 B 头部封包/拆包独立参考实现，自动校验 478 B RX 聚合与 482 B TX SG 聚合两条 Golden 向量（还原同一组 297 B + 64 B IPv4 TCP 包）及 5 项边界用例（`DataOffset=40`、`DataOffset=0` 拒收、截断短尾保留已提交帧、OOB/PPI 慢路径、整 512 B + 1 B USB 终止字节）。
+  - `scripts/n22_rndis_replay.py --mode all --opt O2 --packets 480`（含 `-Os` Golden & Backpressure 复验）：
+    - **Golden**：真实 RV32EMAC 固件（`firmware/n22_rndis_fw.c`，`'RND1'` ABI）执行 UL 478 B/482 B + 边界聚合拆包与 DL 482 B / 513 B（整 512 B + 1 B 终止）RNDIS TX SG 封装，逐字节核对输出，并校验 6/6 `owner` 释放与 8/8 `free_owners` 无泄漏。
+    - **Backpressure**：16 帧 UL 聚合在 `dtd_depth=2` 下中段暂停/恢复、并发 DL 批次抢占（`dl_preemptions=2`）与 DMA2 `AXI_ERR` 注入恢复，全部 15 UL + 8 DL 帧逐字节一致且 `free_owners=8/8`。
+    - **Batch/IRQ Coalescing**：对比 `poll_b1/b8/b16`、`wfi_b16`、`irq_pkt_b1`、`irq_batch_b4/b8/b16` 与 `irq_b16_1ms2k`，分解输出 `Unwrap` / `NAT` / `Encap` / `DMA` / `Sched` / `ISR` 六维周期与 L3/USB 线速率。
