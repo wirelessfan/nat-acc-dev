@@ -1,0 +1,12 @@
+{
+  "name": "D40L_Typical_Real_125us",
+  "sdio_rate_mb_s": 50.0,
+  "sdio_cmd53_us": 5.0,
+  "sdio_block_gap_us": 0.3,
+  "sdio_turnaround_us": 3.0,
+  "sdio_chip_sched_us": 4.0,
+  "sdio_cfm_us": 15.0,
+  "sdio_cfm_policy": "piggyback_hybrid",
+  "sdio_cfm_timeout_us": 300.0,
+  "sdio_cfm_low_credit_thresh": 6
+}

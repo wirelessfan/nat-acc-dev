@@ -21,46 +21,27 @@
 #include <vector>
 
 #include "perfetto_tracer.hpp"
+#include "u380_dma2_sg_regs.h"
 #include "u380_mem_map.hpp"
 
 namespace u380 {
 
-struct Dma2SgDesc {
-    uint32_t src_addr;
-    uint32_t dst_addr;
-    uint32_t length;
-    uint32_t client_idx;
-};
-
-struct Dma2Regs {
-    uint32_t ctrl;          /* 0x00: [0]=START(W1P), [1]=IRQ_EN, [2]=SG_START(W1P), [3]=ASYNC_EN */
-    uint32_t status;        /* 0x04: [0]=BUSY, [1]=DONE(W1C), [2]=AXI_ERR(W1C) */
-    uint32_t src_addr;      /* 0x08: Source address */
-    uint32_t dst_addr;      /* 0x0C: Destination address */
-    uint32_t length;        /* 0x10: Total transfer bytes */
-    uint32_t client_idx;    /* 0x14: Client index for hardware stats accumulator */
-    uint32_t sg_desc_addr;  /* 0x18: Base address of Dma2SgDesc array */
-    uint32_t sg_desc_count; /* 0x1C: Number of descriptors in SG chain (1..64) */
-    uint32_t queue_depth;   /* 0x20: (RO) Current pending/in-flight jobs in HW FIFO */
-    uint32_t completed_cnt; /* 0x24: (RO) Monotonic completed DMA2 jobs */
-    uint32_t sg_descs_done; /* 0x28: (RO) Monotonic completed SG descriptors */
-    uint32_t err_tag_mask;  /* 0x2C: (RO/W1C) Per-tag AXI error bitmask (bit = client_idx & 31, bit31 = FIFO_OVF) */
-    uint32_t fifo_ovf_cnt;  /* 0x30: (RO) Rejected submissions when queue_depth >= MAX_QUEUE (32) */
-};
+using Dma2SgDesc = u380_dma2_sg_desc_t;
+using Dma2Regs   = u380_dma2_regs_t;
 
 class Dma2SgTlm : public sc_core::sc_module {
 public:
-    static constexpr uint32_t CTRL_START    = 0x1U;
-    static constexpr uint32_t CTRL_IRQ_EN   = 0x2U;
-    static constexpr uint32_t CTRL_SG_START = 0x4U;
-    static constexpr uint32_t CTRL_ASYNC    = 0x8U;
+    static constexpr uint32_t CTRL_START    = U380_DMA2_CTRL_START;
+    static constexpr uint32_t CTRL_IRQ_EN   = U380_DMA2_CTRL_IRQ_EN;
+    static constexpr uint32_t CTRL_SG_START = U380_DMA2_CTRL_SG_START;
+    static constexpr uint32_t CTRL_ASYNC    = U380_DMA2_CTRL_ASYNC;
 
-    static constexpr uint32_t STAT_BUSY     = 0x1U;
-    static constexpr uint32_t STAT_DONE     = 0x2U;
-    static constexpr uint32_t STAT_AXI_ERR  = 0x4U;
-    static constexpr uint32_t STAT_FIFO_OVF = 0x8U;
-    static constexpr size_t   MAX_QUEUE     = 32U;
-    static constexpr uint32_t MAX_SG_DESCS  = 64U;
+    static constexpr uint32_t STAT_BUSY     = U380_DMA2_STAT_BUSY;
+    static constexpr uint32_t STAT_DONE     = U380_DMA2_STAT_DONE;
+    static constexpr uint32_t STAT_AXI_ERR  = U380_DMA2_STAT_AXI_ERR;
+    static constexpr uint32_t STAT_FIFO_OVF = U380_DMA2_STAT_FIFO_OVF;
+    static constexpr size_t   MAX_QUEUE     = U380_DMA2_MAX_QUEUE;
+    static constexpr uint32_t MAX_SG_DESCS  = U380_DMA2_MAX_SG_DESCS;
 
     tlm_utils::simple_target_socket<Dma2SgTlm>    cfg_sock;
     tlm_utils::simple_initiator_socket<Dma2SgTlm> axi_sock;
@@ -111,7 +92,7 @@ private:
             std::memcpy(ptr, reinterpret_cast<const uint8_t*>(&regs_) + off, 4U);
         } else if (trans.is_write()) {
             const uint32_t val = *ptr;
-            if (off == 0x00U) {
+            if (off == U380_DMA2_REG_CTRL) {
                 regs_.ctrl = val & (CTRL_IRQ_EN | CTRL_ASYNC);
                 const bool kick_single = (val & CTRL_START) != 0U;
                 const bool kick_sg     = (val & CTRL_SG_START) != 0U;
@@ -119,7 +100,7 @@ private:
                     const size_t cur_depth = job_queue_.size() + (in_flight_ ? 1U : 0U);
                     if (cur_depth >= MAX_QUEUE) {
                         regs_.status |= (STAT_AXI_ERR | STAT_FIFO_OVF);
-                        regs_.err_tag_mask |= (1U << 31);
+                        regs_.err_tag_mask |= (1U << U380_DMA2_ERR_TAG_OVF_BIT);
                         ++regs_.fifo_ovf_cnt;
                         irq_changed_.notify(sc_core::SC_ZERO_TIME);
                     } else {
@@ -137,17 +118,17 @@ private:
                         start_ev_.notify(delay);
                     }
                 }
-            } else if (off == 0x04U) {
+            } else if (off == U380_DMA2_REG_STATUS) {
                 regs_.status &= ~(val & (STAT_DONE | STAT_AXI_ERR | STAT_FIFO_OVF));
                 if (val & STAT_AXI_ERR) regs_.err_tag_mask = 0U;
                 irq_changed_.notify(sc_core::SC_ZERO_TIME);
-            } else if (off == 0x2CU) {
+            } else if (off == U380_DMA2_REG_ERR_TAG_MASK) {
                 regs_.err_tag_mask &= ~val;
                 if (regs_.err_tag_mask == 0U) {
                     regs_.status &= ~(STAT_AXI_ERR | STAT_FIFO_OVF);
                 }
                 irq_changed_.notify(sc_core::SC_ZERO_TIME);
-            } else if (off < 0x20U) {
+            } else if (off < U380_DMA2_REG_QUEUE_DEPTH) {
                 std::memcpy(reinterpret_cast<uint8_t*>(&regs_) + off, &val, 4U);
             }
         }

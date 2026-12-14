@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include "nat_dataplane_spec_v06_3.h"
 #include "n22_sdio_abi.h"
+#include "u380_dma2_sg_regs.h"
 
 /* Bare-metal SoC Memory Map (exact match to u380_mem_map.hpp) */
 #define N22_DLM_BASE            0x10000000U
@@ -177,36 +178,16 @@ static inline int dma1_read_entry(uint16_t idx, uint32_t dlm_dst_addr) {
     return (st & 0x4U) ? -1 : 0;
 }
 
-typedef struct {
-    uint32_t src_addr;
-    uint32_t dst_addr;
-    uint32_t length;
-    uint32_t client_idx;
-} sdi1_dma2_sg_desc_t;
+/* V0.9.6: Bind firmware DMA2 types & error-isolation tags to u380_dma2_sg_regs.h SSOT */
+typedef u380_dma2_sg_desc_t sdi1_dma2_sg_desc_t;
+typedef u380_dma2_mmio_t    sdi1_dma2_ext_regs_t;
 
-typedef struct {
-    volatile uint32_t ctrl;          /* 0x00 */
-    volatile uint32_t status;        /* 0x04 */
-    volatile uint32_t src_addr;      /* 0x08 */
-    volatile uint32_t dst_addr;      /* 0x0C */
-    volatile uint32_t length;        /* 0x10 */
-    volatile uint32_t client_idx;    /* 0x14 */
-    volatile uint32_t sg_desc_addr;  /* 0x18 */
-    volatile uint32_t sg_desc_count; /* 0x1C */
-    volatile uint32_t queue_depth;   /* 0x20 */
-    volatile uint32_t completed_cnt; /* 0x24 */
-    volatile uint32_t sg_descs_done; /* 0x28 */
-    volatile uint32_t err_tag_mask;  /* 0x2C (RO/W1C) */
-    volatile uint32_t fifo_ovf_cnt;  /* 0x30 (RO) */
-} sdi1_dma2_ext_regs_t;
-
-/* V0.9.5.3 Patch 1: per-port & per-prefetch DMA2 error isolation tags */
-#define DMA2_TAG_SYNC    0U
-#define DMA2_TAG_USB_TX  1U
-#define DMA2_TAG_SDIO_TX 2U
-#define DMA2_TAG_L3_TX   3U
-#define DMA2_TAG_UL      4U
-#define DMA2_TAG_PF_BASE 8U /* 8..15: DL header prefetch slots */
+#define DMA2_TAG_SYNC    U380_DMA2_TAG_SYNC
+#define DMA2_TAG_USB_TX  U380_DMA2_TAG_USB_TX
+#define DMA2_TAG_SDIO_TX U380_DMA2_TAG_SDIO_TX
+#define DMA2_TAG_L3_TX   U380_DMA2_TAG_L3_TX
+#define DMA2_TAG_UL      U380_DMA2_TAG_UL
+#define DMA2_TAG_PF_BASE U380_DMA2_TAG_PF_BASE
 
 static uint32_t g_dma2_call_cnt = 0U;
 static uint32_t g_dma2_submitted = 0U;

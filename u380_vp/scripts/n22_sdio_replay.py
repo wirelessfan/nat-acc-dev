@@ -1884,6 +1884,19 @@ def run_v0953_guard(vp_bin: Path, out_dir: Path) -> None:
         assert r_p12["sdio_cfm_e2e_p99_us"] < 600.0, f"P1-2 confirm waited too long in {pol}: {r_p12['sdio_cfm_e2e_p99_us']}"
     print("[V0.9.5.3 P2-P1-2] Bounded Confirm Timeout (150us timeout vs 2000us UL, piggyback & hybrid) PASS")
 
+    # ---- V0.9.6 C1: Real-Board SDIO Profile JSON Loader & Override Guard ----
+    prof_path = ROOT / "tools" / "sdio_d40l_typical_profile.json"
+    prof_ov = load_sdio_profile_json(str(prof_path))
+    assert prof_ov["sdio_cmd53_us"] == 5.0 and prof_ov["sdio_cfm_timeout_us"] == 300.0 and prof_ov["sdio_cfm_low_credit_thresh"] == 6
+    bad_prof = out_dir / "bad_sdio_profile.json"
+    bad_prof.write_text(json.dumps({"unknown_key": 1}), encoding="utf-8")
+    try:
+        load_sdio_profile_json(str(bad_prof))
+        raise AssertionError("Expected ValueError for unknown SDIO profile key")
+    except ValueError:
+        pass
+    print("[V0.9.6 C1] DMA2 SSOT Header & Real-Board SDIO Profile JSON Loader PASS")
+
 
 def run_sdio_cal_mode(
     vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int
@@ -2052,6 +2065,27 @@ def run_cfm_sweep_mode(
                 f"{row['dl_e2e_p99_us']:>8.1f} {row['dl_e2e_p999_us']:>9.1f}"
             )
     return rows
+
+
+_SDIO_PROFILE_ALLOWED_KEYS = {
+    "name", "sdio_rate_mb_s", "sdio_cmd53_us", "sdio_block_gap_us",
+    "sdio_turnaround_us", "sdio_chip_sched_us", "sdio_cfm_us",
+    "sdio_cfm_policy", "sdio_cfm_timeout_us", "sdio_cfm_low_credit_thresh",
+    "sdio_init_credits", "sdio_reserved_credits", "sdio_max_frames",
+}
+
+
+def load_sdio_profile_json(profile_path: str) -> dict:
+    """Load and validate an external real-board SDIO timing calibration JSON profile."""
+    if not profile_path:
+        return {}
+    raw = json.loads(Path(profile_path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"SDIO profile JSON must be an object: {profile_path}")
+    unknown = sorted(set(raw.keys()) - _SDIO_PROFILE_ALLOWED_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown keys in SDIO profile JSON {profile_path}: {unknown}")
+    return {k: v for k, v in raw.items() if k != "name"}
 
 
 def run_sustain_sweep_mode(
@@ -2228,9 +2262,11 @@ def main() -> int:
     ap.add_argument("--tick-us", type=float, default=1000.0)
     ap.add_argument("--bg-cycles", type=int, default=2000)
     ap.add_argument("--sec-hdr-len", type=int, default=8)
+    ap.add_argument("--sdio-profile-json", type=str, default="", help="Real-board SDIO timing JSON override")
     ap.add_argument("--json-out", type=str, default="")
     args = ap.parse_args()
 
+    sdio_profile_overrides = load_sdio_profile_json(args.sdio_profile_json)
     vp_bin = build(with_vpp=True)
 
     summary = {}
@@ -2282,19 +2318,19 @@ def main() -> int:
             summary["sustain_sweep"] = run_sustain_sweep_mode(
                 vp_bin, out_dir, duration_ms=args.duration_ms,
                 irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
-                sec_hdr_len=args.sec_hdr_len,
+                sec_hdr_len=args.sec_hdr_len, sdio_profile_overrides=sdio_profile_overrides,
             )
         if args.mode == "hybrid_sweep":
             summary["hybrid_sweep"] = run_hybrid_sweep_mode(
                 vp_bin, out_dir, duration_ms=args.duration_ms,
                 irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
-                sec_hdr_len=args.sec_hdr_len,
+                sec_hdr_len=args.sec_hdr_len, sdio_profile_overrides=sdio_profile_overrides,
             )
         if args.mode == "dual_cap_sweep":
             summary["dual_cap_sweep"] = run_dual_cap_sweep_mode(
                 vp_bin, out_dir, duration_ms=args.duration_ms,
                 irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
-                sec_hdr_len=args.sec_hdr_len,
+                sec_hdr_len=args.sec_hdr_len, sdio_profile_overrides=sdio_profile_overrides,
             )
 
     if args.json_out:
