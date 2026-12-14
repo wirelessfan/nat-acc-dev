@@ -168,9 +168,10 @@ def pack_sdio_rx_aggregate(
     msg_cnt = 0
     for blk in blocks:
         n = len(blk.payload)
-        if blk.block_type == SDIO_TYPE_DATA:
+        btype_masked = blk.block_type & 0x7F
+        if btype_masked == SDIO_TYPE_DATA:
             hdr = bytearray(SDIO_RX_DATA_HDR_LEN)
-            struct.pack_into("<HBB", hdr, 0, n, SDIO_TYPE_DATA, blk.mpdu_cnt & 0xFF)
+            struct.pack_into("<HBB", hdr, 0, n, blk.block_type & 0xFF, blk.mpdu_cnt & 0xFF)
             struct.pack_into("<I", hdr, 0x24, blk.status & 0xFFFFFFFF)
             struct.pack_into("<I", hdr, 0x30, blk.rx_flags & 0xFFFFFFFF)
             raw_len = SDIO_RX_DATA_HDR_LEN + n
@@ -178,8 +179,8 @@ def pack_sdio_rx_aggregate(
             out += hdr + blk.payload + (b"\x00" * p4)
             pad4_total += p4
             data_cnt += 1
-        elif blk.block_type in (SDIO_TYPE_CTRL_RESP, SDIO_TYPE_TX_CFM, SDIO_TYPE_LOG):
-            hdr = struct.pack("<HBB", n, blk.block_type, blk.mpdu_cnt & 0xFF)
+        elif btype_masked in (SDIO_TYPE_CTRL_RESP, SDIO_TYPE_TX_CFM, SDIO_TYPE_LOG):
+            hdr = struct.pack("<HBB", n, blk.block_type & 0xFF, blk.mpdu_cnt & 0xFF)
             raw_len = SDIO_RX_MSG_HDR_LEN + n
             p4 = align4(raw_len) - raw_len
             out += hdr + blk.payload + (b"\x00" * p4)
@@ -246,16 +247,17 @@ def decode_sdio_rx_aggregate(wire: bytes) -> SdioRxDecodeResult:
             res.error_offset = cur
             res.error_reason = "short_header"
             break
-        n, btype, _mcnt = struct.unpack_from("<HBB", wire, cur)
+        n, raw_btype, _mcnt = struct.unpack_from("<HBB", wire, cur)
         if n == 0:
             break
+        btype = raw_btype & 0x7F
         if btype == SDIO_TYPE_DATA:
             h = SDIO_RX_DATA_HDR_LEN
         elif btype in (SDIO_TYPE_CTRL_RESP, SDIO_TYPE_TX_CFM, SDIO_TYPE_LOG):
             h = SDIO_RX_MSG_HDR_LEN
         else:
             res.error_offset = cur
-            res.error_reason = f"unknown_type_0x{btype:02x}"
+            res.error_reason = f"unknown_type_0x{raw_btype:02x}"
             break
         step = align4(h + n)
         if rem < h or n > rem - h or step > rem:
@@ -594,6 +596,12 @@ def verify_sdio_golden_vectors() -> dict:
     assert len(trunc_rx) == 64
     t_rx_dec = decode_sdio_rx_aggregate(trunc_rx)
     assert t_rx_dec.error_offset == 0 and len(t_rx_dec.frames) == 0
+
+    # Positive (P1-5): RX 7-bit type mask (0x92 = 0x80 | 0x12 TX confirm)
+    rx_0x92 = pack_sdio_rx_aggregate([SdioRxBlockSpec(0x92, b"\xAA" * 8)], append_terminator=True, pad_to_512=False)
+    d92 = decode_sdio_rx_aggregate(rx_0x92.valid_bytes)
+    assert d92.error_offset is None and len(d92.messages) == 1
+    assert d92.messages[0].msg_type == SDIO_TYPE_TX_CFM and d92.messages[0].body == b"\xAA" * 8
 
     # Negative: RX unknown block type 0x7F -> stop
     unk_rx = struct.pack("<HBB", 8, 0x7F, 0) + b"\x00" * 12

@@ -3,13 +3,14 @@
 
 /**
  * @file n22_sdio_abi.h
- * @brief V0.9.5.2 Shared ABI ('SDI1') for Real N22 SDIO Wi-Fi (DW/D40L ADMA) + USB RNDIS Dual-Interface Replay.
+ * @brief V0.9.5.2 Patch 1 Shared ABI ('SDI1') for Real N22 SDIO Wi-Fi (DW/D40L ADMA) + USB RNDIS Dual-Interface Replay.
  *
  * Separate from V0.9.5.1 'RND1' so all existing 14/14 regressions remain 100% untouched.
  * Supports all 4 datapaths on real RV32EMAC firmware:
  *   - DP_PORT_DTD (0): Pure L3 baseline
  *   - DP_PORT_USB_RNDIS (1): USB RNDIS 44 B RX/TX SG
- *   - DP_PORT_WIFI_SDIO (2): AIC SDIO RX (60 B data / 4 B msg) + ADMA TX (SDIO 4B + Zero 4B + HostDesc 28B + L3 + pad4)
+ *   - DP_PORT_WIFI_SDIO (2): AIC SDIO RX (60 B data / 4 B msg, 7-bit type mask) +
+ *                            ADMA TX (SDIO 4B + Zero 4B + HostDesc 28B + L3 + pad4)
  */
 
 #include <stdint.h>
@@ -33,7 +34,7 @@ extern "C" {
 #define SDI1_RX_AGG_POOL_BASE      0x40140000U /* 8 x 16 KiB = 128 KiB */
 #define SDI1_TX_AGG_POOL_BASE      0x40160000U /* 8 x 16 KiB = 128 KiB */
 #define SDI1_DL_RX_POOL_BASE       0x40180000U /* 64 x 2 KiB = 128 KiB */
-#define SDI1_DL_SLOT_COUNT         64U
+#define SDI1_DL_SLOT_COUNT         128U
 #define SDI1_DL_SLOT_MASK          (SDI1_DL_SLOT_COUNT - 1U)
 #define SDI1_DL_SLOT_BYTES         2048U
 
@@ -52,6 +53,8 @@ extern "C" {
 #define SDI1_OWNER_REL_RING_MASK   (SDI1_OWNER_REL_RING_SIZE - 1U)
 #define SDI1_TX_COMP_RING_SIZE     32U
 #define SDI1_TX_COMP_RING_MASK     (SDI1_TX_COMP_RING_SIZE - 1U)
+#define SDI1_TX_SLOT_REL_RING_SIZE 32U
+#define SDI1_TX_SLOT_REL_RING_MASK (SDI1_TX_SLOT_REL_RING_SIZE - 1U)
 #define SDI1_CFM_MSG_RING_SIZE     32U
 #define SDI1_CFM_MSG_RING_MASK     (SDI1_CFM_MSG_RING_SIZE - 1U)
 
@@ -63,7 +66,7 @@ extern "C" {
 #define SDI1_CHIP_DW_ADMA          0U /* 8800DW / 8800DC: byte3 = 0x00 */
 #define SDI1_CHIP_D40L_ADMA        1U /* 8800D40L / 8800D80: byte3 = CRC-8 poly 0x07 */
 
-/* Phase markers (written to TRACE_MMIO_BASE + 0x10) */
+/* Phase markers (written to TRACE_PHASE_ADDR) */
 #define SDI1_PHASE_SCHED           0U
 #define SDI1_PHASE_UNWRAP          1U
 #define SDI1_PHASE_NAT             2U
@@ -180,9 +183,13 @@ typedef struct {
     volatile uint32_t irq_ctrl_flags;
     volatile uint32_t bg_work_cycles;
     volatile uint32_t usb_term_policy;
-    volatile uint32_t sdio_chip_profile;    /* 0=aic_dw_adma, 1=aic_d40l_adma */
-    volatile uint32_t sdio_max_frames;      /* independent frame count cap per CMD53 (default 32) */
-    volatile uint32_t sdio_adma_max_descs;  /* default 136 */
+    volatile uint32_t sdio_chip_profile;      /* 0=aic_dw_adma, 1=aic_d40l_adma */
+    volatile uint32_t sdio_max_frames;        /* independent frame count cap per CMD53 (default 32) */
+    volatile uint32_t sdio_adma_max_descs;    /* default 136 */
+    volatile uint32_t sdio_init_credits;      /* total chip TX credits (default 32) */
+    volatile uint32_t sdio_reserved_credits;  /* reserved TX credits (default 2) */
+    volatile uint32_t sdio_credits_returned;  /* monotonic credits returned via Stage-3 0x12 confirm */
+    volatile uint32_t inject_dma2_err_nth;    /* 0=disabled; N=force AXI_ERR (0x90000000) on N-th dma2_xfer */
 
     /* Ring pointers */
     volatile uint32_t ul_agg_prod;
@@ -195,6 +202,8 @@ typedef struct {
     volatile uint32_t owner_rel_cons;
     volatile uint32_t tx_comp_prod;
     volatile uint32_t tx_comp_cons;
+    volatile uint32_t tx_slot_rel_prod;       /* Host -> FW exclusive TX slot release ring */
+    volatile uint32_t tx_slot_rel_cons;
     volatile uint32_t cfm_msg_prod;
     volatile uint32_t cfm_msg_cons;
 
@@ -206,6 +215,7 @@ typedef struct {
     volatile uint32_t fw_wfi_count;
     volatile uint32_t fw_ext_irq_count;
     volatile uint32_t fw_timer_irq_count;
+    volatile uint32_t fw_isr_cycles;
     volatile uint32_t fw_dl_preemptions;
     volatile uint32_t fw_ul_frames_parsed;
     volatile uint32_t fw_ul_agg_errors;
@@ -218,6 +228,9 @@ typedef struct {
     volatile uint32_t fw_owner_releases;
     volatile uint32_t fw_ref_underflows;
     volatile uint32_t fw_dma_err_count;
+    volatile uint32_t fw_tx_aborts;
+    volatile uint32_t fw_tx_slot_stalls;
+    volatile uint32_t fw_sdio_credit_stalls;
     volatile uint32_t fw_dl_frames_consumed;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
@@ -227,6 +240,7 @@ typedef struct {
     volatile sdi1_frame_comp_t    comp_ring[SDI1_COMP_RING_SIZE];
     volatile sdi1_owner_release_t owner_rel_ring[SDI1_OWNER_REL_RING_SIZE];
     volatile sdi1_tx_comp_t       tx_comp_ring[SDI1_TX_COMP_RING_SIZE];
+    volatile uint32_t             tx_slot_rel_ring[SDI1_TX_SLOT_REL_RING_SIZE];
     volatile sdi1_cfm_msg_t       cfm_msg_ring[SDI1_CFM_MSG_RING_SIZE];
 } n22_sdio_ctrl_t;
 

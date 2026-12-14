@@ -99,7 +99,49 @@ public:
 
     double   total_busy_ns() const { return total_busy_ns_; }
     uint64_t total_bytes()   const { return total_bytes_; }
-    void     reset_stats()         { total_busy_ns_ = 0.0; total_bytes_ = 0; }
+    double   if_dma_busy_ns() const { return if_dma_busy_ns_; }
+    uint64_t if_dma_bytes()   const { return if_dma_bytes_; }
+    void     reset_stats()         {
+        total_busy_ns_ = 0.0;
+        total_bytes_ = 0;
+        if_dma_busy_ns_ = 0.0;
+        if_dma_bytes_ = 0;
+    }
+
+    /**
+     * @brief Serialized interface-side DMA access (USB/SDIO/Cellular) through HyperRamTlm arbiter.
+     * Contends on the exact same next_free_ timeline as DMA1, DMA2, and DTD.
+     */
+    sc_core::sc_time access_dma(bool is_read, uint32_t offset_addr, uint32_t length_bytes,
+                                const char* master_tag = "if_dma") {
+        if (length_bytes == 0U) return sc_core::SC_ZERO_TIME;
+        constexpr unsigned bytes_per_beat = 2;
+        const unsigned offset = offset_addr % bytes_per_beat;
+        const unsigned beats = (offset + length_bytes + bytes_per_beat - 1) / bytes_per_beat;
+        const unsigned bytes = beats * bytes_per_beat;
+        const unsigned window = timing_.legacy_setup_ns ? bytes : HyperRamTiming::window_bytes;
+        double service_ns = 0.0;
+        for (unsigned pos = 0; pos < bytes; pos += window) {
+            service_ns += timing_.duration_ns(is_read, std::min(bytes - pos, window));
+        }
+        const auto arrival = sc_core::sc_time_stamp();
+        const auto start = std::max(arrival, next_free_);
+        const sc_core::sc_time duration(service_ns, sc_core::SC_NS);
+        next_free_ = start + duration;
+        total_busy_ns_ += service_ns;
+        total_bytes_ += bytes;
+        if_dma_busy_ns_ += service_ns;
+        if_dma_bytes_ += bytes;
+        PerfettoTracer::instance().add_span(
+            TraceLane::HYPERRAM,
+            is_read ? "HyperRAM_IF_Read" : "HyperRAM_IF_Write",
+            master_tag ? master_tag : "if_dma",
+            start.to_seconds() * 1e9, duration.to_seconds() * 1e9,
+            "{\"bytes\":" + std::to_string(length_bytes) +
+            ",\"beats\":" + std::to_string(beats) +
+            ",\"offset\":" + std::to_string(offset) + "}");
+        return next_free_ - arrival;
+    }
 
 private:
     void access_delay(const tlm::tlm_generic_payload& trans, sc_core::sc_time& delay) override {
@@ -132,6 +174,8 @@ private:
     sc_core::sc_time next_free_{sc_core::SC_ZERO_TIME};
     double total_busy_ns_ = 0.0;
     uint64_t total_bytes_ = 0;
+    double if_dma_busy_ns_ = 0.0;
+    uint64_t if_dma_bytes_ = 0;
 };
 
 }  // namespace u380

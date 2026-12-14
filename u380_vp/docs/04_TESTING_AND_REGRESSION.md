@@ -105,12 +105,18 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - **P1-1 / P1-2 业务流量与首帧超时合批**：T1/T1_ack1 改为精确反向 ACK 配比、独立逐流 TCP `seq`/`ack` 与共同时间窗（命中 DL 220 + UL 110 Mbps）；动态合批改为无前瞻首帧定时器模型（`[0, 20, 100]` @ `50 µs` 严格在 `50 µs` / `150 µs` 触发），并透传逐帧原始到达时间 `frame_arrivals_us` 同步上报 `mean_agg_wait_us` 与真实端到端 `ul_e2e_p99_us` / `dl_e2e_p99_us`。
     - **P1-3 / P2 逐 Owner 计数与尾批补齐**：宿主按 `(owner_id, generation)` 独立核对 `expected_frames`、`frames_parsed` 与 `comp_ring` 计数（拒绝 `[17]`、`[17, 15]`、`[0, 0]` 假通过）；`batch_eval` 自动补齐非整除尾批（如 `1000` 包 @ `batch=16` 精确生成 1,000 帧）。
 
-## V0.9.5.2 新增回归套件（15/15）
+## V0.9.5.2 新增回归套件（15/15，含 Patch 1 加固守卫）
 
 - **15/15 SDIO Wi-Fi ADMA 聚合、三阶段生命周期、双芯片 Profile 与多口路由**：
-  - `scripts/sdio_models.py`：纯 Python SDIO RX（60 B 数据头 / 4 B 消息头 / 802.11+CCMP+SNAP）与修订后 ADMA TX（`SDIO 4 B | Zero 4 B | HostDesc 28 B | L3 | pad4`、`aic_dw_adma` `0x00` vs `aic_d40l_adma` CRC-8 `poly 0x07`、136 描述符上限、512 B 块尾补齐）独立参考实现与负向守卫自测。
-  - `scripts/n22_sdio_replay.py --mode golden`（`-O2` 与 `-Os` 双优化等级，真实 RV32EMAC 固件 `firmware/n22_sdio_fw.c`，`'SDI1'` ABI）：
-    - **双芯片黄金向量**：验证 576 B RX 聚合（SHA-256 `24e49778...`）+ `0x12` TX 完成消息透传 + 436 B / 512 B ADMA TX 封装（DW `4C 01 01 00`、D40L `4C 01 01 6E`）逐字节一致，并校验 `uni_netbuf` 三阶段完成（DMA2 → CMD53 → `0x12` confirm）零泄漏。
-    - **ADMA 切分与 2-Credit 预留背压**：验证超 136 ADMA 描述符自动切批（`splits=4`）与 2-credit 预留背压等待（`bp_cnt=4, min_cred=2, underflows=0`）。
-    - **多口同时路由**：同一批次内按 `clients[idx].dst_port` 同时输出 USB RNDIS、SDIO ADMA 与 Pure L3 三类端口并逐字节校验。
-  - **独立性能评估入口**：`--mode paths`（四路径对照）、`--mode split_sweep`（USB/Wi-Fi 25/75、50/50、75/25 固定客户端分流扫描）、`--mode timer_sweep`（`0 / 50 / 150 / 500 µs` 聚合定时器扫描）。
+  - `scripts/sdio_models.py`：纯 Python SDIO RX（60 B 数据头 / 4 B 消息头 / 7-bit 类型掩码 `raw_btype & 0x7F` 兼容 `0x92 -> 0x12` / 802.11+CCMP+SNAP）与修订后 ADMA TX（`SDIO 4 B | Zero 4 B | HostDesc 28 B | L3 | pad4`、`aic_dw_adma` `0x00` vs `aic_d40l_adma` CRC-8 `poly 0x07`、136 描述符上限、512 B 块尾补齐）独立参考实现与负向守卫自测。
+  - `scripts/n22_sdio_replay.py --mode golden`（`-O2` 与 `-Os` 双优化等级，真实 RV32EMAC 固件 `firmware/n22_sdio_fw.c`，`'SDI1'` ABI），覆盖 9 项回归守卫（1A..1I）：
+    - **1A 双芯片黄金向量 & 接口侧 HyperRAM 仲裁**：验证 576 B RX 聚合（SHA-256 `24e49778...`）+ `0x12` TX 完成消息透传 + 436 B / 512 B ADMA TX 封装（DW `4C 01 01 00`、D40L `4C 01 01 6E`）逐字节一致，校验 `uni_netbuf` 三阶段完成零泄漏与 `hyperram_if_dma_busy_us > 0`。
+    - **1B ADMA 切分与 2-Credit 预留背压**：验证超 136 ADMA 描述符自动切批（`splits=4`）与 2-credit 预留背压等待（`cred_stalls=4, min_cred=2, underflows=0`）。
+    - **1C 多口同时路由**：同一批次内按 `clients[idx].dst_port` 同时输出 USB RNDIS、SDIO ADMA 与 Pure L3 三类端口并逐字节校验。
+    - **1D 真实 IRQ 中断模式 & `0x92` 7-bit 掩码**：开启 `irq + 1 ms tick + 1% bg`，验证 `mtvec` 初始化与 `n22_irq_handler` 真实触发（`ext_irq > 0, timer_irq > 0, isr_cyc > 0`），同时验证带 bit7 置位的 `0x92` RX 完成消息被正确识别为 `0x12`。
+    - **1E 严格信用切分守卫（P0-3）**：`init_credits=4, reserved=2` 下发 8 帧，验证固件严格按可用信用 2 帧切批（`batches=4, peak_inflight=2, min_cred=2, underflows=0`），无宿主 clamp 假通过。
+    - **1F 共享 TX 槽位独占回收守卫（P0-2）**：同轮混合 1 帧 USB 与 8 帧 SDIO 突发，验证 Host→FW `tx_slot_rel_ring` 释放环与总线发完后再读回字节流，确认 `tx_slot_err=False` 零覆写。
+    - **1G 真实 136-Descriptor ADMA 硬件边界（P2）**：单轮 70×64 B 下行帧触发纯 ADMA 136 描述符硬上限（128 槽 DL 环），验证精确切分为 `67 + 3` 帧（`adma_descs=[135, 7]`）。
+    - **1H 全路径 DMA2 故障注入（P1-4）**：注入 SDIO 尾补齐 DMA2 `AXI_ERR` 与 Pure L3 DMA2 `AXI_ERR`，验证固件即时中止批次、释放 TX 槽位并递增 `fw_tx_aborts`（无半包发布、无槽位泄漏）。
+    - **1I 因果 TCP ACK 与首帧定时器守卫（P1-2）**：验证 T1 480 帧精确生成 48 个反向 ACK 且零未来确认/零停滞，同时验证 `[0, 20, 100]` 类首帧 50 µs 聚合超时触发准确。
+  - **独立性能评估入口（默认产品参数 `irq + 1 ms tick + 1% bg + 8 B Wi-Fi sec hdr`）**：`--mode paths`（四路径对照）、`--mode split_sweep`（USB/Wi-Fi `25/75`、`50/50`、`62.5/37.5`、`75/25` 固定客户端分流扫描）、`--mode timer_sweep`（`0 / 50 / 125 / 150 / 500 µs` 聚合定时器扫描）。

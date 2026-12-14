@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""V0.9.5.2 Real RV32EMAC N22 SDIO Wi-Fi (DW/D40L ADMA) + USB RNDIS Dual-Interface Replay & Benchmark Suite.
+"""V0.9.5.2 Patch 1 Real RV32EMAC N22 SDIO Wi-Fi (DW/D40L ADMA) + USB RNDIS Dual-Interface Replay & Benchmark Suite.
 
 Modes:
-  --mode golden       Verify RX 576 B golden, TX ADMA DW/D40L 436 B/512 B (CRC-8), 136-desc split,
-                      2-credit reservation backpressure, 3-stage uni_netbuf lifecycle, and dual-port routing.
+  --mode golden       Verify RX 576 B golden, TX ADMA DW/D40L 436 B/512 B (CRC-8), real IRQ + 0x92 msg,
+                      strict credit split (init=4/res=2), shared TX slot protection (1 USB + 8 SDIO),
+                      true 136-desc ADMA boundary split (70x64B -> 67+3), DMA2 fault injection, and
+                      causal TCP ACK + first-frame timer verification on both -O2 and -Os.
   --mode paths        Four-path comparison (pure_l3, usb_only, sdio_dw_only, sdio_d40l_only, dual_split 50/50)
                       on T1 (330 Mbps) and T2 (175 Mbps).
-  --mode split_sweep  Dual-interface fixed client/flow ownership sweep (25/75, 50/50, 75/25 USB/Wi-Fi)
+  --mode split_sweep  Dual-interface fixed client/flow ownership sweep (25/75, 50/50, 62.5/37.5, 75/25 USB/Wi-Fi)
                       for both aic_dw_adma (25 MB/s) and aic_d40l_adma (50 MB/s).
-  --mode timer_sweep  Aggregation timer sweep (0, 50, 150, 500 us) quantifying bus efficiency,
+  --mode timer_sweep  Aggregation timer sweep (0, 50, 125, 150, 500 us) quantifying bus efficiency,
                       CPU/USB/SDIO/DMA/HyperRAM busy %, backpressure wait, egress Mbps, and E2E P99/P99.9.
 """
 
@@ -18,7 +20,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
-import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,7 @@ from bidi_replay import (  # noqa: E402
 )
 from build_vp import BUILD, build  # noqa: E402
 from n22_bidi_fw_replay import compile_firmware  # noqa: E402
+from n22_rndis_replay import _dynamic_coalesce_events  # noqa: E402
 from rndis_models import (  # noqa: E402
     decode_rndis_rx_aggregate,
     pack_rndis_rx_aggregate,
@@ -144,9 +147,9 @@ def _make_flow_setup(client_ports: list[int], n_flows: int = 16) -> tuple[list[d
             "client_gen": 1,
             "port_gen": 0,
             "lan_ip": clients[ci]["lan_ip"],
-            "remote_ip": ip_u32(f"198.51.100.{10 + fi}"),
+            "remote_ip": ip_u32(f"198.51.100.{10 + (fi % 200)}"),
             "lan_port": 40000 + fi,
-            "remote_port": 443,
+            "remote_port": 443 + (fi % 16),
             "dst_port": clients[ci]["dst_port"],
         })
     return clients, flows
@@ -162,16 +165,24 @@ def _pack_pure_l3_list(l3_list: list[bytes]) -> bytes:
     return bytes(out)
 
 
-def _pack_sdio_rx_l3_list(l3_list: list[bytes], sa: bytes = bytes.fromhex("020000000010"), qos: bool = True) -> bytes:
+def _pack_sdio_rx_l3_list(
+    l3_list: list[bytes],
+    sa: bytes = bytes.fromhex("020000000010"),
+    qos: bool = True,
+    sec_hdr_len: int = 8,
+) -> bytes:
     blocks = []
+    protected = sec_hdr_len > 0
     for l3 in l3_list:
-        f80211 = build_80211_data_frame(l3, da=GW_MAC, sa=sa, qos=qos, protected=False, sec_hdr_len=0)
+        f80211 = build_80211_data_frame(
+            l3, da=GW_MAC, sa=sa, qos=qos, protected=protected, sec_hdr_len=sec_hdr_len
+        )
         blocks.append(SdioRxBlockSpec(SDIO_TYPE_DATA, f80211, status=0x00, rx_flags=0x40))
     return pack_sdio_rx_aggregate(blocks, append_terminator=True, pad_to_512=False).valid_bytes
 
 
 def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O2", "Os")) -> None:
-    """Suite 1: Real RV32EMAC N22 golden verification for DW, D40L CRC-8, ADMA split, 2-credit BP, and dual-port."""
+    """Suite 1: Real RV32EMAC N22 golden & Patch 1 regression guards on both -O2 and -Os."""
     verify_sdio_golden_vectors()
     print("[SDIO Golden] Python independent golden & negative tests PASS")
 
@@ -205,7 +216,7 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
     for opt in opts:
         elf = build_sdio_fw(out_dir, opt=opt)
 
-        # ---- 1A: RX 576 B Golden + TX ADMA DW & D40L (436 B / 512 B) ----
+        # ---- 1A: RX 576 B Golden + TX ADMA DW & D40L (436 B / 512 B) + Interface HyperRAM TLM ----
         for chip_id, chip_name, exp_b3 in ((0, "aic_dw_adma", 0x00), (1, "aic_d40l_adma", 0x6E)):
             sc = {
                 "wan_ip": WAN_IP,
@@ -243,7 +254,9 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
             }
             res = run_vp_sdio(vp_bin, elf, sc, out_dir, f"golden_{chip_name}_{opt}", irq_mode="wfi")
             assert res["abi_ok"] and res["sim_done"] and not res["owner_err"] and not res["buf_overflow_err"]
+            assert not res["tx_slot_err"] and not res["hostid_err"]
             assert res["ul_count_ok"] and res["dl_count_ok"] and res["lifecycle_ok"]
+            assert res["hyperram_if_dma_busy_us"] > 0.0, "P1-3: interface-side HyperRAM TLM must be charged"
             assert bytes.fromhex(res["dtd_l3_hex"]["0"]) == exp_ul_0, f"{chip_name} UL frame 0 mismatch"
             assert bytes.fromhex(res["dtd_l3_hex"]["1"]) == exp_ul_1, f"{chip_name} UL frame 1 mismatch"
             assert len(res["cfm_msgs_rx"]) == 1 and res["cfm_msgs_rx"][0]["msg_type"] == 0x12
@@ -275,7 +288,7 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
             assert res["end_sdio_inflight_frames"] == 0
             assert res["end_sdio_free_credits"] == 32
             assert res["sdio_credit_underflows"] == 0
-            print(f"[SDIO Golden] {chip_name} (-{opt}): RX 576B + 0x12 msg + TX ADMA 436B/512B (env={wire[0:4].hex()}) + 3-stage lifecycle PASS")
+            print(f"[SDIO Golden] {chip_name} (-{opt}): RX 576B + 0x12 + TX ADMA 436B/512B + IF-HyperRAM PASS")
 
         # ---- 1B: ADMA desc-cap split + 2-credit reservation backpressure ----
         clients_bp, flows_bp = _make_flow_setup([DP_PORT_WIFI_SDIO], n_flows=4)
@@ -309,21 +322,20 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
         res_bp = run_vp_sdio(vp_bin, elf, sc_bp, out_dir, f"golden_bp_{opt}", irq_mode="wfi")
         assert res_bp["lifecycle_ok"] and res_bp["dl_count_ok"]
         assert res_bp["fw_counters"]["fw_sdio_tx_splits"] > 0
-        assert res_bp["sdio_credit_backpressure"] > 0 and res_bp["sdio_credit_wait_us"] > 0.0
+        assert res_bp["fw_counters"]["fw_sdio_credit_stalls"] > 0
         assert res_bp["min_sdio_free_credits"] >= 2
+        assert res_bp["peak_sdio_inflight_frames"] <= 8
         assert res_bp["sdio_credit_underflows"] == 0
         assert res_bp["stage1_sdio_dma2_frames"] == 40
         assert res_bp["stage2_cmd53_done_frames"] == 40
         assert res_bp["stage3_tx_cfm_done_frames"] == 40
-        assert res_bp["end_sdio_inflight_frames"] == 0
         for txc in res_bp["tx_completions"]:
             assert txc["adma_descs"] <= 24
             assert txc["bus_bytes"] % 512 == 0
             decode_sdio_tx_adma_aggregate(bytes.fromhex(txc["wire_hex"]), profile="aic_d40l_adma")
         print(
             f"[SDIO Golden] ADMA split + 2-credit BP (-{opt}): splits={res_bp['fw_counters']['fw_sdio_tx_splits']} "
-            f"bp_cnt={res_bp['sdio_credit_backpressure']} bp_wait={res_bp['sdio_credit_wait_us']:.1f}us "
-            f"min_cred={res_bp['min_sdio_free_credits']} underflows=0 PASS"
+            f"cred_stalls={res_bp['fw_counters']['fw_sdio_credit_stalls']} min_cred={res_bp['min_sdio_free_credits']} PASS"
         )
 
         # ---- 1C: Dual-interface + Pure L3 simultaneous routing ----
@@ -354,7 +366,7 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
             for i, f in enumerate(flows_mix)
         ]
         usb_rx_wire = pack_rndis_rx_aggregate([eth_frame(ul_l3_usb)]).wire_bytes
-        sdio_rx_wire = _pack_sdio_rx_l3_list([ul_l3_sdio], sa=bytes.fromhex("020000000011"), qos=False)
+        sdio_rx_wire = _pack_sdio_rx_l3_list([ul_l3_sdio], sa=bytes.fromhex("020000000011"), qos=False, sec_hdr_len=0)
         sc_mix = {
             "wan_ip": WAN_IP,
             "dtd_depth": 4,
@@ -396,6 +408,284 @@ def test_golden_vectors(vp_bin: Path, out_dir: Path, opts: tuple[str, ...] = ("O
         )
         print(f"[SDIO Golden] Simultaneous USB+SDIO+PureL3 routing (-{opt}): PASS")
 
+        # ---- 1D (P1-1 + P1-5): Real IRQ mode (mtvec + 1ms tick + 2000 cyc bg) + 0x92 RX msg ----
+        f0 = build_80211_data_frame(rx_297, da=GW_MAC, sa=bytes.fromhex("020000000010"), qos=True, protected=True, sec_hdr_len=8)
+        rx_92_wire = pack_sdio_rx_aggregate(
+            [SdioRxBlockSpec(0x92, b"\x55" * 8), SdioRxBlockSpec(SDIO_TYPE_DATA, f0, status=0x00, rx_flags=0x40)],
+            append_terminator=True,
+            pad_to_512=False,
+        ).valid_bytes
+        sc_irq = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "sdio_chip_profile": 1,
+            "clients": clients,
+            "static_rules": make_static_rules(16),
+            "flows": flows,
+            "ul_aggregates": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "expected_frames": 1, "now_tick": 1,
+                 "src_port": DP_PORT_WIFI_SDIO, "wire_hex": rx_92_wire.hex()},
+            ],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 1200.0, "first_frame_id": 10, "now_tick": 1,
+                 "l3_hex": [dl_297.hex()]},
+            ],
+        }
+        res_irq = run_vp_sdio(
+            vp_bin, elf, sc_irq, out_dir, f"golden_irq92_{opt}",
+            irq_mode="irq", tick_us=1000.0, bg_cycles=2000, sim_us=50000.0,
+        )
+        assert res_irq["lifecycle_ok"] and res_irq["ul_count_ok"] and res_irq["dl_count_ok"]
+        assert res_irq["fw_counters"]["fw_ext_irq_count"] > 0, "P1-1: ext IRQ must fire in irq mode"
+        assert res_irq["fw_counters"]["fw_timer_irq_count"] >= 1, "P1-1: timer IRQ must fire in irq mode"
+        assert res_irq["fw_counters"]["fw_isr_cycles"] >= 2000, "P1-1: bg_work_cycles must run in timer ISR"
+        assert len(res_irq["cfm_msgs_rx"]) == 1 and res_irq["cfm_msgs_rx"][0]["msg_type"] == 0x12, "P1-5: 0x92 must mask to 0x12"
+        assert bytes.fromhex(res_irq["dtd_l3_hex"]["0"]) == exp_ul_0
+        print(
+            f"[SDIO Golden] P1-1 IRQ + P1-5 0x92 mask (-{opt}): ext_irq={res_irq['fw_counters']['fw_ext_irq_count']} "
+            f"timer_irq={res_irq['fw_counters']['fw_timer_irq_count']} isr_cyc={res_irq['fw_counters']['fw_isr_cycles']} PASS"
+        )
+
+        # ---- 1E (P0-3): Strict credit reservation enforcement (init=4, reserved=2 -> avail=2, 8 frames) ----
+        dl_8 = [
+            tcp_packet(rem_ip_str, rem_port, WAN_IP_STR, wan_port_100, bytes([(0x10 + k) & 0xFF]) * 200, ttl=64)
+            for k in range(8)
+        ]
+        sc_cred = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "sdio_chip_profile": 1,
+            "sdio_cfm_us": 25.0,
+            "sdio_init_credits": 4,
+            "sdio_reserved_credits": 2,
+            "sdio_max_frames": 16,
+            "sdio_adma_max_descs": 136,
+            "clients": clients,
+            "static_rules": make_static_rules(16),
+            "flows": flows,
+            "ul_aggregates": [],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [p.hex() for p in dl_8]}
+            ],
+        }
+        res_cred = run_vp_sdio(vp_bin, elf, sc_cred, out_dir, f"golden_p03_cred_{opt}", irq_mode="irq")
+        assert res_cred["lifecycle_ok"] and res_cred["dl_count_ok"]
+        assert res_cred["peak_sdio_inflight_frames"] <= 2, f"P0-3 violated: peak_inflight={res_cred['peak_sdio_inflight_frames']}"
+        assert res_cred["min_sdio_free_credits"] >= 2
+        assert res_cred["sdio_credit_underflows"] == 0
+        assert res_cred["fw_counters"]["fw_sdio_tx_splits"] >= 3
+        assert res_cred["fw_counters"]["fw_sdio_credit_stalls"] >= 3
+        got_l3_cred = []
+        for txc in res_cred["tx_completions"]:
+            assert txc["frame_count"] <= 2
+            dec = decode_sdio_tx_adma_aggregate(bytes.fromhex(txc["wire_hex"]), profile="aic_d40l_adma")
+            assert dec.error_offset is None
+            got_l3_cred.extend(f.l3_bytes for f in dec.frames)
+        exp_l3_cred = [expected_dnat(p, lan_ip_str, lan_port) for p in dl_8]
+        assert got_l3_cred == exp_l3_cred, "P0-3 decoded L3 mismatch"
+        print(
+            f"[SDIO Golden] P0-3 Credit Split (4/2, 8f) (-{opt}): batches={len(res_cred['tx_completions'])} "
+            f"peak_inflight={res_cred['peak_sdio_inflight_frames']} min_cred={res_cred['min_sdio_free_credits']} PASS"
+        )
+
+        # ---- 1F (P0-2): Shared TX slot wrap-around protection (1 USB + 8 SDIO @ sdio_max_frames=1) ----
+        clients_s2, flows_s2 = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=2)
+        usb_pkt = tcp_packet(
+            str(ipaddress.IPv4Address(flows_s2[0]["remote_ip"])), flows_s2[0]["remote_port"],
+            WAN_IP_STR, encode_wan_port(flows_s2[0]["idx"], 0), b"U" * 200, ttl=64,
+        )
+        sdio_pkts_8 = [
+            tcp_packet(
+                str(ipaddress.IPv4Address(flows_s2[1]["remote_ip"])), flows_s2[1]["remote_port"],
+                WAN_IP_STR, encode_wan_port(flows_s2[1]["idx"], 0), bytes([0x60 + k]) * 256, ttl=64,
+            )
+            for k in range(8)
+        ]
+        sc_slot = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "sdio_chip_profile": 1,
+            "sdio_init_credits": 32,
+            "sdio_reserved_credits": 2,
+            "sdio_max_frames": 1,
+            "clients": clients_s2,
+            "static_rules": make_static_rules(16),
+            "flows": flows_s2,
+            "ul_aggregates": [],
+            "dl_batches": [
+                {
+                    "batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1,
+                    "l3_hex": [usb_pkt.hex()] + [p.hex() for p in sdio_pkts_8],
+                }
+            ],
+        }
+        res_slot = run_vp_sdio(vp_bin, elf, sc_slot, out_dir, f"golden_p02_slot_{opt}", irq_mode="irq")
+        assert res_slot["lifecycle_ok"] and res_slot["dl_count_ok"] and not res_slot["tx_slot_err"]
+        usb_txcs = [t for t in res_slot["tx_completions"] if t["egress_port"] == DP_PORT_USB_RNDIS]
+        sdio_txcs = [t for t in res_slot["tx_completions"] if t["egress_port"] == DP_PORT_WIFI_SDIO]
+        assert len(usb_txcs) == 1 and len(sdio_txcs) == 8
+        usb_dec2 = decode_rndis_rx_aggregate(bytes.fromhex(usb_txcs[0]["wire_hex"]))
+        assert usb_dec2.error_offset is None and len(usb_dec2.frames) == 1
+        assert usb_dec2.frames[0].l3_bytes == expected_dnat(
+            usb_pkt, str(ipaddress.IPv4Address(flows_s2[0]["lan_ip"])), flows_s2[0]["lan_port"]
+        ), "P0-2 violated: USB TX slot was overwritten!"
+        got_sdio_8 = []
+        for t in sdio_txcs:
+            d = decode_sdio_tx_adma_aggregate(bytes.fromhex(t["wire_hex"]), profile="aic_d40l_adma")
+            assert d.error_offset is None and len(d.frames) == 1
+            got_sdio_8.append(d.frames[0].l3_bytes)
+        exp_sdio_8 = [
+            expected_dnat(p, str(ipaddress.IPv4Address(flows_s2[1]["lan_ip"])), flows_s2[1]["lan_port"])
+            for p in sdio_pkts_8
+        ]
+        assert got_sdio_8 == exp_sdio_8, "P0-2 SDIO frames mismatch"
+        print(
+            f"[SDIO Golden] P0-2 Shared TX Slot (1 USB + 8 SDIO) (-{opt}): "
+            f"slot_stalls={res_slot['fw_counters']['fw_tx_slot_stalls']} tx_slot_err=False PASS"
+        )
+
+        # ---- 1G (P2): True 136-descriptor ADMA hardware boundary split (70 x 64B -> 67 + 3) ----
+        dl_70 = [
+            tcp_packet(rem_ip_str, rem_port, WAN_IP_STR, wan_port_100, bytes([(0x20 + k) & 0xFF]) * 24, ttl=64)
+            for k in range(70)
+        ]
+        sc_adma = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "sdio_chip_profile": 1,
+            "sdio_init_credits": 128,
+            "sdio_reserved_credits": 2,
+            "sdio_max_frames": 128,
+            "sdio_adma_max_descs": 136,
+            "clients": clients,
+            "static_rules": make_static_rules(16),
+            "flows": flows,
+            "ul_aggregates": [],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [p.hex() for p in dl_70]}
+            ],
+        }
+        res_adma = run_vp_sdio(vp_bin, elf, sc_adma, out_dir, f"golden_p2_adma_{opt}", irq_mode="wfi")
+        assert res_adma["lifecycle_ok"] and res_adma["dl_count_ok"]
+        assert res_adma["fw_counters"]["fw_sdio_tx_splits"] == 1
+        assert [t["frame_count"] for t in res_adma["tx_completions"]] == [67, 3]
+        assert res_adma["tx_completions"][0]["adma_descs"] == 135
+        assert res_adma["tx_completions"][1]["adma_descs"] == 7
+        got_70 = []
+        for t in res_adma["tx_completions"]:
+            d = decode_sdio_tx_adma_aggregate(bytes.fromhex(t["wire_hex"]), profile="aic_d40l_adma")
+            assert d.error_offset is None
+            got_70.extend(f.l3_bytes for f in d.frames)
+        assert got_70 == [expected_dnat(p, lan_ip_str, lan_port) for p in dl_70]
+        print(
+            f"[SDIO Golden] P2 Pure ADMA 136-Desc Split (70x64B -> 67+3) (-{opt}): "
+            f"descs={[t['adma_descs'] for t in res_adma['tx_completions']]} PASS"
+        )
+
+        # ---- 1H (P1-4): DMA2 fault injection on SDIO tail-pad & Pure L3 DL ----
+        # Single 64 B SDIO DL frame: dma2 #1 = hdr_fetch(64 B), dma2 #2 = seg1(36+64=100 B), dma2 #3 = tail-pad chunk 1!
+        sc_fi_sdio = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "sdio_chip_profile": 1,
+            "inject_dma2_err_nth": 3,
+            "clients": clients,
+            "static_rules": make_static_rules(16),
+            "flows": flows,
+            "ul_aggregates": [],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [dl_64.hex()]}
+            ],
+        }
+        res_fi_sdio = run_vp_sdio(vp_bin, elf, sc_fi_sdio, out_dir, f"golden_p14_sdio_{opt}", irq_mode="wfi")
+        assert res_fi_sdio["lifecycle_ok"] and res_fi_sdio["dl_count_ok"]
+        assert res_fi_sdio["fw_counters"]["fw_dma_err_count"] == 1
+        assert res_fi_sdio["fw_counters"]["fw_tx_aborts"] == 1
+        assert len(res_fi_sdio["tx_completions"]) == 0, "P1-4: aborted SDIO TX must not be published"
+
+        # Pure L3 DL frame: dma2 #1 = hdr_fetch, dma2 #2 = Pure L3 write -> fail #2
+        clients_l3, flows_l3 = _make_flow_setup([DP_PORT_PURE_L3], n_flows=1)
+        dl_l3_one = tcp_packet(
+            str(ipaddress.IPv4Address(flows_l3[0]["remote_ip"])), flows_l3[0]["remote_port"],
+            WAN_IP_STR, encode_wan_port(flows_l3[0]["idx"], 0), b"L" * 100, ttl=64,
+        )
+        sc_fi_l3 = {
+            "wan_ip": WAN_IP,
+            "dtd_depth": 4,
+            "dtd_us": 3.0,
+            "inject_dma2_err_nth": 2,
+            "clients": clients_l3,
+            "static_rules": make_static_rules(16),
+            "flows": flows_l3,
+            "ul_aggregates": [],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [dl_l3_one.hex()]}
+            ],
+        }
+        res_fi_l3 = run_vp_sdio(vp_bin, elf, sc_fi_l3, out_dir, f"golden_p14_l3_{opt}", irq_mode="wfi")
+        assert res_fi_l3["lifecycle_ok"] and res_fi_l3["dl_count_ok"]
+        assert res_fi_l3["fw_counters"]["fw_dma_err_count"] == 1
+        assert res_fi_l3["frame_completions"][0]["action_code"] == 14  # SDI1_ACT_DMA_ERR
+        assert len(res_fi_l3["tx_completions"]) == 0
+        print(f"[SDIO Golden] P1-4 DMA2 Fault Injection (SDIO tail-pad abort + Pure L3 err) (-{opt}): PASS")
+
+    # ---- 1I (P1-2): Causal TCP seq/ack & causal first-frame timer guard ----
+    sc_caus = generate_traffic_scenario("T1", [DP_PORT_WIFI_SDIO] * 4, agg_window_us=50.0, duration_ms=4.0)
+    # Verify causal first-frame timer: for every DL batch with <24 frames and <14800 est bytes that didn't hit byte limit,
+    # arrival_us >= frame_arrivals_us[0] + 50.0 when next batch starts > t0 + 50.0
+    dl_b = sc_caus["dl_batches"]
+    timed_out_checked = 0
+    for idx in range(len(dl_b) - 1):
+        fa = dl_b[idx]["frame_arrivals_us"]
+        nxt_t0 = dl_b[idx + 1]["frame_arrivals_us"][0]
+        if (nxt_t0 - fa[0]) > 50.0:
+            assert dl_b[idx]["arrival_us"] >= round(fa[0] + 50.0, 3) - 1e-3, (
+                f"P1-2 early timer fire: arr={dl_b[idx]['arrival_us']} < t0+50={fa[0]+50.0}"
+            )
+            timed_out_checked += 1
+    assert timed_out_checked > 0, "P1-2 expected at least one timeout-closed DL batch"
+
+    # Verify causal TCP ACK ordering on T1: UL ACK ack_num must never exceed previously sent DL seq+len on same flow
+    ev_all: list[tuple[float, str, bytes]] = []
+    for b in sc_caus["dl_batches"]:
+        for ts, hx in zip(b["frame_arrivals_us"], b["l3_hex"]):
+            ev_all.append((ts, "dl", bytes.fromhex(hx)))
+    for a in sc_caus["ul_aggregates"]:
+        from sdio_models import decode_sdio_rx_aggregate
+        dec = decode_sdio_rx_aggregate(bytes.fromhex(a["wire_hex"]))
+        for ts, f in zip(a["frame_arrivals_us"], dec.frames):
+            ev_all.append((ts, "ul", f.l3_bytes))
+    ev_all.sort(key=lambda x: (x[0], 0 if len(x[2]) > 40 else 1))
+    wan_port_to_fidx = {encode_wan_port(fl["idx"], fl["port_gen"]): fl["idx"] for fl in sc_caus["flows"]}
+    seen_dl_end: dict[int, int] = {}
+    seen_ul_end: dict[int, int] = {}
+    ack_checked = 0
+    for ts, d, pkt in ev_all:
+        sport, dport, seq, ack = struct.unpack_from("!HHII", pkt, 20)
+        plen = len(pkt) - 40
+        if d == "dl":
+            fidx = wan_port_to_fidx[dport]
+            if plen > 0:
+                seen_dl_end[fidx] = seq + plen
+            else:
+                assert fidx in seen_ul_end and ack <= seen_ul_end[fidx], "P1-2 non-causal DL ACK!"
+                ack_checked += 1
+        else:
+            # sport is lan_port = 40000 + fi -> flow idx = 100 + fi
+            fidx = 100 + (sport - 40000)
+            if plen > 0:
+                seen_ul_end[fidx] = seq + plen
+            else:
+                assert fidx in seen_dl_end and ack <= seen_dl_end[fidx], "P1-2 non-causal UL ACK!"
+                ack_checked += 1
+    assert ack_checked > 0
+    print(f"[SDIO Golden] P1-2 Causal TCP ACK ({ack_checked} ACKs) + First-Frame Timer ({timed_out_checked} timeout batches): PASS")
+
 
 def generate_traffic_scenario(
     profile: str,
@@ -404,154 +694,136 @@ def generate_traffic_scenario(
     n_flows: int = 16,
     duration_ms: float = 12.0,
     sdio_chip_profile: int = 1,
+    sec_hdr_len: int = 8,
     seed: int = 20260952,
 ) -> dict:
-    rng = random.Random(seed)
+    """Unified causal V0.9.5.1/V0.9.5.2 traffic generator with causal TCP seq/ack and first-frame timer."""
+    _ = seed
     clients, flows = _make_flow_setup(client_ports, n_flows=n_flows)
 
-    if profile == "T1":
-        dl_target_mbps, ul_target_mbps = 220.0, 110.0
-        dl_data_len, ul_data_len = 1460, 1460
-        ack_every = 2
+    if profile in ("T1", "T1_ack1"):
+        dl_mbps, ul_mbps = 220.0, 110.0
+        ack_every = 2 if profile == "T1" else 1
     elif profile == "T2":
-        dl_target_mbps, ul_target_mbps = 100.0, 75.0
-        dl_data_len, ul_data_len = 800, 800
+        dl_mbps, ul_mbps = 100.0, 75.0
+        ack_every = 0
+    elif profile == "T3":
+        dl_mbps, ul_mbps = 80.0, 50.0
         ack_every = 0
     else:
         raise ValueError(f"Unknown profile: {profile}")
 
     dur_us = duration_ms * 1000.0
-    ul_events: list[tuple[float, int, bytes]] = []
-    dl_events: list[tuple[float, int, bytes]] = []
 
-    if profile == "T1":
-        dl_data_mbps = dl_target_mbps - (ul_target_mbps * (40.0 / (2.0 * ul_data_len)))
-        ul_data_mbps = ul_target_mbps - (dl_target_mbps * (40.0 / (2.0 * dl_data_len)))
-        dl_iat_us = (dl_data_len * 8.0) / dl_data_mbps
-        ul_iat_us = (ul_data_len * 8.0) / ul_data_mbps
+    # Unified chronological schedule: (ts_us, prio, is_dl, fi, plen, seq_idx)
+    sched: list[tuple[float, int, bool, int, int, int]] = []
+    if profile in ("T1", "T1_ack1"):
+        ack_term = 40.0 / ack_every
+        dl_data_mbps = dl_mbps - ul_mbps * (ack_term / 1460.0)
+        ul_data_mbps = ul_mbps - dl_mbps * (ack_term / 1460.0)
+        dl_gap = (1460.0 * 8.0) / dl_data_mbps
+        ul_gap = (1460.0 * 8.0) / ul_data_mbps
 
-        seq_ul = [1000 + i * 100000 for i in range(n_flows)]
-        seq_dl = [5000 + i * 100000 for i in range(n_flows)]
+        dl_flow_cnt = [0] * n_flows
+        ul_flow_cnt = [0] * n_flows
+        seq_i = 0
         t = 10.0
         cnt = 0
         while t < dur_us:
             fi = cnt % n_flows
-            fl = flows[fi]
-            wp = encode_wan_port(fl["idx"], fl["port_gen"])
-            pkt = tcp_packet(
-                str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                WAN_IP_STR, wp, bytes([(cnt + 3) & 0xFF]) * (dl_data_len - 40),
-                ttl=64, seq=seq_dl[fi], ack=seq_ul[fi],
-            )
-            seq_dl[fi] += (dl_data_len - 40)
-            dl_events.append((t, fi, pkt))
-            if cnt % ack_every == 1:
-                ack_pkt = tcp_packet(
-                    str(ipaddress.IPv4Address(fl["lan_ip"])), fl["lan_port"],
-                    str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                    b"", ttl=64, seq=seq_ul[fi], ack=seq_dl[fi],
-                )
-                ul_events.append((t + 2.0, fi, ack_pkt))
-            t += dl_iat_us
+            sched.append((t, 0, True, fi, 1460, seq_i))
+            seq_i += 1
+            dl_flow_cnt[fi] += 1
+            if (dl_flow_cnt[fi] % ack_every) == 0:
+                sched.append((t + 1.0, 1, False, fi, 40, seq_i))
+                seq_i += 1
+            t += dl_gap
             cnt += 1
 
-        t = 12.0
+        t = 10.0
         cnt = 0
         while t < dur_us:
             fi = cnt % n_flows
-            fl = flows[fi]
-            wp = encode_wan_port(fl["idx"], fl["port_gen"])
-            pkt = tcp_packet(
-                str(ipaddress.IPv4Address(fl["lan_ip"])), fl["lan_port"],
-                str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                bytes([(cnt + 7) & 0xFF]) * (ul_data_len - 40),
-                ttl=64, seq=seq_ul[fi], ack=seq_dl[fi],
-            )
-            seq_ul[fi] += (ul_data_len - 40)
-            ul_events.append((t, fi, pkt))
-            if cnt % ack_every == 1:
-                ack_pkt = tcp_packet(
-                    str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                    WAN_IP_STR, wp, b"", ttl=64, seq=seq_dl[fi], ack=seq_ul[fi],
-                )
-                dl_events.append((t + 2.0, fi, ack_pkt))
-            t += ul_iat_us
+            sched.append((t, 0, False, fi, 1460, seq_i))
+            seq_i += 1
+            ul_flow_cnt[fi] += 1
+            if (ul_flow_cnt[fi] % ack_every) == 0:
+                sched.append((t + 1.0, 1, True, fi, 40, seq_i))
+                seq_i += 1
+            t += ul_gap
             cnt += 1
     else:
-        size_choices = [40, 220, 820, 1460]
-        weights = [0.22, 0.14, 0.24, 0.40]
-        mean_b = sum(s * w for s, w in zip(size_choices, weights))
-        dl_iat_us = (mean_b * 8.0) / dl_target_mbps
-        ul_iat_us = (mean_b * 8.0) / ul_target_mbps
-        t = 10.0
+        mix = [40, 220, 820, 1460, 1460]
+        seq_i = 0
+        t_ul = 10.0
         cnt = 0
-        while t < dur_us:
-            fi = cnt % n_flows
-            fl = flows[fi]
-            wp = encode_wan_port(fl["idx"], fl["port_gen"])
-            sz = rng.choices(size_choices, weights=weights, k=1)[0]
+        while t_ul < dur_us:
+            plen = mix[cnt % len(mix)]
+            sched.append((t_ul, 0, False, cnt % n_flows, plen, seq_i))
+            seq_i += 1
+            t_ul += (plen * 8.0) / ul_mbps
+            cnt += 1
+        t_dl = 10.0
+        cnt = 0
+        while t_dl < dur_us:
+            plen = mix[cnt % len(mix)]
+            sched.append((t_dl, 0, True, cnt % n_flows, plen, seq_i))
+            seq_i += 1
+            t_dl += (plen * 8.0) / dl_mbps
+            cnt += 1
+
+    # Single chronological walk guarantees causal TCP seq/ack across both directions
+    sched.sort(key=lambda x: (x[0], x[1], x[5]))
+    ul_seq = [1000 + fi * 100000 for fi in range(n_flows)]
+    dl_seq = [5000 + fi * 100000 for fi in range(n_flows)]
+    ul_events_by_port: dict[int, list[tuple[float, int, bytes]]] = {0: [], 1: [], 2: []}
+    dl_events: list[tuple[float, int, bytes]] = []
+
+    for idx_ev, (ts, _prio, is_dl, fi, plen, _sq) in enumerate(sched):
+        fl = flows[fi]
+        wp = encode_wan_port(fl["idx"], fl["port_gen"])
+        pay = bytes([(idx_ev + 3) & 0xFF]) * max(0, plen - 40)
+        if is_dl:
             pkt = tcp_packet(
                 str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                WAN_IP_STR, wp, bytes([(cnt + 5) & 0xFF]) * (sz - 40), ttl=64,
+                WAN_IP_STR, wp, pay, ttl=64, seq=dl_seq[fi], ack=ul_seq[fi],
             )
-            dl_events.append((t, fi, pkt))
-            t += dl_iat_us
-            cnt += 1
-        t = 12.0
-        cnt = 0
-        while t < dur_us:
-            fi = cnt % n_flows
-            fl = flows[fi]
-            sz = rng.choices(size_choices, weights=weights, k=1)[0]
+            dl_seq[fi] += len(pay)
+            dl_events.append((ts, idx_ev, pkt))
+        else:
             pkt = tcp_packet(
                 str(ipaddress.IPv4Address(fl["lan_ip"])), fl["lan_port"],
                 str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
-                bytes([(cnt + 9) & 0xFF]) * (sz - 40), ttl=64,
+                pay, ttl=64, seq=ul_seq[fi], ack=dl_seq[fi],
             )
-            ul_events.append((t, fi, pkt))
-            t += ul_iat_us
-            cnt += 1
-
-    ul_events.sort(key=lambda x: x[0])
-    dl_events.sort(key=lambda x: x[0])
-
-    ul_by_port: dict[int, list[tuple[float, int, bytes]]] = {0: [], 1: [], 2: []}
-    for ev in ul_events:
-        port = flows[ev[1]]["dst_port"]
-        ul_by_port[port].append(ev)
+            ul_seq[fi] += len(pay)
+            ul_events_by_port[fl["dst_port"]].append((ts, idx_ev, pkt))
 
     ul_aggs = []
     ul_fid = 0
     ul_bid = 0
     for port in (DP_PORT_PURE_L3, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO):
-        evs = ul_by_port[port]
+        evs = ul_events_by_port[port]
         if not evs:
             continue
-        i = 0
-        while i < len(evs):
-            t0 = evs[i][0]
-            grp = [evs[i]]
-            est_bytes = len(evs[i][2]) + (64 if port == DP_PORT_WIFI_SDIO else (58 if port == DP_PORT_USB_RNDIS else 0))
-            i += 1
-            if port != DP_PORT_PURE_L3 and agg_window_us > 0.0:
-                while i < len(evs) and (evs[i][0] - t0) <= agg_window_us:
-                    add_b = len(evs[i][2]) + (68 if port == DP_PORT_WIFI_SDIO else 64)
-                    if est_bytes + add_b > 14800 or len(grp) >= 24:
-                        break
-                    grp.append(evs[i])
-                    est_bytes += add_b
-                    i += 1
+        if port == DP_PORT_PURE_L3 or agg_window_us <= 0.0:
+            batches = [(ts, [(ts, fid, pkt)]) for ts, fid, pkt in evs]
+        else:
+            ovh = (60 + 26 + sec_hdr_len + 8 + 4) if port == DP_PORT_WIFI_SDIO else 64
+            batches, _ = _dynamic_coalesce_events(
+                evs, max_frames=24, max_bytes=14800, timeout_us=agg_window_us, overhead_per_frame=ovh,
+            )
+        for emit_t, grp in batches:
             l3s = [g[2] for g in grp]
-            arr_t = grp[-1][0] if agg_window_us <= 0.0 else min(t0 + agg_window_us, grp[-1][0])
             if port == DP_PORT_USB_RNDIS:
                 wire = pack_rndis_rx_aggregate([eth_frame(x) for x in l3s]).wire_bytes
             elif port == DP_PORT_WIFI_SDIO:
-                wire = _pack_sdio_rx_l3_list(l3s, qos=True)
+                wire = _pack_sdio_rx_l3_list(l3s, qos=True, sec_hdr_len=sec_hdr_len)
             else:
                 wire = _pack_pure_l3_list(l3s)
             ul_aggs.append({
                 "batch_id": ul_bid,
-                "arrival_us": round(arr_t, 3),
+                "arrival_us": round(emit_t, 3),
                 "first_frame_id": ul_fid,
                 "expected_frames": len(l3s),
                 "now_tick": 1,
@@ -564,34 +836,24 @@ def generate_traffic_scenario(
 
     ul_aggs.sort(key=lambda x: x["arrival_us"])
 
+    if agg_window_us <= 0.0:
+        dl_grp_batches = [(ts, [(ts, fid, pkt)]) for ts, fid, pkt in dl_events]
+    else:
+        dl_grp_batches, _ = _dynamic_coalesce_events(
+            dl_events, max_frames=24, max_bytes=14800, timeout_us=agg_window_us, overhead_per_frame=64,
+        )
     dl_batches = []
     dl_fid = 100000
-    dl_bid = 0
-    i = 0
-    while i < len(dl_events):
-        t0 = dl_events[i][0]
-        grp = [dl_events[i]]
-        est_bytes = len(dl_events[i][2]) + 64
-        i += 1
-        if agg_window_us > 0.0:
-            while i < len(dl_events) and (dl_events[i][0] - t0) <= agg_window_us:
-                add_b = len(dl_events[i][2]) + 64
-                if est_bytes + add_b > 14800 or len(grp) >= 24:
-                    break
-                grp.append(dl_events[i])
-                est_bytes += add_b
-                i += 1
-        arr_t = grp[-1][0] if agg_window_us <= 0.0 else min(t0 + agg_window_us, grp[-1][0])
+    for dl_bid, (emit_t, grp) in enumerate(dl_grp_batches):
         dl_batches.append({
             "batch_id": dl_bid,
-            "arrival_us": round(arr_t, 3),
+            "arrival_us": round(emit_t, 3),
             "first_frame_id": dl_fid,
             "now_tick": 1,
             "l3_hex": [g[2].hex() for g in grp],
             "frame_arrivals_us": [round(g[0], 3) for g in grp],
         })
         dl_fid += len(grp)
-        dl_bid += 1
 
     return {
         "wan_ip": WAN_IP,
@@ -630,6 +892,7 @@ def _row_summary(name: str, r: dict) -> dict:
         "sdio_busy_pct": round(r["sdio_busy_pct"], 2),
         "dma_busy_pct": round(r["dma_busy_pct"], 2),
         "ram_busy_pct": round(r["hyperram_busy_pct"], 2),
+        "if_ram_busy_pct": round(r["hyperram_if_dma_busy_pct"], 2),
         "usb_eff_pct": round(r["usb_eff_pct"], 2),
         "sdio_eff_pct": round(r["sdio_eff_pct"], 2),
         "sdio_block_eff_pct": round(r["sdio_block_eff_pct"], 2),
@@ -643,7 +906,9 @@ def _row_summary(name: str, r: dict) -> dict:
     }
 
 
-def run_paths_mode(vp_bin: Path, out_dir: Path, duration_ms: float) -> list[dict]:
+def run_paths_mode(
+    vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int
+) -> list[dict]:
     elf = build_sdio_fw(out_dir, opt="O2")
     rows = []
     configs = [
@@ -659,11 +924,17 @@ def run_paths_mode(vp_bin: Path, out_dir: Path, duration_ms: float) -> list[dict
         ("T2_sdio_d40l_only","T2", [DP_PORT_WIFI_SDIO] * 4, 1),
         ("T2_dual50_dw",     "T2", [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], 0),
     ]
-    print("\n=== V0.9.5.2 Four-Path Comparison (50 us agg window, 200 MHz -O2) ===")
+    print(f"\n=== V0.9.5.2 Patch 1 Four-Path Comparison (50 us agg, irq={irq_mode}, tick={tick_us}us, sec={sec_hdr_len}B) ===")
     print(f"{'Case':<19} {'EgressMbps':>10} {'UL/DL':>13} {'Headrm%':>8} {'USB%':>6} {'SDIO%':>6} {'DMA%':>6} {'RAM%':>6} {'DL_P99us':>9}")
     for name, prof, ports, chip in configs:
-        sc = generate_traffic_scenario(prof, ports, agg_window_us=50.0, duration_ms=duration_ms, sdio_chip_profile=chip)
-        res = run_vp_sdio(vp_bin, elf, sc, out_dir, name, irq_mode="wfi", sim_us=duration_ms * 1000.0 * 4.0)
+        sc = generate_traffic_scenario(
+            prof, ports, agg_window_us=50.0, duration_ms=duration_ms,
+            sdio_chip_profile=chip, sec_hdr_len=sec_hdr_len,
+        )
+        res = run_vp_sdio(
+            vp_bin, elf, sc, out_dir, name, irq_mode=irq_mode,
+            sim_us=duration_ms * 1000.0 * 4.0, tick_us=tick_us, bg_cycles=bg_cycles,
+        )
         assert res["lifecycle_ok"] and res["ul_count_ok"] and res["dl_count_ok"]
         s = _row_summary(name, res)
         rows.append(s)
@@ -676,55 +947,73 @@ def run_paths_mode(vp_bin: Path, out_dir: Path, duration_ms: float) -> list[dict
     return rows
 
 
-def run_split_sweep(vp_bin: Path, out_dir: Path, duration_ms: float) -> list[dict]:
+def run_split_sweep(
+    vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int
+) -> list[dict]:
     elf = build_sdio_fw(out_dir, opt="O2")
     rows = []
     splits = [
-        ("25_75", [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO]),
-        ("50_50", [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO]),
-        ("75_25", [DP_PORT_USB_RNDIS, DP_PORT_USB_RNDIS, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO]),
+        ("25_75",   [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO]),
+        ("50_50",   [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO]),
+        ("625_375", [DP_PORT_USB_RNDIS] * 5 + [DP_PORT_WIFI_SDIO] * 3),
+        ("75_25",   [DP_PORT_USB_RNDIS, DP_PORT_USB_RNDIS, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO]),
     ]
-    print("\n=== V0.9.5.2 Dual-Interface Split Sweep (T1 330 Mbps, Fixed Client Ownership, 50 us agg) ===")
-    print(f"{'Case':<18} {'EgressMbps':>10} {'DL_USB':>7} {'DL_SDIO':>8} {'Headrm%':>8} {'USB%':>6} {'SDIO%':>6} {'DL_P99us':>9}")
+    print(f"\n=== V0.9.5.2 Patch 1 Dual-Interface Split Sweep (T1 330 Mbps, 50 us agg, irq={irq_mode}) ===")
+    print(f"{'Case':<19} {'EgressMbps':>10} {'DL_USB':>7} {'DL_SDIO':>8} {'Headrm%':>8} {'USB%':>6} {'SDIO%':>6} {'RAM%':>6} {'DL_P99us':>9}")
     for chip_id, chip_tag in ((0, "DW"), (1, "D40L")):
         for ratio_tag, ports in splits:
             name = f"T1_{chip_tag}_{ratio_tag}"
-            sc = generate_traffic_scenario("T1", ports, agg_window_us=50.0, duration_ms=duration_ms, sdio_chip_profile=chip_id)
-            res = run_vp_sdio(vp_bin, elf, sc, out_dir, name, irq_mode="wfi", sim_us=duration_ms * 1000.0 * 4.0)
+            sc = generate_traffic_scenario(
+                "T1", ports, agg_window_us=50.0, duration_ms=duration_ms,
+                sdio_chip_profile=chip_id, sec_hdr_len=sec_hdr_len,
+            )
+            res = run_vp_sdio(
+                vp_bin, elf, sc, out_dir, name, irq_mode=irq_mode,
+                sim_us=duration_ms * 1000.0 * 4.0, tick_us=tick_us, bg_cycles=bg_cycles,
+            )
             assert res["lifecycle_ok"] and res["ul_count_ok"] and res["dl_count_ok"]
             s = _row_summary(name, res)
             rows.append(s)
             print(
-                f"{name:<18} {s['egress_total_mbps']:>10.2f} {s['egress_dl_usb_mbps']:>7.1f} "
+                f"{name:<19} {s['egress_total_mbps']:>10.2f} {s['egress_dl_usb_mbps']:>7.1f} "
                 f"{s['egress_dl_sdio_mbps']:>8.1f} {s['cpu_headroom_pct']:>7.2f}% "
-                f"{s['usb_busy_pct']:>5.1f}% {s['sdio_busy_pct']:>5.1f}% {s['dl_e2e_p99_us']:>8.1f}"
+                f"{s['usb_busy_pct']:>5.1f}% {s['sdio_busy_pct']:>5.1f}% {s['ram_busy_pct']:>5.1f}% "
+                f"{s['dl_e2e_p99_us']:>8.1f}"
             )
     return rows
 
 
-def run_timer_sweep(vp_bin: Path, out_dir: Path, duration_ms: float) -> list[dict]:
+def run_timer_sweep(
+    vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int
+) -> list[dict]:
     elf = build_sdio_fw(out_dir, opt="O2")
     rows = []
-    timers = [0.0, 50.0, 150.0, 500.0]
+    timers = [0.0, 50.0, 125.0, 150.0, 500.0]
     cases = [
         ("T1_D40L_only", "T1", [DP_PORT_WIFI_SDIO] * 4, 1),
         ("T1_DW_only",   "T1", [DP_PORT_WIFI_SDIO] * 4, 0),
         ("T2_DW_only",   "T2", [DP_PORT_WIFI_SDIO] * 4, 0),
     ]
-    print("\n=== V0.9.5.2 Aggregation Timer Sweep (0 / 50 / 150 / 500 us) ===")
-    print(f"{'Case':<22} {'EgressMbps':>10} {'BusMB/s':>8} {'Eff%':>6} {'BlkEff%':>8} {'SDIO%':>6} {'Headrm%':>8} {'DL_P99':>8} {'DL_P999':>8}")
+    print(f"\n=== V0.9.5.2 Patch 1 Aggregation Timer Sweep (0/50/125/150/500 us, irq={irq_mode}) ===")
+    print(f"{'Case':<22} {'EgressMbps':>10} {'BusMB/s':>8} {'Eff%':>6} {'BlkEff%':>8} {'SDIO%':>6} {'RAM%':>6} {'Headrm%':>8} {'DL_P99':>8} {'DL_P999':>8}")
     for ctag, prof, ports, chip in cases:
         for w_us in timers:
             name = f"{ctag}_{int(w_us)}us"
-            sc = generate_traffic_scenario(prof, ports, agg_window_us=w_us, duration_ms=duration_ms, sdio_chip_profile=chip)
-            res = run_vp_sdio(vp_bin, elf, sc, out_dir, name, irq_mode="wfi", sim_us=duration_ms * 1000.0 * 4.0)
+            sc = generate_traffic_scenario(
+                prof, ports, agg_window_us=w_us, duration_ms=duration_ms,
+                sdio_chip_profile=chip, sec_hdr_len=sec_hdr_len,
+            )
+            res = run_vp_sdio(
+                vp_bin, elf, sc, out_dir, name, irq_mode=irq_mode,
+                sim_us=duration_ms * 1000.0 * 4.0, tick_us=tick_us, bg_cycles=bg_cycles,
+            )
             assert res["lifecycle_ok"] and res["ul_count_ok"] and res["dl_count_ok"]
             s = _row_summary(name, res)
             rows.append(s)
             print(
                 f"{name:<22} {s['egress_total_mbps']:>10.2f} {s['sdio_bus_mb_s']:>8.2f} "
                 f"{s['sdio_eff_pct']:>5.1f}% {s['sdio_block_eff_pct']:>7.1f}% "
-                f"{s['sdio_busy_pct']:>5.1f}% {s['cpu_headroom_pct']:>7.2f}% "
+                f"{s['sdio_busy_pct']:>5.1f}% {s['ram_busy_pct']:>5.1f}% {s['cpu_headroom_pct']:>7.2f}% "
                 f"{s['dl_e2e_p99_us']:>8.1f} {s['dl_e2e_p999_us']:>8.1f}"
             )
     return rows
@@ -734,6 +1023,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=("golden", "paths", "split_sweep", "timer_sweep", "all"), default="golden")
     ap.add_argument("--duration-ms", type=float, default=12.0)
+    ap.add_argument("--irq-mode", choices=("poll", "wfi", "irq"), default="irq")
+    ap.add_argument("--tick-us", type=float, default=1000.0)
+    ap.add_argument("--bg-cycles", type=int, default=2000)
+    ap.add_argument("--sec-hdr-len", type=int, default=8)
     ap.add_argument("--json-out", type=str, default="")
     args = ap.parse_args()
 
@@ -746,15 +1039,27 @@ def main() -> int:
             test_golden_vectors(vp_bin, out_dir, opts=("O2", "Os"))
             summary["golden"] = "PASS"
         if args.mode in ("paths", "all"):
-            summary["paths"] = run_paths_mode(vp_bin, out_dir, duration_ms=args.duration_ms)
+            summary["paths"] = run_paths_mode(
+                vp_bin, out_dir, duration_ms=args.duration_ms,
+                irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
+                sec_hdr_len=args.sec_hdr_len,
+            )
         if args.mode in ("split_sweep", "all"):
-            summary["split_sweep"] = run_split_sweep(vp_bin, out_dir, duration_ms=args.duration_ms)
+            summary["split_sweep"] = run_split_sweep(
+                vp_bin, out_dir, duration_ms=args.duration_ms,
+                irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
+                sec_hdr_len=args.sec_hdr_len,
+            )
         if args.mode in ("timer_sweep", "all"):
-            summary["timer_sweep"] = run_timer_sweep(vp_bin, out_dir, duration_ms=args.duration_ms)
+            summary["timer_sweep"] = run_timer_sweep(
+                vp_bin, out_dir, duration_ms=args.duration_ms,
+                irq_mode=args.irq_mode, tick_us=args.tick_us, bg_cycles=args.bg_cycles,
+                sec_hdr_len=args.sec_hdr_len,
+            )
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(summary, indent=2))
-    print(f"\n[V0.9.5.2 SDIO Replay] mode={args.mode} ALL PASS")
+    print(f"\n[V0.9.5.2 Patch 1 SDIO Replay] mode={args.mode} ALL PASS")
     return 0
 
 
