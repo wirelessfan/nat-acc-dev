@@ -642,7 +642,38 @@ static uint32_t process_dl_nat(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *
     return from_cache ? RND1_ACT_DL_CACHE_HIT : RND1_ACT_DL_DMA_HIT;
 }
 
-/* Process one DL batch into a single RNDIS TX SG aggregate */
+static inline void wait_tx_slot_free(n22_rndis_ctrl_t *ctrl) {
+    while ((uint32_t)(ctrl->tx_comp_prod - ctrl->tx_comp_cons) >= RND1_AGG_OWNER_COUNT) {
+        /* wait for host reaper to release a 16 KiB TX aggregate slot */
+    }
+}
+
+static void finalize_dl_tx_agg(n22_rndis_ctrl_t *ctrl, uint32_t req_id, uint32_t tx_slot,
+                               uint32_t batch_id, uint32_t tx_base, uint32_t fwd_cnt,
+                               uint32_t tx_off, uint32_t total_pad, uint32_t sg_segs,
+                               uint32_t *tx_slot_cursor, uint32_t *tx_req_cursor) {
+    if (fwd_cnt == 0U) return;
+    uint32_t usb_term = 0U;
+    if (ctrl->usb_term_policy && (tx_off & 511U) == 0U) {
+        set_phase(RND1_PHASE_DMA);
+        if (dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, 1U, 0U) != 0) {
+            ctrl->fw_dma_err_count++;
+            ctrl->fw_dma_err_stage |= 4U;
+        } else {
+            tx_off += 1U;
+            usb_term = 1U;
+            sg_segs += 1U;
+        }
+    }
+    set_phase(RND1_PHASE_SCHED);
+    ctrl->fw_dl_tx_batches++;
+    ctrl->fw_dl_tx_sg_segs += sg_segs;
+    post_tx_comp(ctrl, req_id, tx_slot, batch_id, fwd_cnt, tx_off, usb_term, total_pad, sg_segs);
+    (*tx_slot_cursor)++;
+    (*tx_req_cursor)++;
+}
+
+/* Process one DL batch into one or more <=16 KiB RNDIS TX SG aggregates */
 static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache,
                              n22_static_cache_t *sc, uint32_t *tx_slot_cursor,
                              uint32_t *tx_req_cursor) {
@@ -653,6 +684,7 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
     uint32_t now_tick   = ctrl->dl_batch_ring[bidx].now_tick;
     uint32_t batch_id   = ctrl->dl_batch_ring[bidx].batch_id;
 
+    wait_tx_slot_free(ctrl);
     uint32_t tx_slot = (*tx_slot_cursor) & RND1_AGG_OWNER_MASK;
     uint32_t req_id  = (*tx_req_cursor);
     uint32_t tx_base = RND1_TX_AGG_POOL_BASE + tx_slot * RND1_AGG_SLOT_BYTES;
@@ -683,6 +715,9 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
         uint8_t *dl_l3 = tx_scratch + 58U;
         if (dma2_xfer(dl_ddr, RND1_DLM_TX_SCRATCH_ADDR + 58U, hdr_fetch, 0U) != 0) {
             ctrl->fw_dma_err_count++;
+            ctrl->fw_dma_err_stage |= 16U;
+            ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+            set_phase(RND1_PHASE_SCHED);
             post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, 0U, 0xFFFFFFFFU);
             continue;
         }
@@ -695,27 +730,76 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
         uint32_t act = process_dl_nat(ctrl, cache, sc, dl_l3, l3_len, now_tick,
                                       &dma1_kicks, &client_idx, &nat_idx);
         if (act != RND1_ACT_DL_DMA_HIT && act != RND1_ACT_DL_CACHE_HIT && act != RND1_ACT_DL_STATIC_HIT) {
+            ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
             set_phase(RND1_PHASE_SCHED);
             post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, act, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
             continue;
         }
 
-        /* 3. Encapsulate: 44 B RNDIS TX header + 14 B Ethernet II (L3 already in-place at +58) */
+        /* 3. Capacity guard: enforce strict <= 16 KiB RNDIS TX aggregate limit (auto-split if needed) */
         set_phase(RND1_PHASE_ENCAP);
+        uint32_t eth_len = 14U + l3_len;
+        uint32_t base_m  = 44U + eth_len;
+        uint32_t single_term = (ctrl->usb_term_policy && ((base_m & 511U) == 0U)) ? 1U : 0U;
+        if (base_m + single_term > RND1_AGG_SLOT_BYTES) {
+            ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+            set_phase(RND1_PHASE_SCHED);
+            post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_TX_OVERFLOW, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
+            continue;
+        }
+
+        uint32_t pad_before = (prev_hdr_ddr != 0U) ? prev_pad : 0U;
+        uint32_t proj_end   = tx_off + pad_before + base_m;
+        uint32_t proj_term  = (ctrl->usb_term_policy && ((proj_end & 511U) == 0U)) ? 1U : 0U;
+        if (fwd_cnt > 0U && (proj_end + proj_term) > RND1_AGG_SLOT_BYTES) {
+            finalize_dl_tx_agg(ctrl, req_id, tx_slot, batch_id, tx_base, fwd_cnt,
+                               tx_off, total_pad, sg_segs, tx_slot_cursor, tx_req_cursor);
+            ctrl->fw_tx_agg_splits++;
+            wait_tx_slot_free(ctrl);
+            tx_slot      = (*tx_slot_cursor) & RND1_AGG_OWNER_MASK;
+            req_id       = (*tx_req_cursor);
+            tx_base      = RND1_TX_AGG_POOL_BASE + tx_slot * RND1_AGG_SLOT_BYTES;
+            tx_off       = 0U;
+            fwd_cnt      = 0U;
+            total_pad    = 0U;
+            sg_segs      = 0U;
+            prev_hdr_ddr = 0U;
+            prev_base_m  = 0U;
+            prev_pad     = 0U;
+            set_phase(RND1_PHASE_ENCAP);
+        }
+
+        /* Commit inter-frame 8 B alignment pad into previous frame's MessageLength */
         if (prev_hdr_ddr != 0U && prev_pad > 0U) {
-            /* Commit inter-frame 8 B alignment pad into previous frame's MessageLength */
             wr_le32(rx_scratch, prev_base_m + prev_pad);
             set_phase(RND1_PHASE_DMA);
-            dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx);
-            dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, prev_pad, client_idx);
+            int pad_err = dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx);
+            if (pad_err != 0) {
+                ctrl->fw_dma_err_count++;
+                ctrl->fw_dma_err_stage |= 1U;
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                set_phase(RND1_PHASE_SCHED);
+                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
+                continue;
+            }
+            pad_err = dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, prev_pad, client_idx);
+            if (pad_err != 0) {
+                /* Best-effort revert MessageLength on pad write failure */
+                wr_le32(rx_scratch, prev_base_m);
+                (void)dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx);
+                ctrl->fw_dma_err_count++;
+                ctrl->fw_dma_err_stage |= 2U;
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                set_phase(RND1_PHASE_SCHED);
+                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
+                continue;
+            }
             tx_off += prev_pad;
             total_pad += prev_pad;
             sg_segs += 1U;
             set_phase(RND1_PHASE_ENCAP);
         }
 
-        uint32_t eth_len = 14U + l3_len;
-        uint32_t base_m  = 44U + eth_len;
         uint32_t aligned = align8(base_m);
         uint32_t cur_pad = aligned - base_m;
         uint32_t cur_hdr_ddr = tx_base + tx_off;
@@ -754,8 +838,11 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
             derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
             sg_segs += 1U;
         }
+        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
         if (derr != 0) {
             ctrl->fw_dma_err_count++;
+            ctrl->fw_dma_err_stage |= 32U;
+            set_phase(RND1_PHASE_SCHED);
             post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
             continue;
         }
@@ -770,23 +857,9 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
         post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, act, l3_len, cur_hdr_ddr + 58U, dma1_kicks, req_id);
     }
 
-    /* Finalize DL RNDIS TX aggregate: check exact 512 B USB termination */
-    if (fwd_cnt > 0U) {
-        uint32_t usb_term = 0U;
-        if (ctrl->usb_term_policy && (tx_off & 511U) == 0U) {
-            set_phase(RND1_PHASE_DMA);
-            dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, 1U, 0U);
-            tx_off += 1U;
-            usb_term = 1U;
-            sg_segs += 1U;
-        }
-        set_phase(RND1_PHASE_SCHED);
-        ctrl->fw_dl_tx_batches++;
-        ctrl->fw_dl_tx_sg_segs += sg_segs;
-        post_tx_comp(ctrl, req_id, tx_slot, batch_id, fwd_cnt, tx_off, usb_term, total_pad, sg_segs);
-        (*tx_slot_cursor)++;
-        (*tx_req_cursor)++;
-    }
+    /* Finalize remaining DL RNDIS TX aggregate */
+    finalize_dl_tx_agg(ctrl, req_id, tx_slot, batch_id, tx_base, fwd_cnt,
+                       tx_off, total_pad, sg_segs, tx_slot_cursor, tx_req_cursor);
 
     ctrl->dl_batch_cons = ctrl->dl_batch_cons + 1U;
 }
@@ -963,7 +1036,17 @@ static void step_ul_aggregate(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *c
     } else {
         uint32_t extra = (data_len < 80U) ? data_len : 80U;
         set_phase(RND1_PHASE_DMA);
-        dma2_xfer(st->base_addr + cur_block + d_off, RND1_DLM_RX_SCRATCH_ADDR, extra, 0U);
+        if (dma2_xfer(st->base_addr + cur_block + d_off, RND1_DLM_RX_SCRATCH_ADDR, extra, 0U) != 0) {
+            ctrl->fw_dma_err_count++;
+            ctrl->fw_dma_err_stage |= 8U;
+            v->action_code = RND1_ACT_DMA_ERR;
+            own->refs = own->refs - 1U;
+            set_phase(RND1_PHASE_SCHED);
+            post_comp(ctrl, fid, st->owner_id, st->generation, 0U, RND1_ACT_DMA_ERR,
+                      0U, 0U, 0U, 0xFFFFFFFFU);
+            if (st->cursor >= st->valid_bytes) finish_ul_owner(ctrl, st);
+            return;
+        }
         set_phase(RND1_PHASE_UNWRAP);
         eth_ptr = rx_scratch;
         eth_avail = extra;
@@ -1115,9 +1198,30 @@ int main(void) {
                 *active_flag = 0U;
                 is_active = 0U;
             }
-            if (ctrl->irq_ctrl_flags & 3U) {
-                ctrl->fw_wfi_count++;
-                __asm__ volatile("wfi");
+            if (ctrl->irq_ctrl_flags & 2U) {
+                /* Atomic RISC-V WFI: mask global MIE before final idle check so a doorbell IRQ
+                   cannot fire, ack, and clear MEIP between the idle check and WFI. */
+                __asm__ volatile("csrci mstatus, 8" ::: "memory");
+                uint32_t dl_p  = (ctrl->dl_batch_prod != ctrl->dl_batch_cons);
+                uint32_t ul_p  = ul_st.active || (ctrl->ul_agg_prod != ctrl->ul_agg_cons);
+                uint32_t dtd_f = (uint32_t)(ctrl->fw_ul_submitted - ctrl->dtd_retired_cnt);
+                uint32_t ul_r  = ul_p && (dtd_f < ctrl->dtd_depth);
+                if (!dl_p && !ul_r && !(ctrl->shutdown && !ul_p && !dl_p)) {
+                    ctrl->fw_wfi_count++;
+                    __asm__ volatile("wfi" ::: "memory");
+                }
+                __asm__ volatile("csrsi mstatus, 8" ::: "memory");
+            } else if (ctrl->irq_ctrl_flags & 1U) {
+                /* WFI-only mode (MIE=0, MIE.MEIE=1): clear stale MEIP before final check */
+                *(volatile uint32_t *)N22_FW_IRQ_ACK_ADDR = 1U;
+                uint32_t dl_p  = (ctrl->dl_batch_prod != ctrl->dl_batch_cons);
+                uint32_t ul_p  = ul_st.active || (ctrl->ul_agg_prod != ctrl->ul_agg_cons);
+                uint32_t dtd_f = (uint32_t)(ctrl->fw_ul_submitted - ctrl->dtd_retired_cnt);
+                uint32_t ul_r  = ul_p && (dtd_f < ctrl->dtd_depth);
+                if (!dl_p && !ul_r && !(ctrl->shutdown && !ul_p && !dl_p)) {
+                    ctrl->fw_wfi_count++;
+                    __asm__ volatile("wfi" ::: "memory");
+                }
             }
             continue;
         }

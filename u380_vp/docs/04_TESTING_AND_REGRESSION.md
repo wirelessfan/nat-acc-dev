@@ -97,3 +97,6 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - **Golden**：真实 RV32EMAC 固件（`firmware/n22_rndis_fw.c`，`'RND1'` ABI）执行 UL 478 B/482 B + 边界聚合拆包与 DL 482 B / 513 B（整 512 B + 1 B 终止）RNDIS TX SG 封装，逐字节核对输出，并校验 6/6 `owner` 释放与 8/8 `free_owners` 无泄漏。
     - **Backpressure**：16 帧 UL 聚合在 `dtd_depth=2` 下中段暂停/恢复、并发 DL 批次抢占（`dl_preemptions=2`）与 DMA2 `AXI_ERR` 注入恢复，全部 15 UL + 8 DL 帧逐字节一致且 `free_owners=8/8`。
     - **Batch/IRQ Coalescing**：对比 `poll_b1/b8/b16`、`wfi_b16`、`irq_pkt_b1`、`irq_batch_b4/b8/b16` 与 `irq_b16_1ms2k`，分解输出 `Unwrap` / `NAT` / `Encap` / `DMA` / `Sched` / `ISR` 六维周期与 L3/USB 线速率。
+  - **V0.9.5.1 Patch 1 专项守卫与四级业务模型（`-O2` & `-Os`）**：
+    - `p0_p1_guard`：复现并守卫全部 3 项 P0（80 帧同时到达 DL 64 槽信用反压零串包、16×1460 B 单批超 16 KiB 自动拆分为 15,198 B + 9,118 B 两批、12.44 µs 无 Tick `IRQ+WFI` 零丢唤醒）与 P1（DL 全 PUNT 吞吐严格报 `0.0 Mbps`、UL 声明 17 帧实收 16 帧返回非零失败码、全路径 DMA2 返回值检查、复用 `compile_firmware()` 统一裸机 `-mno-save-restore` 编译参数）。
+    - `tiers`：四级产品与压力基线（T1 满速、T1 每包 ACK、T2 4 用户 32 流、T3 16 用户 128 流、T4 297 B 极限包率压力），动态合批（最大 16 帧 / 16 KiB / 50 µs 超时）并逐帧字节校验，输出实际转发 L3 goodput、USB MB/s、UL/DL P99/P99.9 延迟、SW Cache 命中率、DMA1/帧、峰值槽位与反压次数。

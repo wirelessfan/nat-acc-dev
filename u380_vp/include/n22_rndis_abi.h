@@ -37,7 +37,7 @@
 
 /* HyperRAM Pools (all inside 8 MB HyperRAM 0x40000000..0x40800000) */
 #define RND1_UL_DTD_POOL_BASE       0x40100000U /* UL SNAT L3 slots (dtd_depth x 2 KB) */
-#define RND1_DL_RX_POOL_BASE        0x40140000U /* 32 x 2 KB DL Cellular L3 input slots */
+#define RND1_DL_RX_POOL_BASE        0x40140000U /* 64 x 2 KB DL Cellular L3 input slots */
 #define RND1_RX_AGG_POOL_BASE       0x40200000U /* 8 x 16 KB Type-B RNDIS RX owners */
 #define RND1_TX_AGG_POOL_BASE       0x40240000U /* 8 x 16 KB RNDIS TX SG output slots */
 
@@ -45,7 +45,7 @@
 #define RND1_AGG_OWNER_MASK         (RND1_AGG_OWNER_COUNT - 1U)
 #define RND1_AGG_SLOT_BYTES         16384U
 
-#define RND1_DL_SLOT_COUNT          32U
+#define RND1_DL_SLOT_COUNT          64U
 #define RND1_DL_SLOT_MASK           (RND1_DL_SLOT_COUNT - 1U)
 #define RND1_DL_SLOT_BYTES          2048U
 
@@ -90,6 +90,7 @@
 #define RND1_ACT_PUNT_CLIENT_GEN    16U
 #define RND1_ACT_PUNT_RNDIS_EXT     17U /* OOB / PPI / VcHandle / Reserved non-zero */
 #define RND1_ACT_PUNT_RNDIS_BAD     18U /* Corrupt RNDIS boundary / truncated header */
+#define RND1_ACT_TX_OVERFLOW        19U /* Single DL frame exceeds 16 KiB TX agg slot */
 
 /* Type-B Aggregate Buffer Owner (40 B) */
 typedef struct {
@@ -224,7 +225,9 @@ typedef struct {
     volatile uint32_t fw_owner_releases;      /* 0x88 */
     volatile uint32_t fw_ref_underflows;      /* 0x8C */
     volatile uint32_t fw_dma_err_count;       /* 0x90 */
-    volatile uint32_t rsvd[3];                /* 0x94..0x9F (160 B header) */
+    volatile uint32_t fw_dl_frames_consumed;  /* 0x94: DL input slots retired by FW */
+    volatile uint32_t fw_tx_agg_splits;       /* 0x98: DL TX 16 KiB auto-splits */
+    volatile uint32_t fw_dma_err_stage;       /* 0x9C: DMA2 error stage bitmask */
 
     volatile uint16_t            dl_slot_lens[RND1_DL_SLOT_COUNT];
     volatile uni_agg_owner_t     owners[RND1_AGG_OWNER_COUNT];

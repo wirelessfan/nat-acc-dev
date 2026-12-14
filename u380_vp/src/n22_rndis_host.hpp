@@ -296,10 +296,32 @@ public:
 
     uint32_t ul_frames_done = 0;
     uint32_t dl_frames_done = 0;
+    uint32_t ul_fwd_frames = 0;
+    uint32_t dl_fwd_frames = 0;
     uint64_t ul_wire_bytes_total = 0;
-    uint64_t ul_l3_bytes_total = 0;
-    uint64_t dl_l3_bytes_total = 0;
+    uint64_t ul_l3_bytes_total = 0;      /* strictly DTD-forwarded UL L3 bytes */
+    uint64_t dl_in_l3_bytes_total = 0;   /* raw DL input L3 bytes */
+    uint64_t dl_l3_bytes_total = 0;      /* strictly TX-forwarded DL L3 bytes */
     uint64_t dl_wire_bytes_total = 0;
+    uint64_t dma1_kicks_total = 0;
+    uint32_t sw_cache_hits = 0;
+    uint32_t sw_cache_lookups = 0;
+
+    /* Buffer occupancy, backpressure & wait telemetry (Patch 1) */
+    uint32_t peak_ul_owners = 0;
+    uint32_t peak_dl_slots = 0;
+    uint32_t ul_backpressure_count = 0;
+    uint32_t dl_backpressure_count = 0;
+    double   ul_owner_wait_us = 0.0;
+    double   dl_slot_wait_us = 0.0;
+    uint32_t max_tx_agg_bytes = 0;
+
+    /* Per-frame latency tracking (UL/DL P99 & P99.9) */
+    std::map<uint32_t, double> frame_arrival_us;
+    std::map<uint32_t, uint32_t> dl_frame_tx_req;
+    std::vector<double> ul_lat_us;
+    std::vector<double> dl_lat_us;
+    bool buf_overflow_err = false;
 
     SC_HAS_PROCESS(FwRndisReplayHost);
 
@@ -403,6 +425,12 @@ public:
     void on_dtd_retired(uint32_t pkt_idx, const std::vector<uint8_t>& l3) {
         dtd_l3_hex_by_frame[pkt_idx] = bytes_to_hex(l3.data(), l3.size());
         ul_l3_bytes_total += l3.size();
+        ++ul_fwd_frames;
+        auto it = frame_arrival_us.find(pkt_idx);
+        if (it != frame_arrival_us.end()) {
+            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
+            ul_lat_us.push_back(std::max(0.0, now_us - it->second));
+        }
         /* Wake N22 on DTD retire: always in per-packet IRQ mode, or only when N22 is idle/stalled in batch mode */
         if (irq_mode != "poll") {
             if (!sc.coalesce_dtd_irq || !is_active) {
@@ -462,8 +490,17 @@ public:
             sc_core::sc_time target = epoch + sc_core::sc_time(agg.arrival_us, sc_core::SC_US);
             if (target > sc_core::sc_time_stamp()) wait(target - sc_core::sc_time_stamp());
 
+            if (agg.wire_bytes.size() > RND1_AGG_SLOT_BYTES) {
+                buf_overflow_err = true;
+                std::cerr << "[VP++ RNDIS] ERROR: UL aggregate " << agg.wire_bytes.size()
+                          << " B exceeds 16 KiB owner slot\n";
+                return;
+            }
+
             /* Acquire free Type-B owner slot */
             uint32_t oid = 0xFFFFFFFFU;
+            bool waited_ul = false;
+            const sc_core::sc_time w_start = sc_core::sc_time_stamp();
             while (oid == 0xFFFFFFFFU) {
                 for (uint32_t i = 0; i < RND1_AGG_OWNER_COUNT; ++i) {
                     if (!owner_in_use[i] &&
@@ -472,13 +509,24 @@ public:
                         break;
                     }
                 }
-                if (oid == 0xFFFFFFFFU) wait(owner_free_ev);
+                if (oid == 0xFFFFFFFFU) {
+                    if (!waited_ul) { ++ul_backpressure_count; waited_ul = true; }
+                    wait(owner_free_ev);
+                }
+            }
+            if (waited_ul) {
+                ul_owner_wait_us += (sc_core::sc_time_stamp() - w_start).to_seconds() * 1e6;
             }
 
             owner_in_use[oid] = true;
             owner_gen[oid] += 1U;
             --free_owners;
             if (free_owners < min_free_owners) min_free_owners = free_owners;
+            const uint32_t used_owners = RND1_AGG_OWNER_COUNT - free_owners;
+            if (used_owners > peak_ul_owners) peak_ul_owners = used_owners;
+            for (uint32_t fi = 0; fi < agg.expected_frames; ++fi) {
+                frame_arrival_us[agg.first_frame_id + fi] = agg.arrival_us;
+            }
 
             /* Write raw RNDIS RX aggregate bytes directly into HyperRAM Type-B buffer */
             const uint32_t base = RND1_RX_AGG_POOL_BASE + oid * RND1_AGG_SLOT_BYTES;
@@ -517,19 +565,42 @@ public:
             sc_core::sc_time target = epoch + sc_core::sc_time(batch.arrival_us, sc_core::SC_US);
             if (target > sc_core::sc_time_stamp()) wait(target - sc_core::sc_time_stamp());
 
-            while ((uint32_t)(ctrl->dl_batch_prod - ctrl->dl_batch_cons) >= RND1_DL_BATCH_RING_SIZE) {
+            const uint32_t need_slots = uint32_t(batch.l3_packets.size());
+            if (need_slots > RND1_DL_SLOT_COUNT) {
+                buf_overflow_err = true;
+                std::cerr << "[VP++ RNDIS] ERROR: DL batch frames " << need_slots
+                          << " exceeds RND1_DL_SLOT_COUNT (" << RND1_DL_SLOT_COUNT << ")\n";
+                return;
+            }
+            bool waited_dl = false;
+            const sc_core::sc_time dl_w_start = sc_core::sc_time_stamp();
+            while ((uint32_t)(ctrl->dl_batch_prod - ctrl->dl_batch_cons) >= RND1_DL_BATCH_RING_SIZE ||
+                   ((uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed) + need_slots) > RND1_DL_SLOT_COUNT) {
+                if (!waited_dl) { ++dl_backpressure_count; waited_dl = true; }
                 wait(0.2, sc_core::SC_US);
+            }
+            if (waited_dl) {
+                dl_slot_wait_us += (sc_core::sc_time_stamp() - dl_w_start).to_seconds() * 1e6;
             }
 
             uint32_t first_slot = slot_cursor & RND1_DL_SLOT_MASK;
+            uint32_t fi = 0U;
             for (const auto& l3 : batch.l3_packets) {
+                if (l3.size() > RND1_DL_SLOT_BYTES) {
+                    buf_overflow_err = true;
+                    return;
+                }
                 uint32_t slot = slot_cursor & RND1_DL_SLOT_MASK;
                 uint32_t addr = RND1_DL_RX_POOL_BASE + slot * RND1_DL_SLOT_BYTES;
                 std::memcpy(hyperram.raw_ptr() + (addr - HYPERRAM_BASE), l3.data(), l3.size());
                 ctrl->dl_slot_lens[slot] = uint16_t(l3.size());
-                dl_l3_bytes_total += l3.size();
+                dl_in_l3_bytes_total += l3.size();
+                frame_arrival_us[batch.first_frame_id + fi] = batch.arrival_us;
                 ++slot_cursor;
+                ++fi;
             }
+            const uint32_t used_dl = (uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed);
+            if (used_dl > peak_dl_slots) peak_dl_slots = used_dl;
 
             uint32_t bidx = ctrl->dl_batch_prod & RND1_DL_BATCH_RING_MASK;
             ctrl->dl_batch_ring[bidx].first_slot     = first_slot;
@@ -576,8 +647,50 @@ public:
                     {"dma1_kicks",  uint32_t(ctrl->comp_ring[cidx].dma1_kicks)},
                     {"tx_req_id",   uint32_t(ctrl->comp_ring[cidx].tx_req_id)}
                 };
-                if (ctrl->comp_ring[cidx].is_dl) ++dl_frames_done;
-                else                             ++ul_frames_done;
+                const uint32_t c_fid  = uint32_t(ctrl->comp_ring[cidx].frame_id);
+                const uint32_t c_isdl = uint32_t(ctrl->comp_ring[cidx].is_dl);
+                const uint32_t c_act  = uint32_t(ctrl->comp_ring[cidx].action_code);
+                const uint32_t c_olen = uint32_t(ctrl->comp_ring[cidx].out_len);
+                const uint32_t c_dma1 = uint32_t(ctrl->comp_ring[cidx].dma1_kicks);
+                const uint32_t c_req  = uint32_t(ctrl->comp_ring[cidx].tx_req_id);
+                dma1_kicks_total += c_dma1;
+                if (c_act == RND1_ACT_CACHE_HIT || c_act == RND1_ACT_DL_CACHE_HIT ||
+                    c_act == RND1_ACT_OVERFLOW_CACHE_HIT) {
+                    ++sw_cache_hits;
+                    ++sw_cache_lookups;
+                } else if (c_act == RND1_ACT_DMA_HIT || c_act == RND1_ACT_DL_DMA_HIT ||
+                           c_act == RND1_ACT_OVERFLOW_DMA_HIT) {
+                    ++sw_cache_lookups;
+                }
+                if (c_isdl) {
+                    ++dl_frames_done;
+                    const bool dl_fwd = (c_req != 0xFFFFFFFFU) &&
+                                        (c_act == RND1_ACT_DL_DMA_HIT ||
+                                         c_act == RND1_ACT_DL_CACHE_HIT ||
+                                         c_act == RND1_ACT_DL_STATIC_HIT);
+                    if (dl_fwd) {
+                        dl_l3_bytes_total += c_olen;
+                        ++dl_fwd_frames;
+                        dl_frame_tx_req[c_fid] = c_req;
+                    } else {
+                        auto it = frame_arrival_us.find(c_fid);
+                        if (it != frame_arrival_us.end()) {
+                            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
+                            dl_lat_us.push_back(std::max(0.0, now_us - it->second));
+                        }
+                    }
+                } else {
+                    ++ul_frames_done;
+                    const bool ul_fwd = (c_act == RND1_ACT_DMA_HIT || c_act == RND1_ACT_CACHE_HIT ||
+                                         c_act == RND1_ACT_OVERFLOW_DMA_HIT || c_act == RND1_ACT_OVERFLOW_CACHE_HIT);
+                    if (!ul_fwd) {
+                        auto it = frame_arrival_us.find(c_fid);
+                        if (it != frame_arrival_us.end()) {
+                            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
+                            ul_lat_us.push_back(std::max(0.0, now_us - it->second));
+                        }
+                    }
+                }
                 frame_completions.push_back(std::move(fc));
                 last_comp_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
                 ctrl->comp_cons = ctrl->comp_cons + 1U;
@@ -616,7 +729,27 @@ public:
                 uint32_t tidx   = ctrl->tx_comp_cons & RND1_TX_COMP_RING_MASK;
                 uint32_t tslot  = ctrl->tx_comp_ring[tidx].tx_slot;
                 uint32_t tbytes = ctrl->tx_comp_ring[tidx].total_bytes;
-                const uint32_t tbase = RND1_TX_AGG_POOL_BASE + tslot * RND1_AGG_SLOT_BYTES;
+                if (tbytes > RND1_AGG_SLOT_BYTES || tslot >= RND1_AGG_OWNER_COUNT) {
+                    buf_overflow_err = true;
+                    std::cerr << "[VP++ RNDIS] ERROR: DL TX aggregate " << tbytes
+                              << " B exceeds 16 KiB slot\n";
+                }
+                if (tbytes > max_tx_agg_bytes) max_tx_agg_bytes = tbytes;
+                const uint32_t req_id_cur = uint32_t(ctrl->tx_comp_ring[tidx].req_id);
+                const double tx_now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
+                for (auto it = dl_frame_tx_req.begin(); it != dl_frame_tx_req.end(); ) {
+                    if (it->second == req_id_cur) {
+                        auto ait = frame_arrival_us.find(it->first);
+                        if (ait != frame_arrival_us.end()) {
+                            dl_lat_us.push_back(std::max(0.0, tx_now_us - ait->second));
+                        }
+                        it = dl_frame_tx_req.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                const uint32_t safe_bytes = std::min<uint32_t>(tbytes, RND1_AGG_SLOT_BYTES);
+                const uint32_t tbase = RND1_TX_AGG_POOL_BASE + (tslot & RND1_AGG_OWNER_MASK) * RND1_AGG_SLOT_BYTES;
                 const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
                 dl_wire_bytes_total += tbytes;
                 tx_completions.push_back({
@@ -628,7 +761,7 @@ public:
                     {"usb_term_bytes",  uint32_t(ctrl->tx_comp_ring[tidx].usb_term_bytes)},
                     {"rndis_pad_bytes", uint32_t(ctrl->tx_comp_ring[tidx].rndis_pad_bytes)},
                     {"sg_segs",         uint32_t(ctrl->tx_comp_ring[tidx].sg_segs)},
-                    {"wire_hex",        bytes_to_hex(ptr, tbytes)}
+                    {"wire_hex",        bytes_to_hex(ptr, safe_bytes)}
                 });
                 ctrl->tx_comp_cons = ctrl->tx_comp_cons + 1U;
                 progress = true;
@@ -732,6 +865,24 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
     const uint32_t total_frames = host.ul_frames_done + host.dl_frames_done;
     const double cyc_per_us  = mhz;
 
+    auto pct_of = [](std::vector<double> v, double p) -> double {
+        if (v.empty()) return 0.0;
+        std::sort(v.begin(), v.end());
+        size_t idx = size_t(std::min<double>(double(v.size() - 1), std::floor(p * double(v.size() - 1))));
+        return v[idx];
+    };
+    const double ul_p99_us  = pct_of(host.ul_lat_us, 0.99);
+    const double ul_p999_us = pct_of(host.ul_lat_us, 0.999);
+    const double dl_p99_us  = pct_of(host.dl_lat_us, 0.99);
+    const double dl_p999_us = pct_of(host.dl_lat_us, 0.999);
+    const double sw_cache_hit_pct = host.sw_cache_lookups
+        ? (100.0 * double(host.sw_cache_hits) / double(host.sw_cache_lookups)) : 0.0;
+    const double dma1_per_frame = total_frames
+        ? (double(host.dma1_kicks_total) / double(total_frames)) : 0.0;
+    const bool ul_count_ok = (sc.total_expected_ul_frames == 0U) ||
+                             (host.ul_frames_done == sc.total_expected_ul_frames);
+    const bool dl_count_ok = (host.dl_frames_done == sc.total_expected_dl_frames);
+
     nlohmann::json dtd_map = nlohmann::json::object();
     for (const auto& kv : host.dtd_l3_hex_by_frame) {
         dtd_map[std::to_string(kv.first)] = kv.second;
@@ -746,13 +897,37 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
         {"tick_us",                 boot.tick_us},
         {"bg_cycles",               boot.bg_cycles},
         {"coalesce_dtd_irq",        sc.coalesce_dtd_irq},
+        {"buf_overflow_err",        host.buf_overflow_err},
+        {"ul_count_ok",             ul_count_ok},
+        {"dl_count_ok",             dl_count_ok},
+        {"expected_ul_frames",      sc.total_expected_ul_frames},
+        {"expected_dl_frames",      sc.total_expected_dl_frames},
         {"ul_frames_done",          host.ul_frames_done},
         {"dl_frames_done",          host.dl_frames_done},
+        {"ul_fwd_frames",           host.ul_fwd_frames},
+        {"dl_fwd_frames",           host.dl_fwd_frames},
         {"total_frames",            total_frames},
         {"ul_wire_bytes",           host.ul_wire_bytes_total},
         {"ul_l3_bytes",             host.ul_l3_bytes_total},
+        {"dl_in_l3_bytes",          host.dl_in_l3_bytes_total},
         {"dl_l3_bytes",             host.dl_l3_bytes_total},
         {"dl_wire_bytes",           host.dl_wire_bytes_total},
+        {"ul_p99_us",               ul_p99_us},
+        {"ul_p999_us",              ul_p999_us},
+        {"dl_p99_us",               dl_p99_us},
+        {"dl_p999_us",              dl_p999_us},
+        {"dma1_kicks_total",        host.dma1_kicks_total},
+        {"dma1_kicks_per_frame",    dma1_per_frame},
+        {"sw_cache_hit_rate_pct",   sw_cache_hit_pct},
+        {"peak_ul_owners",          host.peak_ul_owners},
+        {"peak_dl_slots",           host.peak_dl_slots},
+        {"ul_backpressure_count",   host.ul_backpressure_count},
+        {"dl_backpressure_count",   host.dl_backpressure_count},
+        {"ul_owner_wait_us",        host.ul_owner_wait_us},
+        {"dl_slot_wait_us",         host.dl_slot_wait_us},
+        {"dma_wait_us",             dma_us},
+        {"max_tx_agg_bytes",        host.max_tx_agg_bytes},
+        {"tx_agg_splits",           uint32_t(ctrl->fw_tx_agg_splits)},
         {"span_us",                 span_us},
         {"cpu_busy_us",             cpu_busy_us},
         {"idle_us",                 idle_us},
@@ -810,7 +985,8 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
         ofs << out.dump(2) << "\n";
     }
 
-    const bool ok = host.abi_ok && host.sim_done && !host.owner_err &&
+    const bool ok = host.abi_ok && host.sim_done && !host.owner_err && !host.buf_overflow_err &&
+                    ul_count_ok && dl_count_ok &&
                     (ctrl->fw_ref_underflows == 0U) &&
                     (host.free_owners == RND1_AGG_OWNER_COUNT);
     std::cout << "[VP++ RNDIS Replay] " << (ok ? "PASS" : "FAIL")

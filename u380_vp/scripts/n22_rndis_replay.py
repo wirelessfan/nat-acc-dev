@@ -22,7 +22,8 @@ from bidi_replay import (  # noqa: E402
     expected_snat,
     tcp_packet,
 )
-from build_vp import BUILD, build, rv32_compiler  # noqa: E402
+from build_vp import BUILD, build  # noqa: E402
+from n22_bidi_fw_replay import compile_firmware  # noqa: E402
 from rndis_models import (  # noqa: E402
     build_golden_297_64_frames,
     pack_rndis_rx_aggregate,
@@ -40,31 +41,7 @@ def ip_u32(s: str) -> int:
 
 
 def build_rndis_fw(out_dir: Path, opt: str = "O2") -> Path:
-    gcc = rv32_compiler()
-    if not gcc:
-        raise RuntimeError("RISC-V cross compiler not found")
-    elf = out_dir / f"n22_rndis_fw_{opt}.elf"
-    cmd = [
-        gcc,
-        "-march=rv32emac_zicsr_zifencei",
-        "-mabi=ilp32e",
-        f"-{opt}",
-        "-ffreestanding",
-        "-nostdlib",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Wstrict-aliasing=2",
-        f"-I{_U380_ROOT / 'include'}",
-        "-T",
-        str(_U380_ROOT / "firmware" / "n22_ul_fw.ld"),
-        str(_U380_ROOT / "firmware" / "n22_ul_start.S"),
-        str(_U380_ROOT / "firmware" / "n22_rndis_fw.c"),
-        "-o",
-        str(elf),
-    ]
-    subprocess.run(cmd, check=True)
-    return elf
+    return compile_firmware(out_dir, "n22_rndis_fw.c", "n22_rndis_fw", opt=f"-{opt}")
 
 
 def run_vp_rndis(
@@ -79,6 +56,7 @@ def run_vp_rndis(
     irq_mode: str = "poll",
     tick_us: float = 0.0,
     bg_cycles: int = 0,
+    allow_fail: bool = False,
 ) -> dict:
     sc_path = run_dir / f"{tag}_scenario.json"
     out_path = run_dir / f"{tag}_out.json"
@@ -99,11 +77,14 @@ def run_vp_rndis(
         "--trace-out", str(trace_path),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
+    if proc.returncode != 0 and not allow_fail:
         raise RuntimeError(
             f"VP++ RNDIS replay [{tag}] failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}"
         )
-    res = json.loads(out_path.read_text())
+    res = json.loads(out_path.read_text()) if out_path.exists() else {}
+    res["_returncode"] = proc.returncode
+    if allow_fail:
+        return res
 
     # Assert 5-phase + ISR time conservation
     ph = res["phase_us"]
@@ -460,9 +441,409 @@ def run_batch_eval_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packet
     return rows
 
 
+
+def run_p0_p1_guard_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str) -> None:
+    """V0.9.5.1 Patch 1: Deterministic regression guards for all P0-1..P0-3 and P1-1..P1-2 fixes."""
+    from rndis_models import decode_rndis_rx_aggregate
+    lan_ip = "192.168.1.10"
+    rem_ip = "198.51.100.10"
+    base_flow = {
+        "idx": 0, "proto": 1, "client_idx": 0, "client_gen": 1, "port_gen": 0,
+        "lan_ip": ip_u32(lan_ip), "remote_ip": ip_u32(rem_ip),
+        "lan_port": 40000, "remote_port": 443,
+    }
+    wan_port = encode_wan_port(0, 0)
+    base_clients = [
+        {"idx": 0, "lan_ip": ip_u32(lan_ip), "lan_mac": LAN_MAC_0.hex(), "client_gen": 1, "flags": 1, "dst_port": 1}
+    ]
+
+    # --- P0-1: 5 simultaneous DL batches x 16 frames = 80 frames (> 64-slot DL pool) ---
+    dl_batches_p01 = []
+    expected_dl_p01 = []
+    fid = 0
+    for b in range(5):
+        l3s = []
+        for k in range(16):
+            plen = 120 + ((b * 16 + k) % 40)
+            payload = bytes([(b * 37 + k * 13 + j) & 0xFF for j in range(plen - 40)])
+            dl_l3 = tcp_packet(rem_ip, 443, WAN_IP, wan_port, payload, ttl=64)
+            l3s.append(dl_l3.hex())
+            exp_l3 = expected_dnat(dl_l3, lan_ip, 40000)
+            expected_dl_p01.append(LAN_MAC_0 + GW_MAC + b"\x08\x00" + exp_l3)
+        dl_batches_p01.append({
+            "batch_id": b, "arrival_us": 10.0, "first_frame_id": fid, "now_tick": 1 + b, "l3_hex": l3s
+        })
+        fid += 16
+    sc_p01 = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow], "ul_aggregates": [], "dl_batches": dl_batches_p01,
+    }
+    res_p01 = run_vp_rndis(vp_bin, elf, sc_p01, run_dir, "p01_dl_slot_bp", irq_mode="irq", sim_us=50000.0)
+    assert res_p01["dl_frames_done"] == 80, f"P0-1 expected 80 DL frames, got {res_p01['dl_frames_done']}"
+    assert res_p01["dl_backpressure_count"] >= 1, "P0-1 expected DL slot backpressure >= 1"
+    decoded_eths = []
+    for tc in res_p01["tx_completions"]:
+        assert tc["total_bytes"] <= 16384
+        dec = decode_rndis_rx_aggregate(bytes.fromhex(tc["wire_hex"]), usb_term_policy=True)
+        assert dec.error_offset is None
+        for f in dec.frames:
+            decoded_eths.append(f.eth_bytes)
+    assert len(decoded_eths) == 80, f"P0-1 decoded {len(decoded_eths)} != 80"
+    for idx_f, (got_e, exp_e) in enumerate(zip(decoded_eths, expected_dl_p01)):
+        assert got_e == exp_e, f"P0-1 DL slot wraparound corruption at frame {idx_f}"
+
+    # --- P0-2: 16 x 1460 B DL frames in one batch (24,318 B > 16 KiB) -> auto-split into 2 <=16 KiB TX aggs ---
+    l3s_p02 = []
+    exp_eth_p02 = []
+    for k in range(16):
+        payload = bytes([(0x50 + k + j) & 0xFF for j in range(1460 - 40)])
+        dl_l3 = tcp_packet(rem_ip, 443, WAN_IP, wan_port, payload, ttl=64)
+        l3s_p02.append(dl_l3.hex())
+        exp_eth_p02.append(LAN_MAC_0 + GW_MAC + b"\x08\x00" + expected_dnat(dl_l3, lan_ip, 40000))
+    sc_p02 = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow], "ul_aggregates": [],
+        "dl_batches": [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": l3s_p02}],
+    }
+    res_p02 = run_vp_rndis(vp_bin, elf, sc_p02, run_dir, "p02_16k_split", irq_mode="irq", sim_us=50000.0)
+    assert not res_p02["buf_overflow_err"]
+    assert res_p02["tx_agg_splits"] == 1, f"P0-2 expected 1 auto-split, got {res_p02['tx_agg_splits']}"
+    assert len(res_p02["tx_completions"]) == 2
+    assert res_p02["max_tx_agg_bytes"] <= 16384
+    assert res_p02["tx_completions"][0]["frame_count"] == 10 and res_p02["tx_completions"][0]["total_bytes"] == 15198
+    assert res_p02["tx_completions"][1]["frame_count"] == 6 and res_p02["tx_completions"][1]["total_bytes"] == 9118
+    got_eth_p02 = []
+    for tc in res_p02["tx_completions"]:
+        dec = decode_rndis_rx_aggregate(bytes.fromhex(tc["wire_hex"]), usb_term_policy=True)
+        assert dec.error_offset is None
+        got_eth_p02.extend(f.eth_bytes for f in dec.frames)
+    assert got_eth_p02 == exp_eth_p02, "P0-2 split TX aggregates byte mismatch"
+
+    # --- P0-3: Two packets spaced 12.44 us apart in IRQ+WFI mode with NO tick (tick_us=0) ---
+    for gap_us in (12.44, 12.10, 12.80):
+        dl_p1 = tcp_packet(rem_ip, 443, WAN_IP, wan_port, b"A" * 257, ttl=64)
+        dl_p2 = tcp_packet(rem_ip, 443, WAN_IP, wan_port, b"B" * 257, ttl=64)
+        sc_p03 = {
+            "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+            "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+            "flows": [base_flow], "ul_aggregates": [],
+            "dl_batches": [
+                {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [dl_p1.hex()]},
+                {"batch_id": 1, "arrival_us": 10.0 + gap_us, "first_frame_id": 1, "now_tick": 2, "l3_hex": [dl_p2.hex()]},
+            ],
+        }
+        res_p03 = run_vp_rndis(
+            vp_bin, elf, sc_p03, run_dir, f"p03_wfi_gap_{int(gap_us * 100)}",
+            irq_mode="irq", tick_us=0.0, bg_cycles=0, sim_us=5000.0,
+        )
+        assert res_p03["sim_done"] and res_p03["dl_frames_done"] == 2
+        assert res_p03["span_us"] < 100.0, f"P0-3 lost wakeup: span_us={res_p03['span_us']}"
+
+    # --- P1-1: DL all-PUNT (TX = 0 B) must report dl_l3_mbps == 0.0 ---
+    punt_l3 = tcp_packet(rem_ip, 443, WAN_IP, 55555, b"P" * 257, ttl=64)
+    sc_p11 = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow], "ul_aggregates": [],
+        "dl_batches": [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [punt_l3.hex()] * 8}],
+    }
+    res_p11 = run_vp_rndis(vp_bin, elf, sc_p11, run_dir, "p11_dl_punt_zero", irq_mode="irq", sim_us=20000.0)
+    assert res_p11["dl_l3_bytes"] == 0 and res_p11["dl_wire_bytes"] == 0
+    assert res_p11["dl_l3_mbps"] == 0.0 and res_p11["total_l3_mbps"] == 0.0
+
+    # --- P1-2: UL declared 17 frames, wire has 16 -> MUST return non-zero rc ---
+    ul_p = tcp_packet(lan_ip, 40000, rem_ip, 443, b"U" * 257, ttl=64)
+    agg_16 = pack_rndis_rx_aggregate([eth_frame(ul_p)] * 16)
+    sc_p12 = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow],
+        "ul_aggregates": [{
+            "batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "expected_frames": 17,
+            "now_tick": 1, "wire_hex": agg_16.wire_bytes.hex(),
+        }],
+        "dl_batches": [],
+    }
+    res_p12 = run_vp_rndis(vp_bin, elf, sc_p12, run_dir, "p12_ul_count_mismatch", irq_mode="irq", sim_us=20000.0, allow_fail=True)
+    assert res_p12["_returncode"] != 0 and not res_p12.get("ul_count_ok", True), "P1-2 failed to reject 17 vs 16 UL mismatch"
+
+    print(
+        f"PASS [V0.9.5.1 P0/P1 Guard/{opt}] "
+        f"P0-1(80-frm DL bp={res_p01['dl_backpressure_count']}, peak={res_p01['peak_dl_slots']}) + "
+        f"P0-2(16x1460B split->15198B+9118B) + P0-3(12.44us WFI no-tick) + "
+        f"P1-1(DL punt=0.0 Mbps) + P1-2(17 vs 16 rc={res_p12['_returncode']})!"
+    )
+
+
+def _dynamic_coalesce_events(
+    events: list[tuple[float, int, bytes]],
+    *,
+    max_frames: int = 16,
+    max_bytes: int = 16000,
+    timeout_us: float = 50.0,
+    overhead_per_frame: int = 64,
+    fixed_batch: int = 0,
+) -> tuple[list[tuple[float, list[tuple[int, bytes]]]], float]:
+    """Dynamic batcher (or fixed_batch for T4): coalesce up to max_frames/max_bytes within timeout_us."""
+    batches: list[tuple[float, list[tuple[int, bytes]]]] = []
+    agg_wait_sum = 0.0
+    n = len(events)
+    i = 0
+    while i < n:
+        t0, fid0, pkt0 = events[i]
+        cur = [(fid0, pkt0)]
+        cur_bytes = len(pkt0) + overhead_per_frame
+        cur_ts = [t0]
+        i += 1
+        limit_f = fixed_batch if fixed_batch > 0 else max_frames
+        while i < n and len(cur) < limit_f:
+            ti, fidi, pkti = events[i]
+            nxt_bytes = len(pkti) + overhead_per_frame
+            if cur_bytes + nxt_bytes > max_bytes:
+                break
+            if fixed_batch == 0 and (ti - t0) > timeout_us:
+                break
+            cur.append((fidi, pkti))
+            cur_bytes += nxt_bytes
+            cur_ts.append(ti)
+            i += 1
+        emit_t = cur_ts[-1]
+        for ts in cur_ts:
+            agg_wait_sum += (emit_t - ts)
+        batches.append((emit_t, cur))
+    return batches, agg_wait_sum
+
+
+def build_tier_scenario(
+    tier: str,
+    *,
+    dl_mbps: float,
+    ul_mbps: float,
+    users: int,
+    flows_per_user: int,
+    total_frames: int,
+    timeout_us: float = 50.0,
+    static_rules: int = 16,
+) -> tuple[dict, dict[int, bytes], dict[int, bytes], float]:
+    """Build T1/T1_ack1/T2/T3/T4 graded business scenarios with dynamic batching & byte-level expected maps."""
+    clients = []
+    flows = []
+    total_flows = users * flows_per_user
+    for u in range(users):
+        mac = bytes([0x02, 0x00, 0x00, 0x00, 0x00, 0x10 + u])
+        clients.append({
+            "idx": u,
+            "lan_ip": ip_u32(f"192.168.1.{10 + u}"),
+            "lan_mac": mac.hex(),
+            "client_gen": 1,
+            "flags": 1,
+            "dst_port": 1,
+        })
+    for fidx in range(total_flows):
+        u = fidx // flows_per_user
+        local_f = fidx % flows_per_user
+        flows.append({
+            "idx": fidx,
+            "proto": 1,
+            "client_idx": u,
+            "client_gen": 1,
+            "port_gen": 0,
+            "lan_ip": ip_u32(f"192.168.1.{10 + u}"),
+            "remote_ip": ip_u32(f"198.51.100.{10 + (fidx % 200)}"),
+            "lan_port": 40000 + local_f,
+            "remote_port": 443 + (fidx % 16),
+        })
+
+    if tier in ("T1", "T1_ack1"):
+        ack_ratio = 2 if tier == "T1" else 1
+        dl_lens = []
+        ul_lens = []
+        while len(dl_lens) + len(ul_lens) < total_frames:
+            dl_lens.append(1460)
+            dl_lens.append(1460)
+            ul_lens.append(1460)
+            if ack_ratio == 2:
+                ul_lens.append(40)
+                if (len(ul_lens) % 2) == 0:
+                    dl_lens.append(40)
+            else:
+                ul_lens.append(40)
+                ul_lens.append(40)
+                dl_lens.append(40)
+        n_dl = int(total_frames * len(dl_lens) / (len(dl_lens) + len(ul_lens)))
+        dl_lens = dl_lens[:n_dl]
+        ul_lens = ul_lens[:total_frames - n_dl]
+    elif tier in ("T2", "T3"):
+        mix = [40, 220, 820, 1460, 1460]
+        n_dl = int(total_frames * dl_mbps / (dl_mbps + ul_mbps))
+        n_ul = total_frames - n_dl
+        dl_lens = [mix[i % len(mix)] for i in range(n_dl)]
+        ul_lens = [mix[i % len(mix)] for i in range(n_ul)]
+    else:
+        n_dl = (total_frames * 2) // 3
+        n_ul = total_frames - n_dl
+        dl_lens = [297] * n_dl
+        ul_lens = [297] * n_ul
+
+    ul_events: list[tuple[float, int, bytes]] = []
+    dl_events: list[tuple[float, int, bytes]] = []
+    exp_ul_l3: dict[int, bytes] = {}
+    exp_dl_eth: dict[int, bytes] = {}
+
+    fid = 0
+    t_ul = 10.0
+    for i, plen in enumerate(ul_lens):
+        f = flows[i % total_flows]
+        lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
+        rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
+        payload = bytes([(i + j) & 0xFF for j in range(max(0, plen - 40))])
+        l3 = tcp_packet(lan_ip_s, f["lan_port"], rem_ip_s, f["remote_port"], payload, ttl=64)
+        wport = encode_wan_port(f["idx"], f["port_gen"])
+        exp_ul_l3[fid] = expected_snat(l3, WAN_IP, wport)
+        ul_events.append((t_ul, fid, eth_frame(l3)))
+        t_ul += (plen * 8.0) / ul_mbps
+        fid += 1
+
+    t_dl = 10.0
+    for i, plen in enumerate(dl_lens):
+        f = flows[i % total_flows]
+        lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
+        rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
+        wport = encode_wan_port(f["idx"], f["port_gen"])
+        payload = bytes([(0x80 + i + j) & 0xFF for j in range(max(0, plen - 40))])
+        l3 = tcp_packet(rem_ip_s, f["remote_port"], WAN_IP, wport, payload, ttl=64)
+        exp_l3 = expected_dnat(l3, lan_ip_s, f["lan_port"])
+        cl_mac = bytes.fromhex(clients[f["client_idx"]]["lan_mac"])
+        exp_dl_eth[fid] = cl_mac + GW_MAC + b"\x08\x00" + exp_l3
+        dl_events.append((t_dl, fid, l3))
+        t_dl += (plen * 8.0) / dl_mbps
+        fid += 1
+
+    fixed_b = 16 if tier == "T4" else 0
+    ul_batches, ul_agg_wait = _dynamic_coalesce_events(
+        ul_events, max_frames=16, max_bytes=16000, timeout_us=timeout_us, overhead_per_frame=48, fixed_batch=fixed_b
+    )
+    dl_batches_raw, dl_agg_wait = _dynamic_coalesce_events(
+        dl_events, max_frames=16, max_bytes=16000, timeout_us=timeout_us, overhead_per_frame=64, fixed_batch=fixed_b
+    )
+
+    ul_aggs = []
+    for b, (emit_t, items) in enumerate(ul_batches):
+        wire = pack_rndis_rx_aggregate([eth for _, eth in items])
+        ul_aggs.append({
+            "batch_id": b,
+            "arrival_us": round(emit_t, 3),
+            "first_frame_id": items[0][0],
+            "expected_frames": len(items),
+            "now_tick": 1 + b,
+            "wire_hex": wire.wire_bytes.hex(),
+        })
+
+    dl_batches = []
+    for b, (emit_t, items) in enumerate(dl_batches_raw):
+        dl_batches.append({
+            "batch_id": b,
+            "arrival_us": round(emit_t, 3),
+            "first_frame_id": items[0][0],
+            "now_tick": 1 + b,
+            "l3_hex": [l3.hex() for _, l3 in items],
+        })
+
+    mean_agg_wait_us = (ul_agg_wait + dl_agg_wait) / max(1, total_frames)
+    sc = {
+        "wan_ip": WAN_IP_U32,
+        "dtd_depth": 16,
+        "dtd_us": 3.0,
+        "usb_term_policy": 1,
+        "coalesce_dtd_irq": True,
+        "clients": clients,
+        "static_rules": make_static_rules(static_rules),
+        "flows": flows,
+        "ul_aggregates": ul_aggs,
+        "dl_batches": dl_batches,
+    }
+    return sc, exp_ul_l3, exp_dl_eth, mean_agg_wait_us
+
+
+def run_tiers_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packets: int) -> list[dict]:
+    """V0.9.5.1 Patch 1: Four-tier product & stress benchmark (T1, T1_ack1, T2, T3, T4)."""
+    from rndis_models import decode_rndis_rx_aggregate
+    specs = [
+        ("T1",      220.0, 110.0, 1,  16, 50.0, 1000.0, 2000),
+        ("T1_ack1", 220.0, 110.0, 1,  16, 50.0, 1000.0, 2000),
+        ("T2",      100.0,  75.0, 4,   8, 50.0, 1000.0, 2000),
+        ("T3",       80.0,  50.0, 16,  8, 50.0, 1000.0, 2000),
+        ("T4",      220.0, 110.0, 1,  16,  0.0,    0.0,    0),
+    ]
+    rows = []
+    print(f"\n=== V0.9.5.1 Patch 1 Graded Tiers ({packets} frms, 200 MHz, 16 static rules, IRQ+1ms+1%bg, -{opt}) ===")
+    print(
+        f"{'Tier':8s} {'L3 Mbps':>8s} {'USB MB/s':>8s} {'kpps':>7s} {'Cyc/Frm':>8s} {'Headrm':>7s} "
+        f"{'UL P99':>7s} {'DL P99':>7s} {'SW Hit':>7s} {'DMA1/f':>6s} {'AggW':>6s} {'PeakDL':>6s}"
+    )
+    for tier, dl_m, ul_m, users, fpu, tout, tick_u, bg_c in specs:
+        sc, exp_ul, exp_dl, mean_agg_w = build_tier_scenario(
+            tier, dl_mbps=dl_m, ul_mbps=ul_m, users=users, flows_per_user=fpu,
+            total_frames=packets, timeout_us=tout,
+        )
+        res = run_vp_rndis(
+            vp_bin, elf, sc, run_dir, f"tier_{tier}",
+            irq_mode="irq", tick_us=tick_u, bg_cycles=bg_c, sim_us=300000.0,
+        )
+        dtd_map = res["dtd_l3_hex"]
+        assert len(dtd_map) == len(exp_ul), f"{tier}: UL DTD count {len(dtd_map)} != {len(exp_ul)}"
+        for fid_i, exp_b in exp_ul.items():
+            assert bytes.fromhex(dtd_map[str(fid_i)]) == exp_b, f"{tier}: UL frame {fid_i} mismatch"
+        got_dl_eth = []
+        for tc in res["tx_completions"]:
+            assert tc["total_bytes"] <= 16384, f"{tier}: TX agg overflow {tc['total_bytes']}"
+            dec = decode_rndis_rx_aggregate(bytes.fromhex(tc["wire_hex"]), usb_term_policy=True)
+            assert dec.error_offset is None
+            got_dl_eth.extend(f.eth_bytes for f in dec.frames)
+        exp_dl_list = [exp_dl[k] for k in sorted(exp_dl.keys())]
+        assert got_dl_eth == exp_dl_list, f"{tier}: DL TX byte mismatch"
+
+        kpps = (res["total_frames"] / res["span_us"]) * 1e3
+        pc = res["phase_cycles_per_frame"]
+        row = {
+            "tier": tier,
+            "total_frames": res["total_frames"],
+            "total_l3_mbps": round(res["total_l3_mbps"], 2),
+            "usb_wire_mb_s": round(res["usb_wire_mb_s"], 2),
+            "kpps": round(kpps, 2),
+            "cyc_per_frame": round(pc["total"], 1),
+            "cpu_headroom_pct": round(res["cpu_headroom_pct"], 2),
+            "ul_p99_us": round(res["ul_p99_us"], 1),
+            "ul_p999_us": round(res["ul_p999_us"], 1),
+            "dl_p99_us": round(res["dl_p99_us"], 1),
+            "dl_p999_us": round(res["dl_p999_us"], 1),
+            "sw_cache_hit_pct": round(res["sw_cache_hit_rate_pct"], 1),
+            "dma1_per_frame": round(res["dma1_kicks_per_frame"], 3),
+            "mean_agg_wait_us": round(mean_agg_w, 1),
+            "dma_wait_us": round(res["dma_wait_us"], 1),
+            "peak_ul_owners": res["peak_ul_owners"],
+            "peak_dl_slots": res["peak_dl_slots"],
+            "dl_backpressure": res["dl_backpressure_count"],
+            "max_tx_agg_bytes": res["max_tx_agg_bytes"],
+        }
+        rows.append(row)
+        print(
+            f"{tier:8s} {row['total_l3_mbps']:8.2f} {row['usb_wire_mb_s']:8.2f} {row['kpps']:7.2f} "
+            f"{row['cyc_per_frame']:8.1f} {row['cpu_headroom_pct']:6.1f}% "
+            f"{row['ul_p99_us']:7.1f} {row['dl_p99_us']:7.1f} {row['sw_cache_hit_pct']:6.1f}% "
+            f"{row['dma1_per_frame']:6.3f} {row['mean_agg_wait_us']:6.1f} {row['peak_dl_slots']:6d}"
+        )
+
+    print(f"\nPASS [V0.9.5.1 Tiers/{opt}] All 5 tiers (T1/T1_ack1/T2/T3/T4) byte-verified, <=16 KiB, zero leaks!")
+    (run_dir / "tiers_report.json").write_text(json.dumps(rows, indent=2))
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("golden", "backpressure", "batch_eval", "all"), default="all")
+    parser.add_argument("--mode", choices=("golden", "backpressure", "p0_p1_guard", "tiers", "batch_eval", "all"), default="all")
     parser.add_argument("--opt", choices=("O2", "Os"), default="O2")
     parser.add_argument("--packets", type=int, default=480)
     args = parser.parse_args()
@@ -476,6 +857,10 @@ def main() -> int:
         run_golden_mode(vp_bin, elf, run_dir, args.opt)
     if args.mode in ("backpressure", "all"):
         run_backpressure_mode(vp_bin, elf, run_dir, args.opt)
+    if args.mode in ("p0_p1_guard", "all"):
+        run_p0_p1_guard_mode(vp_bin, elf, run_dir, args.opt)
+    if args.mode in ("tiers", "all"):
+        run_tiers_mode(vp_bin, elf, run_dir, args.opt, args.packets)
     if args.mode in ("batch_eval", "all"):
         run_batch_eval_mode(vp_bin, elf, run_dir, args.opt, args.packets)
     return 0
