@@ -2,6 +2,8 @@
 
 本工程为 **U380 V0.6.3 / V0.9 零硬件 Cache 双轻量 DMA + 软件大象流缓存架构** 的跨平台（**Windows & Linux**）SystemC / TLM-2.0 虚拟原型与真实 RISC-V VP++（N22 `RV32EMAC`）协同验证平台。
 
+V0.9.5 设计参考：[RNDIS 与 AIC SDIO 字节格式、黄金向量](docs/06_RNDIS_SDIO_FORMATS.md) · [uni_netbuf、数据流与验收方案](docs/07_UNI_NETBUF_AND_REPLAY.md)
+
 ## 目录结构
 
 ```text
@@ -13,7 +15,10 @@ u380_vp/
 │   ├── 01_PROJECT_GOALS.md          # 项目目标与冻结指标
 │   ├── 02_ARCHITECTURE.md           # 目录分层、SoC 内存图与双仿真模式架构
 │   ├── 03_KEY_TECH_IMPL.md          # SSOT、2-Choice 溢出链、SW 缓存、VP++ 固件闭环与双平台移植
-│   └── 04_TESTING_AND_REGRESSION.md # 环境搭建、一键回归矩阵与压测命令
+│   ├── 04_TESTING_AND_REGRESSION.md # 环境搭建、一键回归矩阵与压测命令
+│   ├── 05_CALIBRATION_AND_BENCHMARKS.md
+│   ├── 06_RNDIS_SDIO_FORMATS.md     # 收发格式与黄金向量
+│   └── 07_UNI_NETBUF_AND_REPLAY.md  # 缓冲区、回收和双向建模
 ├── include/                         # SSOT 与公共头文件
 │   ├── nat_dataplane_spec_v06_3.h   # V0.6.3 唯一事实源（8,192 流 / 16 终端 / SW 缓存 / 溢出链）
 │   ├── u380_mem_map.hpp             # 统一 32-bit SoC 地址图与编译期 DLM/SRAM 越界断言
