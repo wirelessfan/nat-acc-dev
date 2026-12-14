@@ -302,9 +302,9 @@ def build_330mbps_rndis_scenario(
     coalesce_dtd_irq: bool = True,
 ) -> dict:
     """Build 5G NR RedCap 330 Mbps (UL 110 + DL 220 Mbps) RNDIS aggregate scenario."""
-    # 1:2 UL:DL ratio, total_packets divisible by 3*batch_size
-    ul_total = (total_packets // 3 // batch_size) * batch_size
-    dl_total = ul_total * 2
+    # 1:2 UL:DL ratio with remainder tail batch so exact total_packets are generated
+    ul_total = total_packets // 3
+    dl_total = total_packets - ul_total
     payload_len = pkt_bytes - 40
     assert payload_len >= 0
 
@@ -332,30 +332,40 @@ def build_330mbps_rndis_scenario(
 
     ul_aggs = []
     fid = 0
-    for b in range(ul_total // batch_size):
-        frames = [ul_eth_by_flow[(b * batch_size + k) % flows] for k in range(batch_size)]
+    b = 0
+    for start in range(0, ul_total, batch_size):
+        n_cur = min(batch_size, ul_total - start)
+        frames = [ul_eth_by_flow[(start + k) % flows] for k in range(n_cur)]
         wire = pack_rndis_rx_aggregate(frames, pad_in_msg_len=False, align=4).wire_bytes
+        arrs = [round(10.0 + (start + k) * ul_gap_us, 3) for k in range(n_cur)]
         ul_aggs.append({
             "batch_id": b,
-            "arrival_us": round(10.0 + (b + 1) * batch_size * ul_gap_us, 3),
+            "arrival_us": round(10.0 + (start + n_cur) * ul_gap_us, 3),
             "first_frame_id": fid,
-            "expected_frames": batch_size,
+            "expected_frames": n_cur,
             "now_tick": 1 + b,
+            "frame_arrivals_us": arrs,
             "wire_hex": wire.hex(),
         })
-        fid += batch_size
+        fid += n_cur
+        b += 1
 
     dl_batches = []
-    for b in range(dl_total // batch_size):
-        l3s = [dl_l3_by_flow[(b * batch_size + k) % flows].hex() for k in range(batch_size)]
+    b = 0
+    for start in range(0, dl_total, batch_size):
+        n_cur = min(batch_size, dl_total - start)
+        l3s = [dl_l3_by_flow[(start + k) % flows].hex() for k in range(n_cur)]
+        arrs = [round(10.0 + (start + k) * dl_gap_us, 3) for k in range(n_cur)]
         dl_batches.append({
             "batch_id": b,
-            "arrival_us": round(10.0 + (b + 1) * batch_size * dl_gap_us, 3),
+            "arrival_us": round(10.0 + (start + n_cur) * dl_gap_us, 3),
             "first_frame_id": fid,
             "now_tick": 1 + b,
+            "frame_arrivals_us": arrs,
             "l3_hex": l3s,
         })
-        fid += batch_size
+        fid += n_cur
+        b += 1
 
     return {
         "wan_ip": WAN_IP_U32,
@@ -569,11 +579,80 @@ def run_p0_p1_guard_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str) -> No
     res_p12 = run_vp_rndis(vp_bin, elf, sc_p12, run_dir, "p12_ul_count_mismatch", irq_mode="irq", sim_us=20000.0, allow_fail=True)
     assert res_p12["_returncode"] != 0 and not res_p12.get("ul_count_ok", True), "P1-2 failed to reject 17 vs 16 UL mismatch"
 
+    # --- Patch 2 P1-3a: [17, 15] vs [16, 16] (global sum equal=32, per-owner wrong) -> MUST fail ---
+    sc_p13a = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow],
+        "ul_aggregates": [
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "expected_frames": 17, "now_tick": 1, "wire_hex": agg_16.wire_bytes.hex()},
+            {"batch_id": 1, "arrival_us": 60.0, "first_frame_id": 16, "expected_frames": 15, "now_tick": 2, "wire_hex": agg_16.wire_bytes.hex()},
+        ],
+        "dl_batches": [],
+    }
+    res_p13a = run_vp_rndis(vp_bin, elf, sc_p13a, run_dir, "p13a_ul_17_15_mismatch", irq_mode="irq", sim_us=20000.0, allow_fail=True)
+    assert res_p13a["_returncode"] != 0 and not res_p13a.get("ul_count_ok", True), "P1-3a failed to reject [17,15] vs [16,16]"
+
+    # --- Patch 2 P1-3b: [0, 0] vs [16, 16] (zero expected bypass) -> MUST fail ---
+    sc_p13b = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow],
+        "ul_aggregates": [
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "expected_frames": 0, "now_tick": 1, "wire_hex": agg_16.wire_bytes.hex()},
+            {"batch_id": 1, "arrival_us": 60.0, "first_frame_id": 16, "expected_frames": 0, "now_tick": 2, "wire_hex": agg_16.wire_bytes.hex()},
+        ],
+        "dl_batches": [],
+    }
+    res_p13b = run_vp_rndis(vp_bin, elf, sc_p13b, run_dir, "p13b_ul_0_0_mismatch", irq_mode="irq", sim_us=20000.0, allow_fail=True)
+    assert res_p13b["_returncode"] != 0 and not res_p13b.get("ul_count_ok", True), "P1-3b failed to reject [0,0] vs [16,16]"
+
+    # --- Patch 2 P0-1a & P0-1b: DL middle-frame DMA2 AXI_ERR (hdr mode=1 & payload mode=2) -> clean 715 B 2-frame agg ---
+    dl_3f = [tcp_packet(rem_ip, 443, WAN_IP, wan_port, bytes([(0x30 + k + j) & 0xFF for j in range(257)]), ttl=64) for k in range(3)]
+    exp_3f_eth = [LAN_MAC_0 + GW_MAC + b"\x08\x00" + expected_dnat(p, lan_ip, 40000) for p in dl_3f]
+    for mode_id, mtag in ((1, "hdr"), (2, "pay")):
+        sc_dl_err = {
+            "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+            "inject_dma2_err_frame": 1, "inject_dma2_err_mode": mode_id,
+            "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+            "flows": [base_flow], "ul_aggregates": [],
+            "dl_batches": [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [p.hex() for p in dl_3f]}],
+        }
+        res_de = run_vp_rndis(vp_bin, elf, sc_dl_err, run_dir, f"p01_dl_dma2_{mtag}", irq_mode="irq", sim_us=20000.0)
+        assert res_de["fw_counters"]["dma_err_count"] == 1
+        assert len(res_de["tx_completions"]) == 1
+        tc = res_de["tx_completions"][0]
+        assert tc["frame_count"] == 2 and tc["total_bytes"] == 715, f"P0-1 {mtag}: got {tc['frame_count']} frms / {tc['total_bytes']} B (expected 2 / 715 B)"
+        dec = decode_rndis_rx_aggregate(bytes.fromhex(tc["wire_hex"]), usb_term_policy=True)
+        assert dec.error_offset is None and len(dec.frames) == 2
+        assert [f.eth_bytes for f in dec.frames] == [exp_3f_eth[0], exp_3f_eth[2]], f"P0-1 {mtag}: decoded frames mismatch"
+        assert res_de["dl_l3_bytes"] == 297 * 2
+
+    # --- Patch 2 P0-1c: DL 512 B USB-term 1 B write DMA2 AXI_ERR (mode=3) -> abort publishing corrupt 512 B agg ---
+    dl_512 = tcp_packet(rem_ip, 443, WAN_IP, wan_port, b"Z" * 414, ttl=64)  # 454 B L3 -> 44+14+454 = 512 B
+    sc_term_err = {
+        "wan_ip": WAN_IP_U32, "dtd_depth": 4, "dtd_us": 3.0, "usb_term_policy": 1,
+        "inject_dma2_err_frame": 0, "inject_dma2_err_mode": 3,
+        "coalesce_dtd_irq": True, "clients": base_clients, "static_rules": [],
+        "flows": [base_flow], "ul_aggregates": [],
+        "dl_batches": [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 0, "now_tick": 1, "l3_hex": [dl_512.hex()]}],
+    }
+    res_te = run_vp_rndis(vp_bin, elf, sc_term_err, run_dir, "p01_dl_usb_term_err", irq_mode="irq", sim_us=20000.0)
+    assert res_te["fw_counters"]["dma_err_count"] == 1
+    assert res_te["fw_counters"]["tx_aborts"] == 1
+    assert len(res_te["tx_completions"]) == 0, "P0-1c must abort publishing corrupt 512 B aggregate"
+    assert res_te["dl_l3_bytes"] == 0 and res_te["dl_fwd_frames"] == 0 and res_te["dl_l3_mbps"] == 0.0
+
+    # --- Patch 2 P1-2: First-frame timer causality unit check ([0, 20, 100] @ 50 us -> emit at 50 us & 150 us) ---
+    _tb, _tw = _dynamic_coalesce_events([(0.0, 0, b"a" * 100), (20.0, 1, b"b" * 100), (100.0, 2, b"c" * 100)], timeout_us=50.0)
+    assert len(_tb) == 2 and abs(_tb[0][0] - 50.0) < 1e-6 and abs(_tb[1][0] - 150.0) < 1e-6, f"P1-2 timer failed: {_tb}"
+    assert abs(_tw - 130.0) < 1e-6, f"P1-2 agg_wait expected 130.0 us, got {_tw}"
+
     print(
         f"PASS [V0.9.5.1 P0/P1 Guard/{opt}] "
-        f"P0-1(80-frm DL bp={res_p01['dl_backpressure_count']}, peak={res_p01['peak_dl_slots']}) + "
+        f"P0-1(80-frm bp + DL DMA2 hdr/pay->715B + 512B USB-term abort) + "
         f"P0-2(16x1460B split->15198B+9118B) + P0-3(12.44us WFI no-tick) + "
-        f"P1-1(DL punt=0.0 Mbps) + P1-2(17 vs 16 rc={res_p12['_returncode']})!"
+        f"P1-1(DL punt=0.0) + P1-2(timer=50/150us) + P1-3(17/16, 17+15/16+16, 0+0/16+16 rejected)!"
     )
 
 
@@ -585,33 +664,47 @@ def _dynamic_coalesce_events(
     timeout_us: float = 50.0,
     overhead_per_frame: int = 64,
     fixed_batch: int = 0,
-) -> tuple[list[tuple[float, list[tuple[int, bytes]]]], float]:
-    """Dynamic batcher (or fixed_batch for T4): coalesce up to max_frames/max_bytes within timeout_us."""
-    batches: list[tuple[float, list[tuple[int, bytes]]]] = []
+) -> tuple[list[tuple[float, list[tuple[float, int, bytes]]]], float]:
+    """Causal first-frame timer batcher (or fixed_batch for T4).
+
+    - Full by max_frames -> emit immediately at cur_ts[-1].
+    - Overflow by max_bytes within timeout -> emit immediately at triggering packet's arrival ti.
+    - Closed by timeout_us (next packet > t0 + timeout_us, or end of stream with timeout_us > 0)
+      -> emit at t0 + timeout_us (no lookahead).
+    """
+    batches: list[tuple[float, list[tuple[float, int, bytes]]]] = []
     agg_wait_sum = 0.0
     n = len(events)
     i = 0
     while i < n:
         t0, fid0, pkt0 = events[i]
-        cur = [(fid0, pkt0)]
+        cur = [(t0, fid0, pkt0)]
         cur_bytes = len(pkt0) + overhead_per_frame
-        cur_ts = [t0]
         i += 1
         limit_f = fixed_batch if fixed_batch > 0 else max_frames
+        emit_t = t0
+        closed_early = False
         while i < n and len(cur) < limit_f:
             ti, fidi, pkti = events[i]
+            if fixed_batch == 0 and (ti - t0) > timeout_us:
+                emit_t = t0 + timeout_us
+                closed_early = True
+                break
             nxt_bytes = len(pkti) + overhead_per_frame
             if cur_bytes + nxt_bytes > max_bytes:
+                emit_t = ti
+                closed_early = True
                 break
-            if fixed_batch == 0 and (ti - t0) > timeout_us:
-                break
-            cur.append((fidi, pkti))
+            cur.append((ti, fidi, pkti))
             cur_bytes += nxt_bytes
-            cur_ts.append(ti)
             i += 1
-        emit_t = cur_ts[-1]
-        for ts in cur_ts:
-            agg_wait_sum += (emit_t - ts)
+        if not closed_early:
+            if fixed_batch > 0 or len(cur) >= limit_f or timeout_us <= 0.0:
+                emit_t = cur[-1][0]
+            else:
+                emit_t = t0 + timeout_us
+        for ts, _, _ in cur:
+            agg_wait_sum += max(0.0, emit_t - ts)
         batches.append((emit_t, cur))
     return batches, agg_wait_sum
 
@@ -656,28 +749,39 @@ def build_tier_scenario(
             "remote_port": 443 + (fidx % 16),
         })
 
-    if tier in ("T1", "T1_ack1"):
-        ack_ratio = 2 if tier == "T1" else 1
-        dl_lens = []
-        ul_lens = []
-        while len(dl_lens) + len(ul_lens) < total_frames:
-            dl_lens.append(1460)
-            dl_lens.append(1460)
-            ul_lens.append(1460)
-            if ack_ratio == 2:
-                ul_lens.append(40)
-                if (len(ul_lens) % 2) == 0:
-                    dl_lens.append(40)
+    def _interleave_data_ack(n_data: int, n_ack: int) -> list[int]:
+        out: list[int] = []
+        tot = n_data + n_ack
+        if tot == 0:
+            return out
+        d_emitted = 0
+        a_emitted = 0
+        for step in range(1, tot + 1):
+            if a_emitted < n_ack and (d_emitted >= n_data or (a_emitted + 1) * tot <= step * n_ack):
+                out.append(40)
+                a_emitted += 1
             else:
-                ul_lens.append(40)
-                ul_lens.append(40)
-                dl_lens.append(40)
-        n_dl = int(total_frames * len(dl_lens) / (len(dl_lens) + len(ul_lens)))
-        dl_lens = dl_lens[:n_dl]
-        ul_lens = ul_lens[:total_frames - n_dl]
+                out.append(1460)
+                d_emitted += 1
+        return out
+
+    if tier in ("T1", "T1_ack1"):
+        ack_every = 2 if tier == "T1" else 1
+        # Solve exact DL:UL data-packet ratio so DL_bytes/UL_bytes == dl_mbps/ul_mbps (common time window)
+        rate_ratio = dl_mbps / ul_mbps
+        ack_term = 40.0 / ack_every
+        data_ratio = (rate_ratio * 1460.0 - ack_term) / (1460.0 - rate_ratio * ack_term)
+        # total_frames = (1 + 1/ack_every) * (n_dl_data + n_ul_data)
+        total_data = int(round(total_frames / (1.0 + 1.0 / ack_every)))
+        n_ul_data = max(ack_every, int(round(total_data / (1.0 + data_ratio) / ack_every)) * ack_every)
+        n_dl_data = max(ack_every, int(round((total_data - n_ul_data) / ack_every)) * ack_every)
+        n_ul_ack = n_dl_data // ack_every
+        n_dl_ack = n_ul_data // ack_every
+        dl_lens = _interleave_data_ack(n_dl_data, n_dl_ack)
+        ul_lens = _interleave_data_ack(n_ul_data, n_ul_ack)
     elif tier in ("T2", "T3"):
         mix = [40, 220, 820, 1460, 1460]
-        n_dl = int(total_frames * dl_mbps / (dl_mbps + ul_mbps))
+        n_dl = int(round(total_frames * dl_mbps / (dl_mbps + ul_mbps)))
         n_ul = total_frames - n_dl
         dl_lens = [mix[i % len(mix)] for i in range(n_dl)]
         ul_lens = [mix[i % len(mix)] for i in range(n_ul)]
@@ -686,6 +790,10 @@ def build_tier_scenario(
         n_ul = total_frames - n_dl
         dl_lens = [297] * n_dl
         ul_lens = [297] * n_ul
+
+    # Independent per-flow TCP seq/ack state
+    flow_ul_seq = [100000 + fidx * 10000 for fidx in range(total_flows)]
+    flow_dl_seq = [500000 + fidx * 10000 for fidx in range(total_flows)]
 
     ul_events: list[tuple[float, int, bytes]] = []
     dl_events: list[tuple[float, int, bytes]] = []
@@ -696,11 +804,17 @@ def build_tier_scenario(
     t_ul = 10.0
     for i, plen in enumerate(ul_lens):
         f = flows[i % total_flows]
+        fidx = f["idx"]
         lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
         rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
-        payload = bytes([(i + j) & 0xFF for j in range(max(0, plen - 40))])
-        l3 = tcp_packet(lan_ip_s, f["lan_port"], rem_ip_s, f["remote_port"], payload, ttl=64)
-        wport = encode_wan_port(f["idx"], f["port_gen"])
+        pay_len = max(0, plen - 40)
+        payload = bytes([(i + j) & 0xFF for j in range(pay_len)])
+        l3 = tcp_packet(
+            lan_ip_s, f["lan_port"], rem_ip_s, f["remote_port"], payload, ttl=64,
+            seq=flow_ul_seq[fidx], ack=flow_dl_seq[fidx],
+        )
+        flow_ul_seq[fidx] = (flow_ul_seq[fidx] + pay_len) & 0xFFFFFFFF
+        wport = encode_wan_port(fidx, f["port_gen"])
         exp_ul_l3[fid] = expected_snat(l3, WAN_IP, wport)
         ul_events.append((t_ul, fid, eth_frame(l3)))
         t_ul += (plen * 8.0) / ul_mbps
@@ -709,11 +823,17 @@ def build_tier_scenario(
     t_dl = 10.0
     for i, plen in enumerate(dl_lens):
         f = flows[i % total_flows]
+        fidx = f["idx"]
         lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
         rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
-        wport = encode_wan_port(f["idx"], f["port_gen"])
-        payload = bytes([(0x80 + i + j) & 0xFF for j in range(max(0, plen - 40))])
-        l3 = tcp_packet(rem_ip_s, f["remote_port"], WAN_IP, wport, payload, ttl=64)
+        wport = encode_wan_port(fidx, f["port_gen"])
+        pay_len = max(0, plen - 40)
+        payload = bytes([(0x80 + i + j) & 0xFF for j in range(pay_len)])
+        l3 = tcp_packet(
+            rem_ip_s, f["remote_port"], WAN_IP, wport, payload, ttl=64,
+            seq=flow_dl_seq[fidx], ack=flow_ul_seq[fidx],
+        )
+        flow_dl_seq[fidx] = (flow_dl_seq[fidx] + pay_len) & 0xFFFFFFFF
         exp_l3 = expected_dnat(l3, lan_ip_s, f["lan_port"])
         cl_mac = bytes.fromhex(clients[f["client_idx"]]["lan_mac"])
         exp_dl_eth[fid] = cl_mac + GW_MAC + b"\x08\x00" + exp_l3
@@ -731,13 +851,14 @@ def build_tier_scenario(
 
     ul_aggs = []
     for b, (emit_t, items) in enumerate(ul_batches):
-        wire = pack_rndis_rx_aggregate([eth for _, eth in items])
+        wire = pack_rndis_rx_aggregate([eth for _, _, eth in items])
         ul_aggs.append({
             "batch_id": b,
             "arrival_us": round(emit_t, 3),
-            "first_frame_id": items[0][0],
+            "first_frame_id": items[0][1],
             "expected_frames": len(items),
             "now_tick": 1 + b,
+            "frame_arrivals_us": [round(ts, 3) for ts, _, _ in items],
             "wire_hex": wire.wire_bytes.hex(),
         })
 
@@ -746,9 +867,10 @@ def build_tier_scenario(
         dl_batches.append({
             "batch_id": b,
             "arrival_us": round(emit_t, 3),
-            "first_frame_id": items[0][0],
+            "first_frame_id": items[0][1],
             "now_tick": 1 + b,
-            "l3_hex": [l3.hex() for _, l3 in items],
+            "frame_arrivals_us": [round(ts, 3) for ts, _, _ in items],
+            "l3_hex": [l3.hex() for _, _, l3 in items],
         })
 
     mean_agg_wait_us = (ul_agg_wait + dl_agg_wait) / max(1, total_frames)
@@ -778,10 +900,10 @@ def run_tiers_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packets: in
         ("T4",      220.0, 110.0, 1,  16,  0.0,    0.0,    0),
     ]
     rows = []
-    print(f"\n=== V0.9.5.1 Patch 1 Graded Tiers ({packets} frms, 200 MHz, 16 static rules, IRQ+1ms+1%bg, -{opt}) ===")
+    print(f"\n=== V0.9.5.1 Patch 2 Graded Tiers ({packets} frms, 200 MHz, 16 static rules, IRQ+1ms+1%bg, -{opt}) ===")
     print(
-        f"{'Tier':8s} {'L3 Mbps':>8s} {'USB MB/s':>8s} {'kpps':>7s} {'Cyc/Frm':>8s} {'Headrm':>7s} "
-        f"{'UL P99':>7s} {'DL P99':>7s} {'SW Hit':>7s} {'DMA1/f':>6s} {'AggW':>6s} {'PeakDL':>6s}"
+        f"{'Tier':8s} {'DL/UL Mbps':>13s} {'USB MB/s':>8s} {'kpps':>7s} {'Cyc/Frm':>8s} {'Headrm':>7s} "
+        f"{'UL E2E':>7s} {'DL E2E':>7s} {'AggW':>6s} {'SW Hit':>7s} {'DMA1/f':>6s}"
     )
     for tier, dl_m, ul_m, users, fpu, tout, tick_u, bg_c in specs:
         sc, exp_ul, exp_dl, mean_agg_w = build_tier_scenario(
@@ -810,18 +932,23 @@ def run_tiers_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packets: in
         row = {
             "tier": tier,
             "total_frames": res["total_frames"],
+            "dl_l3_mbps": round(res["dl_l3_mbps"], 2),
+            "ul_l3_mbps": round(res["ul_l3_mbps"], 2),
             "total_l3_mbps": round(res["total_l3_mbps"], 2),
             "usb_wire_mb_s": round(res["usb_wire_mb_s"], 2),
             "kpps": round(kpps, 2),
             "cyc_per_frame": round(pc["total"], 1),
             "cpu_headroom_pct": round(res["cpu_headroom_pct"], 2),
             "ul_p99_us": round(res["ul_p99_us"], 1),
-            "ul_p999_us": round(res["ul_p999_us"], 1),
             "dl_p99_us": round(res["dl_p99_us"], 1),
-            "dl_p999_us": round(res["dl_p999_us"], 1),
+            "ul_e2e_p99_us": round(res["ul_e2e_p99_us"], 1),
+            "ul_e2e_p999_us": round(res["ul_e2e_p999_us"], 1),
+            "dl_e2e_p99_us": round(res["dl_e2e_p99_us"], 1),
+            "dl_e2e_p999_us": round(res["dl_e2e_p999_us"], 1),
             "sw_cache_hit_pct": round(res["sw_cache_hit_rate_pct"], 1),
             "dma1_per_frame": round(res["dma1_kicks_per_frame"], 3),
-            "mean_agg_wait_us": round(mean_agg_w, 1),
+            "mean_agg_wait_us": round(res["mean_agg_wait_us"], 1),
+            "p99_agg_wait_us": round(res["p99_agg_wait_us"], 1),
             "dma_wait_us": round(res["dma_wait_us"], 1),
             "peak_ul_owners": res["peak_ul_owners"],
             "peak_dl_slots": res["peak_dl_slots"],
@@ -829,11 +956,12 @@ def run_tiers_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packets: in
             "max_tx_agg_bytes": res["max_tx_agg_bytes"],
         }
         rows.append(row)
+        dl_ul_s = f"{row['dl_l3_mbps']:.1f}/{row['ul_l3_mbps']:.1f}"
         print(
-            f"{tier:8s} {row['total_l3_mbps']:8.2f} {row['usb_wire_mb_s']:8.2f} {row['kpps']:7.2f} "
+            f"{tier:8s} {dl_ul_s:>13s} {row['usb_wire_mb_s']:8.2f} {row['kpps']:7.2f} "
             f"{row['cyc_per_frame']:8.1f} {row['cpu_headroom_pct']:6.1f}% "
-            f"{row['ul_p99_us']:7.1f} {row['dl_p99_us']:7.1f} {row['sw_cache_hit_pct']:6.1f}% "
-            f"{row['dma1_per_frame']:6.3f} {row['mean_agg_wait_us']:6.1f} {row['peak_dl_slots']:6d}"
+            f"{row['ul_e2e_p99_us']:7.1f} {row['dl_e2e_p99_us']:7.1f} {row['mean_agg_wait_us']:6.1f} "
+            f"{row['sw_cache_hit_pct']:6.1f}% {row['dma1_per_frame']:6.3f}"
         )
 
     print(f"\nPASS [V0.9.5.1 Tiers/{opt}] All 5 tiers (T1/T1_ack1/T2/T3/T4) byte-verified, <=16 KiB, zero leaks!")

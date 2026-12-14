@@ -228,6 +228,8 @@ typedef struct {
     volatile uint32_t fw_dl_frames_consumed;  /* 0x94: DL input slots retired by FW */
     volatile uint32_t fw_tx_agg_splits;       /* 0x98: DL TX 16 KiB auto-splits */
     volatile uint32_t fw_dma_err_stage;       /* 0x9C: DMA2 error stage bitmask */
+    volatile uint32_t inject_dma2_err_mode;   /* 0xA0: 0=UL, 1=DL hdr, 2=DL payload, 3=DL usb_term */
+    volatile uint32_t fw_tx_aborts;           /* 0xA4: DL TX aggregates aborted on USB-term DMA2 err */
 
     volatile uint16_t            dl_slot_lens[RND1_DL_SLOT_COUNT];
     volatile uni_agg_owner_t     owners[RND1_AGG_OWNER_COUNT];

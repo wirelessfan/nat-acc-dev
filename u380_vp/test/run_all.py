@@ -103,13 +103,13 @@ def main() -> int:
     run_step("13/14 V0.9.4 N22 Real-Board vs. VP++ Calibration Suite (-Os)",
              [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "Os", "--emit-board-elf"])
 
-    run_step("14/14 V0.9.5.1 Patch 1 RNDIS Golden, Backpressure, P0/P1 Guards, T1-T4 Tiers & Batch/IRQ (-O2)",
+    run_step("14/14 V0.9.5.1 Patch 2 RNDIS Golden, Backpressure, P0/P1 Guards, T1-T4 Tiers & Batch/IRQ (-O2)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "all", "--opt", "O2", "--packets", "480"])
-    run_step("14/14 V0.9.5.1 Patch 1 RNDIS Golden, P0/P1 Guards & T1-T4 Tiers (-Os check)",
+    run_step("14/14 V0.9.5.1 Patch 2 RNDIS Golden, P0/P1 Guards & T1-T4 Tiers (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "golden", "--opt", "Os"])
-    run_step("14/14 V0.9.5.1 Patch 1 RNDIS P0/P1 Guards (-Os check)",
+    run_step("14/14 V0.9.5.1 Patch 2 RNDIS P0/P1 Guards (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "p0_p1_guard", "--opt", "Os"])
-    run_step("14/14 V0.9.5.1 Patch 1 RNDIS T1-T4 Graded Tiers (-Os check)",
+    run_step("14/14 V0.9.5.1 Patch 2 RNDIS T1-T4 Graded Tiers (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "tiers", "--opt", "Os", "--packets", "480"])
 
     print("\nALL 14 REGRESSION SUITES PASSED!")

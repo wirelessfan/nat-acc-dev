@@ -656,14 +656,20 @@ static void finalize_dl_tx_agg(n22_rndis_ctrl_t *ctrl, uint32_t req_id, uint32_t
     uint32_t usb_term = 0U;
     if (ctrl->usb_term_policy && (tx_off & 511U) == 0U) {
         set_phase(RND1_PHASE_DMA);
-        if (dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, 1U, 0U) != 0) {
+        uint32_t term_dst = (ctrl->inject_dma2_err_mode == 3U && req_id == ctrl->inject_dma2_err_frame)
+                                ? 0x90000000U
+                                : (tx_base + tx_off);
+        if (dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, term_dst, 1U, 0U) != 0) {
+            /* Abort publishing corrupt 512 B aggregate missing mandatory 1 B USB termination */
             ctrl->fw_dma_err_count++;
             ctrl->fw_dma_err_stage |= 4U;
-        } else {
-            tx_off += 1U;
-            usb_term = 1U;
-            sg_segs += 1U;
+            ctrl->fw_tx_aborts++;
+            (*tx_req_cursor)++;
+            return;
         }
+        tx_off += 1U;
+        usb_term = 1U;
+        sg_segs += 1U;
     }
     set_phase(RND1_PHASE_SCHED);
     ctrl->fw_dl_tx_batches++;
@@ -673,7 +679,7 @@ static void finalize_dl_tx_agg(n22_rndis_ctrl_t *ctrl, uint32_t req_id, uint32_t
     (*tx_req_cursor)++;
 }
 
-/* Process one DL batch into one or more <=16 KiB RNDIS TX SG aggregates */
+/* Process one DL batch into one or more <=16 KiB RNDIS TX SG aggregates (transactional per-frame commit) */
 static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache,
                              n22_static_cache_t *sc, uint32_t *tx_slot_cursor,
                              uint32_t *tx_req_cursor) {
@@ -766,48 +772,18 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
             prev_hdr_ddr = 0U;
             prev_base_m  = 0U;
             prev_pad     = 0U;
+            pad_before   = 0U;
             set_phase(RND1_PHASE_ENCAP);
         }
 
-        /* Commit inter-frame 8 B alignment pad into previous frame's MessageLength */
-        if (prev_hdr_ddr != 0U && prev_pad > 0U) {
-            wr_le32(rx_scratch, prev_base_m + prev_pad);
-            set_phase(RND1_PHASE_DMA);
-            int pad_err = dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx);
-            if (pad_err != 0) {
-                ctrl->fw_dma_err_count++;
-                ctrl->fw_dma_err_stage |= 1U;
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
-                set_phase(RND1_PHASE_SCHED);
-                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
-                continue;
-            }
-            pad_err = dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, prev_pad, client_idx);
-            if (pad_err != 0) {
-                /* Best-effort revert MessageLength on pad write failure */
-                wr_le32(rx_scratch, prev_base_m);
-                (void)dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx);
-                ctrl->fw_dma_err_count++;
-                ctrl->fw_dma_err_stage |= 2U;
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
-                set_phase(RND1_PHASE_SCHED);
-                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
-                continue;
-            }
-            tx_off += prev_pad;
-            total_pad += prev_pad;
-            sg_segs += 1U;
-            set_phase(RND1_PHASE_ENCAP);
-        }
+        /* 4. Assemble 44 B RNDIS TX header + 14 B Ethernet II (L3 already in-place at +58) */
+        uint32_t aligned     = align8(base_m);
+        uint32_t cur_pad     = aligned - base_m;
+        uint32_t cur_hdr_ddr = tx_base + tx_off + pad_before;
 
-        uint32_t aligned = align8(base_m);
-        uint32_t cur_pad = aligned - base_m;
-        uint32_t cur_hdr_ddr = tx_base + tx_off;
-
-        /* 44 B RNDIS_PACKET_MSG header (11 word stores, 4 B aligned in DLM) */
         u32_alias_t *hdr32 = (u32_alias_t *)tx_scratch;
         hdr32[0]  = 1U;       /* MessageType = RNDIS_PACKET_MSG */
-        hdr32[1]  = base_m;   /* MessageLength (updated if next frame follows) */
+        hdr32[1]  = base_m;   /* MessageLength (updated atomically only if next frame commits) */
         hdr32[2]  = 36U;      /* DataOffset = 36 -> E = C + 44 */
         hdr32[3]  = eth_len;  /* DataLength = L */
         hdr32[4]  = 0U;
@@ -818,7 +794,6 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
         hdr32[9]  = 0U;
         hdr32[10] = 0U;
 
-        /* 14 B Ethernet II header from client table */
         const nat_client_entry_t *cl = &clients[client_idx & 0x0FU];
         tx_scratch[44U] = cl->lan_mac[0]; tx_scratch[45U] = cl->lan_mac[1];
         tx_scratch[46U] = cl->lan_mac[2]; tx_scratch[47U] = cl->lan_mac[3];
@@ -829,17 +804,24 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
         tx_scratch[56U] = 0x08U;
         tx_scratch[57U] = 0x00U;
 
-        /* 4. DMA2 SG write: header segment + payload tail segment */
+        /* 5. Transactional DMA2 SG write: write current frame FIRST (before mutating prev_hdr_ddr) */
         set_phase(RND1_PHASE_DMA);
         uint32_t seg1_len = 58U + hdr_fetch;
-        int derr = dma2_xfer(RND1_DLM_TX_SCRATCH_ADDR, cur_hdr_ddr, seg1_len, client_idx);
-        sg_segs += 1U;
+        uint32_t hdr_dst  = (fid == ctrl->inject_dma2_err_frame && ctrl->inject_dma2_err_mode == 1U)
+                                ? 0x90000000U
+                                : cur_hdr_ddr;
+        uint32_t segs_added = 1U;
+        int derr = dma2_xfer(RND1_DLM_TX_SCRATCH_ADDR, hdr_dst, seg1_len, client_idx);
         if (derr == 0 && l3_len > hdr_fetch) {
-            derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
-            sg_segs += 1U;
+            uint32_t pay_dst = (fid == ctrl->inject_dma2_err_frame && ctrl->inject_dma2_err_mode == 2U)
+                                   ? 0x90000000U
+                                   : (cur_hdr_ddr + seg1_len);
+            derr = dma2_xfer(dl_ddr + hdr_fetch, pay_dst, l3_len - hdr_fetch, client_idx);
+            segs_added += 1U;
         }
         ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
         if (derr != 0) {
+            /* Zero prior state mutated -> prev_hdr_ddr/tx_off remain 100% clean for next frame */
             ctrl->fw_dma_err_count++;
             ctrl->fw_dma_err_stage |= 32U;
             set_phase(RND1_PHASE_SCHED);
@@ -847,10 +829,33 @@ static void process_dl_batch(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *ca
             continue;
         }
 
+        /* 6. Atomic commit of inter-frame 8 B alignment pad + previous frame MessageLength */
+        if (prev_hdr_ddr != 0U && pad_before > 0U) {
+            if (dma2_xfer(RND1_DLM_ZERO_PAD_ADDR, tx_base + tx_off, pad_before, client_idx) != 0) {
+                ctrl->fw_dma_err_count++;
+                ctrl->fw_dma_err_stage |= 2U;
+                set_phase(RND1_PHASE_SCHED);
+                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
+                continue;
+            }
+            wr_le32(rx_scratch, prev_base_m + pad_before);
+            if (dma2_xfer(RND1_DLM_RX_SCRATCH_ADDR, prev_hdr_ddr + 4U, 4U, client_idx) != 0) {
+                ctrl->fw_dma_err_count++;
+                ctrl->fw_dma_err_stage |= 1U;
+                set_phase(RND1_PHASE_SCHED);
+                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, RND1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU);
+                continue;
+            }
+            total_pad  += pad_before;
+            segs_added += 1U;
+        }
+
+        /* All DMA2 operations succeeded: commit frame into TX aggregate state */
+        tx_off       = (cur_hdr_ddr - tx_base) + base_m;
+        sg_segs     += segs_added;
         prev_hdr_ddr = cur_hdr_ddr;
         prev_base_m  = base_m;
         prev_pad     = cur_pad;
-        tx_off      += base_m;
         fwd_cnt     += 1U;
 
         set_phase(RND1_PHASE_SCHED);
@@ -1118,7 +1123,7 @@ static void step_ul_aggregate(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *c
 
     uint32_t hdr_copy = (ip_tot_len < l3_in_scratch) ? ip_tot_len : l3_in_scratch;
     uint32_t src_hdr_dlm = (uint32_t)(uintptr_t)l3_ptr;
-    uint32_t dst_for_dma = (fid == ctrl->inject_dma2_err_frame) ? 0x90000000U : dst_ddr;
+    uint32_t dst_for_dma = (fid == ctrl->inject_dma2_err_frame && ctrl->inject_dma2_err_mode == 0U) ? 0x90000000U : dst_ddr;
 
     int derr = dma2_xfer(src_hdr_dlm, dst_for_dma, hdr_copy, client_idx);
     if (derr == 0 && ip_tot_len > hdr_copy) {

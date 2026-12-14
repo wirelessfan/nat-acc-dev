@@ -100,3 +100,7 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
   - **V0.9.5.1 Patch 1 专项守卫与四级业务模型（`-O2` & `-Os`）**：
     - `p0_p1_guard`：复现并守卫全部 3 项 P0（80 帧同时到达 DL 64 槽信用反压零串包、16×1460 B 单批超 16 KiB 自动拆分为 15,198 B + 9,118 B 两批、12.44 µs 无 Tick `IRQ+WFI` 零丢唤醒）与 P1（DL 全 PUNT 吞吐严格报 `0.0 Mbps`、UL 声明 17 帧实收 16 帧返回非零失败码、全路径 DMA2 返回值检查、复用 `compile_firmware()` 统一裸机 `-mno-save-restore` 编译参数）。
     - `tiers`：四级产品与压力基线（T1 满速、T1 每包 ACK、T2 4 用户 32 流、T3 16 用户 128 流、T4 297 B 极限包率压力），动态合批（最大 16 帧 / 16 KiB / 50 µs 超时）并逐帧字节校验，输出实际转发 L3 goodput、USB MB/s、UL/DL P99/P99.9 延迟、SW Cache 命中率、DMA1/帧、峰值槽位与反压次数。
+  - **V0.9.5.1 Patch 2 事务提交、延迟归因与逐 Owner 校验加固（`-O2` & `-Os`）**：
+    - **P0-1 DL DMA2 事务式逐帧提交**：`process_dl_batch()` 改为先写入当前帧头部与载荷，成功后再补写帧间 pad 并原子更新前一帧 `MessageLength`，任一步 DMA2 失败均不污染前序帧；`finalize_dl_tx_agg()` 在 512 B 整倍数的 1 B USB 终止字节写入失败时直接中止发布并递增 `fw_tx_aborts`，且宿主 `dl_l3_bytes` 严格绑定实际发布的 `tx_comp`（`p0_p1_guard` 覆盖 3 帧中段头/载荷故障注入还原干净 715 B 2 帧聚合，以及 512 B USB-term 故障零发布校验）。
+    - **P1-1 / P1-2 业务流量与首帧超时合批**：T1/T1_ack1 改为精确反向 ACK 配比、独立逐流 TCP `seq`/`ack` 与共同时间窗（命中 DL 220 + UL 110 Mbps）；动态合批改为无前瞻首帧定时器模型（`[0, 20, 100]` @ `50 µs` 严格在 `50 µs` / `150 µs` 触发），并透传逐帧原始到达时间 `frame_arrivals_us` 同步上报 `mean_agg_wait_us` 与真实端到端 `ul_e2e_p99_us` / `dl_e2e_p99_us`。
+    - **P1-3 / P2 逐 Owner 计数与尾批补齐**：宿主按 `(owner_id, generation)` 独立核对 `expected_frames`、`frames_parsed` 与 `comp_ring` 计数（拒绝 `[17]`、`[17, 15]`、`[0, 0]` 假通过）；`batch_eval` 自动补齐非整除尾批（如 `1000` 包 @ `batch=16` 精确生成 1,000 帧）。

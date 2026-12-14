@@ -75,8 +75,10 @@ struct RndisUlAggInput {
     double   arrival_us = 0.0;
     uint32_t first_frame_id = 0;
     uint32_t expected_frames = 0;
+    bool     has_expected_frames = false;
     uint32_t now_tick = 1;
     std::vector<uint8_t> wire_bytes;
+    std::vector<double>  frame_arrivals_us;
 };
 
 struct RndisDlBatchInput {
@@ -85,6 +87,7 @@ struct RndisDlBatchInput {
     uint32_t first_frame_id = 0;
     uint32_t now_tick = 1;
     std::vector<std::vector<uint8_t>> l3_packets;
+    std::vector<double>               frame_arrivals_us;
 };
 
 struct RndisScenario {
@@ -93,6 +96,7 @@ struct RndisScenario {
     double   dtd_us = 3.0;
     uint32_t usb_term_policy = 1U;
     uint32_t inject_dma2_err_frame = 0xFFFFFFFFU;
+    uint32_t inject_dma2_err_mode = 0U;
     bool     coalesce_dtd_irq = true;
     std::vector<RndisUlAggInput>   ul_aggs;
     std::vector<RndisDlBatchInput> dl_batches;
@@ -114,6 +118,7 @@ static RndisScenario load_rndis_scenario(const std::string& path, SimpleMemTlm& 
     sc.dtd_us = j.value("dtd_us", 3.0);
     sc.usb_term_policy = j.value("usb_term_policy", 1U);
     sc.inject_dma2_err_frame = j.value("inject_dma2_err_frame", 0xFFFFFFFFU);
+    sc.inject_dma2_err_mode = j.value("inject_dma2_err_mode", 0U);
     sc.coalesce_dtd_irq = j.value("coalesce_dtd_irq", true);
 
     /* Clear SRAM tables & HyperRAM hot table */
@@ -208,10 +213,16 @@ static RndisScenario load_rndis_scenario(const std::string& path, SimpleMemTlm& 
             RndisUlAggInput u;
             u.batch_id        = a.value("batch_id", 0U);
             u.arrival_us      = a.value("arrival_us", 0.0);
-            u.first_frame_id  = a.value("first_frame_id", 0U);
-            u.expected_frames = a.value("expected_frames", 0U);
-            u.now_tick        = a.value("now_tick", 1U);
-            u.wire_bytes      = hex_to_bytes(a.value("wire_hex", std::string("")));
+            u.first_frame_id      = a.value("first_frame_id", 0U);
+            u.has_expected_frames = a.contains("expected_frames");
+            u.expected_frames     = a.value("expected_frames", 0U);
+            u.now_tick            = a.value("now_tick", 1U);
+            u.wire_bytes          = hex_to_bytes(a.value("wire_hex", std::string("")));
+            if (a.contains("frame_arrivals_us")) {
+                for (const auto& t : a["frame_arrivals_us"]) {
+                    u.frame_arrivals_us.push_back(t.get<double>());
+                }
+            }
             sc.total_expected_ul_frames += u.expected_frames;
             sc.ul_aggs.push_back(std::move(u));
         }
@@ -227,6 +238,11 @@ static RndisScenario load_rndis_scenario(const std::string& path, SimpleMemTlm& 
             b.now_tick       = d.value("now_tick", 1U);
             for (const auto& h : d["l3_hex"]) {
                 b.l3_packets.push_back(hex_to_bytes(h.get<std::string>()));
+            }
+            if (d.contains("frame_arrivals_us")) {
+                for (const auto& t : d["frame_arrivals_us"]) {
+                    b.frame_arrivals_us.push_back(t.get<double>());
+                }
             }
             sc.total_expected_dl_frames += uint32_t(b.l3_packets.size());
             sc.dl_batches.push_back(std::move(b));
@@ -316,11 +332,20 @@ public:
     double   dl_slot_wait_us = 0.0;
     uint32_t max_tx_agg_bytes = 0;
 
-    /* Per-frame latency tracking (UL/DL P99 & P99.9) */
+    /* Per-frame latency tracking (batch-arrival proc + original-arrival E2E) */
     std::map<uint32_t, double> frame_arrival_us;
+    std::map<uint32_t, double> frame_orig_arrival_us;
     std::map<uint32_t, uint32_t> dl_frame_tx_req;
+    std::map<uint32_t, std::pair<uint64_t, uint32_t>> pending_dl_tx_stats;
     std::vector<double> ul_lat_us;
     std::vector<double> dl_lat_us;
+    std::vector<double> ul_e2e_lat_us;
+    std::vector<double> dl_e2e_lat_us;
+    std::vector<double> agg_wait_us;
+    /* Per-(owner_id, generation) UL frame count verification (Patch 2 P1-3) */
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<bool, uint32_t>> owner_expected_frames;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> owner_parsed_frames;
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> owner_comp_count;
     bool buf_overflow_err = false;
 
     SC_HAS_PROCESS(FwRndisReplayHost);
@@ -426,10 +451,14 @@ public:
         dtd_l3_hex_by_frame[pkt_idx] = bytes_to_hex(l3.data(), l3.size());
         ul_l3_bytes_total += l3.size();
         ++ul_fwd_frames;
+        const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
         auto it = frame_arrival_us.find(pkt_idx);
         if (it != frame_arrival_us.end()) {
-            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
             ul_lat_us.push_back(std::max(0.0, now_us - it->second));
+        }
+        auto oit = frame_orig_arrival_us.find(pkt_idx);
+        if (oit != frame_orig_arrival_us.end()) {
+            ul_e2e_lat_us.push_back(std::max(0.0, now_us - oit->second));
         }
         /* Wake N22 on DTD retire: always in per-packet IRQ mode, or only when N22 is idle/stalled in batch mode */
         if (irq_mode != "poll") {
@@ -450,6 +479,7 @@ public:
         ctrl->bg_work_cycles        = bg_cycles;
         ctrl->usb_term_policy       = sc.usb_term_policy;
         ctrl->inject_dma2_err_frame = sc.inject_dma2_err_frame;
+        ctrl->inject_dma2_err_mode  = sc.inject_dma2_err_mode;
 
         for (uint32_t i = 0; i < RND1_AGG_OWNER_COUNT; ++i) {
             ctrl->owners[i].owner_id   = i;
@@ -524,8 +554,14 @@ public:
             if (free_owners < min_free_owners) min_free_owners = free_owners;
             const uint32_t used_owners = RND1_AGG_OWNER_COUNT - free_owners;
             if (used_owners > peak_ul_owners) peak_ul_owners = used_owners;
-            for (uint32_t fi = 0; fi < agg.expected_frames; ++fi) {
-                frame_arrival_us[agg.first_frame_id + fi] = agg.arrival_us;
+            owner_expected_frames[{oid, owner_gen[oid]}] = {agg.has_expected_frames, agg.expected_frames};
+            const size_t n_arr = std::max<size_t>(agg.expected_frames, agg.frame_arrivals_us.size());
+            for (size_t fi = 0; fi < n_arr; ++fi) {
+                const uint32_t fid_i = agg.first_frame_id + uint32_t(fi);
+                frame_arrival_us[fid_i] = agg.arrival_us;
+                const double orig_t = (fi < agg.frame_arrivals_us.size()) ? agg.frame_arrivals_us[fi] : agg.arrival_us;
+                frame_orig_arrival_us[fid_i] = orig_t;
+                agg_wait_us.push_back(std::max(0.0, agg.arrival_us - orig_t));
             }
 
             /* Write raw RNDIS RX aggregate bytes directly into HyperRAM Type-B buffer */
@@ -595,7 +631,11 @@ public:
                 std::memcpy(hyperram.raw_ptr() + (addr - HYPERRAM_BASE), l3.data(), l3.size());
                 ctrl->dl_slot_lens[slot] = uint16_t(l3.size());
                 dl_in_l3_bytes_total += l3.size();
-                frame_arrival_us[batch.first_frame_id + fi] = batch.arrival_us;
+                const uint32_t fid_i = batch.first_frame_id + fi;
+                frame_arrival_us[fid_i] = batch.arrival_us;
+                const double orig_t = (fi < batch.frame_arrivals_us.size()) ? batch.frame_arrivals_us[fi] : batch.arrival_us;
+                frame_orig_arrival_us[fid_i] = orig_t;
+                agg_wait_us.push_back(std::max(0.0, batch.arrival_us - orig_t));
                 ++slot_cursor;
                 ++fi;
             }
@@ -648,6 +688,8 @@ public:
                     {"tx_req_id",   uint32_t(ctrl->comp_ring[cidx].tx_req_id)}
                 };
                 const uint32_t c_fid  = uint32_t(ctrl->comp_ring[cidx].frame_id);
+                const uint32_t c_oid  = uint32_t(ctrl->comp_ring[cidx].owner_id);
+                const uint32_t c_gen  = uint32_t(ctrl->comp_ring[cidx].generation);
                 const uint32_t c_isdl = uint32_t(ctrl->comp_ring[cidx].is_dl);
                 const uint32_t c_act  = uint32_t(ctrl->comp_ring[cidx].action_code);
                 const uint32_t c_olen = uint32_t(ctrl->comp_ring[cidx].out_len);
@@ -669,25 +711,35 @@ public:
                                          c_act == RND1_ACT_DL_CACHE_HIT ||
                                          c_act == RND1_ACT_DL_STATIC_HIT);
                     if (dl_fwd) {
-                        dl_l3_bytes_total += c_olen;
-                        ++dl_fwd_frames;
+                        auto& st = pending_dl_tx_stats[c_req];
+                        st.first += c_olen;
+                        st.second += 1U;
                         dl_frame_tx_req[c_fid] = c_req;
                     } else {
+                        const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                         auto it = frame_arrival_us.find(c_fid);
                         if (it != frame_arrival_us.end()) {
-                            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                             dl_lat_us.push_back(std::max(0.0, now_us - it->second));
+                        }
+                        auto oit = frame_orig_arrival_us.find(c_fid);
+                        if (oit != frame_orig_arrival_us.end()) {
+                            dl_e2e_lat_us.push_back(std::max(0.0, now_us - oit->second));
                         }
                     }
                 } else {
                     ++ul_frames_done;
+                    owner_comp_count[{c_oid, c_gen}] += 1U;
                     const bool ul_fwd = (c_act == RND1_ACT_DMA_HIT || c_act == RND1_ACT_CACHE_HIT ||
                                          c_act == RND1_ACT_OVERFLOW_DMA_HIT || c_act == RND1_ACT_OVERFLOW_CACHE_HIT);
                     if (!ul_fwd) {
+                        const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                         auto it = frame_arrival_us.find(c_fid);
                         if (it != frame_arrival_us.end()) {
-                            const double now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                             ul_lat_us.push_back(std::max(0.0, now_us - it->second));
+                        }
+                        auto oit = frame_orig_arrival_us.find(c_fid);
+                        if (oit != frame_orig_arrival_us.end()) {
+                            ul_e2e_lat_us.push_back(std::max(0.0, now_us - oit->second));
                         }
                     }
                 }
@@ -712,10 +764,12 @@ public:
                     ++owners_released_count;
                     owner_free_ev.notify(sc_core::SC_ZERO_TIME);
                 }
+                const uint32_t parsed_f = uint32_t(ctrl->owner_rel_ring[ridx].frames_parsed);
+                owner_parsed_frames[{oid, gen}] = parsed_f;
                 owner_releases.push_back({
                     {"owner_id",        oid},
                     {"generation",      gen},
-                    {"frames_parsed",   uint32_t(ctrl->owner_rel_ring[ridx].frames_parsed)},
+                    {"frames_parsed",   parsed_f},
                     {"err_offset",      uint32_t(ctrl->owner_rel_ring[ridx].err_offset)},
                     {"usb_term_bytes",  uint32_t(ctrl->owner_rel_ring[ridx].usb_term_bytes)},
                     {"rndis_pad_bytes", uint32_t(ctrl->owner_rel_ring[ridx].rndis_pad_bytes)}
@@ -736,12 +790,22 @@ public:
                 }
                 if (tbytes > max_tx_agg_bytes) max_tx_agg_bytes = tbytes;
                 const uint32_t req_id_cur = uint32_t(ctrl->tx_comp_ring[tidx].req_id);
+                auto pit = pending_dl_tx_stats.find(req_id_cur);
+                if (pit != pending_dl_tx_stats.end()) {
+                    dl_l3_bytes_total += pit->second.first;
+                    dl_fwd_frames     += pit->second.second;
+                    pending_dl_tx_stats.erase(pit);
+                }
                 const double tx_now_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                 for (auto it = dl_frame_tx_req.begin(); it != dl_frame_tx_req.end(); ) {
                     if (it->second == req_id_cur) {
                         auto ait = frame_arrival_us.find(it->first);
                         if (ait != frame_arrival_us.end()) {
                             dl_lat_us.push_back(std::max(0.0, tx_now_us - ait->second));
+                        }
+                        auto oit = frame_orig_arrival_us.find(it->first);
+                        if (oit != frame_orig_arrival_us.end()) {
+                            dl_e2e_lat_us.push_back(std::max(0.0, tx_now_us - oit->second));
                         }
                         it = dl_frame_tx_req.erase(it);
                     } else {
@@ -871,16 +935,47 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
         size_t idx = size_t(std::min<double>(double(v.size() - 1), std::floor(p * double(v.size() - 1))));
         return v[idx];
     };
-    const double ul_p99_us  = pct_of(host.ul_lat_us, 0.99);
-    const double ul_p999_us = pct_of(host.ul_lat_us, 0.999);
-    const double dl_p99_us  = pct_of(host.dl_lat_us, 0.99);
-    const double dl_p999_us = pct_of(host.dl_lat_us, 0.999);
+    const double ul_p99_us      = pct_of(host.ul_lat_us, 0.99);
+    const double ul_p999_us     = pct_of(host.ul_lat_us, 0.999);
+    const double dl_p99_us      = pct_of(host.dl_lat_us, 0.99);
+    const double dl_p999_us     = pct_of(host.dl_lat_us, 0.999);
+    const double ul_e2e_p99_us  = pct_of(host.ul_e2e_lat_us, 0.99);
+    const double ul_e2e_p999_us = pct_of(host.ul_e2e_lat_us, 0.999);
+    const double dl_e2e_p99_us  = pct_of(host.dl_e2e_lat_us, 0.99);
+    const double dl_e2e_p999_us = pct_of(host.dl_e2e_lat_us, 0.999);
+    double mean_agg_wait_us = 0.0;
+    if (!host.agg_wait_us.empty()) {
+        double s = 0.0;
+        for (double w : host.agg_wait_us) s += w;
+        mean_agg_wait_us = s / double(host.agg_wait_us.size());
+    }
+    const double p99_agg_wait_us = pct_of(host.agg_wait_us, 0.99);
     const double sw_cache_hit_pct = host.sw_cache_lookups
         ? (100.0 * double(host.sw_cache_hits) / double(host.sw_cache_lookups)) : 0.0;
     const double dma1_per_frame = total_frames
         ? (double(host.dma1_kicks_total) / double(total_frames)) : 0.0;
-    const bool ul_count_ok = (sc.total_expected_ul_frames == 0U) ||
-                             (host.ul_frames_done == sc.total_expected_ul_frames);
+
+    bool ul_count_ok = (host.owner_expected_frames.size() == sc.ul_aggs.size());
+    for (const auto& kv : host.owner_expected_frames) {
+        const auto& key = kv.first;
+        const bool has_exp = kv.second.first;
+        const uint32_t exp_cnt = kv.second.second;
+        auto pit = host.owner_parsed_frames.find(key);
+        if (pit == host.owner_parsed_frames.end()) {
+            ul_count_ok = false;
+            break;
+        }
+        const uint32_t parsed_cnt = pit->second;
+        const uint32_t comp_cnt = host.owner_comp_count.count(key) ? host.owner_comp_count.at(key) : 0U;
+        if (parsed_cnt != comp_cnt) {
+            ul_count_ok = false;
+            break;
+        }
+        if (has_exp && (parsed_cnt != exp_cnt || comp_cnt != exp_cnt)) {
+            ul_count_ok = false;
+            break;
+        }
+    }
     const bool dl_count_ok = (host.dl_frames_done == sc.total_expected_dl_frames);
 
     nlohmann::json dtd_map = nlohmann::json::object();
@@ -916,6 +1011,12 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
         {"ul_p999_us",              ul_p999_us},
         {"dl_p99_us",               dl_p99_us},
         {"dl_p999_us",              dl_p999_us},
+        {"ul_e2e_p99_us",           ul_e2e_p99_us},
+        {"ul_e2e_p999_us",          ul_e2e_p999_us},
+        {"dl_e2e_p99_us",           dl_e2e_p99_us},
+        {"dl_e2e_p999_us",          dl_e2e_p999_us},
+        {"mean_agg_wait_us",        mean_agg_wait_us},
+        {"p99_agg_wait_us",         p99_agg_wait_us},
         {"dma1_kicks_total",        host.dma1_kicks_total},
         {"dma1_kicks_per_frame",    dma1_per_frame},
         {"sw_cache_hit_rate_pct",   sw_cache_hit_pct},
@@ -969,6 +1070,7 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
             {"owner_releases",      uint32_t(ctrl->fw_owner_releases)},
             {"ref_underflows",      uint32_t(ctrl->fw_ref_underflows)},
             {"dma_err_count",       uint32_t(ctrl->fw_dma_err_count)},
+            {"tx_aborts",           uint32_t(ctrl->fw_tx_aborts)},
             {"free_owners_end",     host.free_owners},
             {"min_free_owners",     host.min_free_owners},
             {"dtd_submitted",       dtd_hook.submitted},
