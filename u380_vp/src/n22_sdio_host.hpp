@@ -273,6 +273,7 @@ struct HalfDuplexBus {
         uint32_t bus_bytes;
         int dir;       /* 0=none, 1=RX, 2=TX */
         bool is_ctrl;
+        double extra_ctrl_us;
     };
 
     bool busy = false;
@@ -291,12 +292,18 @@ struct HalfDuplexBus {
     uint32_t turnaround_count = 0;
     double data_total_us = 0.0;
     double cfm_0x12_bus_us = 0.0;
+    double cfm_standalone_bus_us = 0.0;
+    uint32_t piggyback_extra_blocks = 0U;
+    double piggyback_extra_data_us = 0.0;
+    double piggyback_extra_gap_us = 0.0;
+    double piggyback_extra_us = 0.0;
 
     std::vector<Record> records;
 
     void transfer_ex(double data_us, double cmd_us, double gap_us,
                      double sched_us, double turnaround_us_cfg,
-                     uint32_t bus_bytes, int dir, bool is_ctrl = false) {
+                     uint32_t bus_bytes, int dir, bool is_ctrl = false,
+                     double extra_ctrl_us = 0.0) {
         const sc_core::sc_time t0 = sc_core::sc_time_stamp();
         if (busy) {
             ++wait_count;
@@ -311,7 +318,7 @@ struct HalfDuplexBus {
         const double s_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
         sc_core::wait(dur_us, sc_core::SC_US);
         const double e_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
-        records.push_back({s_us, e_us, bus_bytes, dir, is_ctrl});
+        records.push_back({s_us, e_us, bus_bytes, dir, is_ctrl, extra_ctrl_us});
         total_busy_us += dur_us;
         cmd_total_us += cmd_us;
         gap_total_us += gap_us;
@@ -321,7 +328,12 @@ struct HalfDuplexBus {
             ++turnaround_count;
         }
         data_total_us += data_us;
-        if (is_ctrl) cfm_0x12_bus_us += dur_us;
+        if (is_ctrl) {
+            cfm_0x12_bus_us += dur_us;
+            cfm_standalone_bus_us += dur_us;
+        } else if (extra_ctrl_us > 0.0) {
+            cfm_0x12_bus_us += extra_ctrl_us;
+        }
         if (dir != 0) last_dir = dir;
         ++transfers;
         busy = false;
@@ -342,7 +354,7 @@ struct HalfDuplexBus {
         return sum;
     }
 
-    double ctrl_busy_in_window(double win_start_us, double win_end_us) const {
+    double standalone_ctrl_busy_in_window(double win_start_us, double win_end_us) const {
         double sum = 0.0;
         for (const auto& r : records) {
             if (!r.is_ctrl) continue;
@@ -351,6 +363,24 @@ struct HalfDuplexBus {
             if (b > a) sum += (b - a);
         }
         return sum;
+    }
+
+    double piggyback_ctrl_busy_in_window(double win_start_us, double win_end_us) const {
+        double sum = 0.0;
+        for (const auto& r : records) {
+            if (r.is_ctrl || r.extra_ctrl_us <= 0.0) continue;
+            const double dur = r.end_us - r.start_us;
+            if (dur <= 0.0) continue;
+            const double a = std::max(r.start_us, win_start_us);
+            const double b = std::min(r.end_us, win_end_us);
+            if (b > a) sum += r.extra_ctrl_us * ((b - a) / dur);
+        }
+        return sum;
+    }
+
+    double ctrl_busy_in_window(double win_start_us, double win_end_us) const {
+        return standalone_ctrl_busy_in_window(win_start_us, win_end_us) +
+               piggyback_ctrl_busy_in_window(win_start_us, win_end_us);
     }
 
     double bus_bytes_in_window(double win_start_us, double win_end_us) const {
@@ -797,7 +827,10 @@ public:
             note_activity(sc_core::sc_time_stamp().to_seconds() * 1e6);
 
             std::vector<uint8_t> wire_buf = agg.wire_bytes;
-            /* V0.9.5.3 Patch 1: UL RX Piggyback of ready 0x12 confirms at SDIO RX grant time */
+            const size_t orig_wire_size = wire_buf.size();
+            double pb_extra_ctrl_us = 0.0;
+            /* V0.9.5.3 Patch 2 (P0 + P1-1): Walk SDIO RX aggregate by declared member lengths
+             * to locate exact valid_end before inserting 0x12 confirm + terminator + block pad. */
             if (agg.src_port == DP_PORT_SDIO_WIFI &&
                 sc.sdio_cfm_mode == "rx_0x12" && sc.sdio_rx_0x12_inject &&
                 (sc.sdio_cfm_policy == "piggyback" || sc.sdio_cfm_policy == "piggyback_hybrid")) {
@@ -809,44 +842,87 @@ public:
                 }
                 promote_due_cfms();
                 if (!ready_cfm_hostids.empty()) {
-                    bool had_term = (wire_buf.size() >= 4U &&
-                                     wire_buf[wire_buf.size() - 4U] == 0U &&
-                                     wire_buf[wire_buf.size() - 3U] == 0U &&
-                                     wire_buf[wire_buf.size() - 2U] == 0U &&
-                                     wire_buf[wire_buf.size() - 1U] == 0U);
-                    if (had_term) wire_buf.resize(wire_buf.size() - 4U);
-                    size_t taken = 0U;
-                    while (taken < ready_cfm_hostids.size()) {
-                        const size_t rem = ready_cfm_hostids.size() - taken;
-                        const size_t chunk = std::min<size_t>(rem, SDI1_CFM_MSG_MAX_HOSTIDS);
-                        const size_t need_bytes = 4U + chunk * 4U;
-                        if (wire_buf.size() + need_bytes + 4U > SDI1_AGG_SLOT_BYTES) break;
-                        const uint16_t body_len = uint16_t(chunk * 4U);
-                        wire_buf.push_back(uint8_t(body_len & 0xFFU));
-                        wire_buf.push_back(uint8_t((body_len >> 8) & 0xFFU));
-                        wire_buf.push_back(0x12U);
-                        wire_buf.push_back(0x00U);
-                        for (size_t k = 0; k < chunk; ++k) {
-                            const uint32_t h = ready_cfm_hostids[taken + k];
-                            wire_buf.push_back(uint8_t(h & 0xFFU));
-                            wire_buf.push_back(uint8_t((h >> 8) & 0xFFU));
-                            wire_buf.push_back(uint8_t((h >> 16) & 0xFFU));
-                            wire_buf.push_back(uint8_t((h >> 24) & 0xFFU));
+                    size_t c = 0U;
+                    size_t valid_end = 0U;
+                    bool had_term = false;
+                    bool parse_ok = true;
+                    while (c < wire_buf.size()) {
+                        const size_t R = wire_buf.size() - c;
+                        if (R < 4U) { parse_ok = false; break; }
+                        const uint16_t n = uint16_t(wire_buf[c]) | (uint16_t(wire_buf[c + 1U]) << 8);
+                        const uint8_t btype = uint8_t(wire_buf[c + 2U] & 0x7FU);
+                        if (n == 0U) {
+                            valid_end = c;
+                            had_term = true;
+                            break;
                         }
-                        ++sdio_rx_0x12_injected_msgs;
-                        ++sdio_cfm_piggyback_msgs;
-                        taken += chunk;
+                        size_t h = 0U;
+                        if (btype == 0x00U) h = 60U;
+                        else if (btype == 0x11U || btype == 0x12U || btype == 0x13U) h = 4U;
+                        else { parse_ok = false; break; }
+                        const size_t step = (h + size_t(n) + 3U) & ~size_t(3U);
+                        if (R < h || size_t(n) > (R - h) || step > R) { parse_ok = false; break; }
+                        c += step;
+                        valid_end = c;
                     }
-                    if (taken > 0U) {
-                        ready_cfm_hostids.erase(ready_cfm_hostids.begin(), ready_cfm_hostids.begin() + ptrdiff_t(taken));
-                        if (ready_cfm_hostids.empty()) {
-                            ready_cfm_batches = 0U;
-                        } else {
-                            ready_cfm_oldest_ts = sc_core::sc_time_stamp();
+                    if (parse_ok) {
+                        const bool was_block_padded = (had_term && orig_wire_size > valid_end + 4U && (orig_wire_size & 511U) == 0U);
+                        std::vector<uint8_t> candidate(wire_buf.begin(), wire_buf.begin() + ptrdiff_t(valid_end));
+                        size_t taken = 0U;
+                        uint32_t added_msgs = 0U;
+                        while (taken < ready_cfm_hostids.size()) {
+                            const size_t rem = ready_cfm_hostids.size() - taken;
+                            const size_t chunk = std::min<size_t>(rem, SDI1_CFM_MSG_MAX_HOSTIDS);
+                            const size_t need_bytes = 4U + chunk * 4U;
+                            if (candidate.size() + need_bytes + 4U > SDI1_AGG_SLOT_BYTES) break;
+                            const uint16_t body_len = uint16_t(chunk * 4U);
+                            candidate.push_back(uint8_t(body_len & 0xFFU));
+                            candidate.push_back(uint8_t((body_len >> 8) & 0xFFU));
+                            candidate.push_back(0x12U);
+                            candidate.push_back(0x00U);
+                            for (size_t k = 0; k < chunk; ++k) {
+                                const uint32_t h = ready_cfm_hostids[taken + k];
+                                candidate.push_back(uint8_t(h & 0xFFU));
+                                candidate.push_back(uint8_t((h >> 8) & 0xFFU));
+                                candidate.push_back(uint8_t((h >> 16) & 0xFFU));
+                                candidate.push_back(uint8_t((h >> 24) & 0xFFU));
+                            }
+                            ++added_msgs;
+                            taken += chunk;
                         }
-                    }
-                    if (had_term || taken > 0U) {
-                        for (int z = 0; z < 4; ++z) wire_buf.push_back(0x00U);
+                        if (taken > 0U) {
+                            /* Append fresh 4-byte zero terminator and preserve 512 B block pad if input was block-padded */
+                            for (int z = 0; z < 4; ++z) candidate.push_back(0x00U);
+                            if (was_block_padded) {
+                                const size_t padded_sz = (candidate.size() + 511U) & ~size_t(511U);
+                                if (padded_sz <= SDI1_AGG_SLOT_BYTES) {
+                                    candidate.resize(padded_sz, 0x00U);
+                                }
+                            }
+                            const uint32_t orig_bus_b = (uint32_t(orig_wire_size) + 511U) & ~511U;
+                            const uint32_t orig_n_blk = std::max<uint32_t>(1U, orig_bus_b / 512U);
+                            const uint32_t new_bus_b  = (uint32_t(candidate.size()) + 511U) & ~511U;
+                            const uint32_t new_n_blk  = std::max<uint32_t>(1U, new_bus_b / 512U);
+                            if (new_n_blk > orig_n_blk) {
+                                const uint32_t extra_blks = new_n_blk - orig_n_blk;
+                                const double extra_data_us = double(extra_blks * 512U) / sc.sdio_rate_mb_s;
+                                const double extra_gap_us  = sc.sdio_block_gap_us * double(extra_blks);
+                                pb_extra_ctrl_us = extra_data_us + extra_gap_us;
+                                sdio_bus.piggyback_extra_blocks  += extra_blks;
+                                sdio_bus.piggyback_extra_data_us += extra_data_us;
+                                sdio_bus.piggyback_extra_gap_us  += extra_gap_us;
+                                sdio_bus.piggyback_extra_us      += pb_extra_ctrl_us;
+                            }
+                            wire_buf = std::move(candidate);
+                            sdio_rx_0x12_injected_msgs += added_msgs;
+                            sdio_cfm_piggyback_msgs    += added_msgs;
+                            ready_cfm_hostids.erase(ready_cfm_hostids.begin(), ready_cfm_hostids.begin() + ptrdiff_t(taken));
+                            if (ready_cfm_hostids.empty()) {
+                                ready_cfm_batches = 0U;
+                            } else {
+                                ready_cfm_oldest_ts = sc_core::sc_time_stamp();
+                            }
+                        }
                     }
                 }
             }
@@ -863,7 +939,7 @@ public:
                 const double data_us = double(bus_b) / sc.sdio_rate_mb_s;
                 sdio_bus.transfer_ex(data_us, sc.sdio_cmd53_us, gap_us,
                                      sc.sdio_chip_sched_us, sc.sdio_turnaround_us,
-                                     bus_b, 1, false);
+                                     bus_b, 1, false, pb_extra_ctrl_us);
                 sdio_rx_valid_bytes += wire_buf.size();
                 sdio_rx_bus_bytes   += bus_b;
             }
@@ -1387,7 +1463,8 @@ public:
                 const bool low_credit  = true_stall ||
                                          ((sdio_free_credits <= sc.sdio_reserved_credits + sc.sdio_cfm_low_credit_thresh) &&
                                           (ready_cfm_hostids.size() >= 8U || ul_sdio_feeder_done));
-                const bool timed_out   = (now >= ready_cfm_oldest_ts + timeout_dt);
+                const bool timeout_en  = (sc.sdio_cfm_timeout_us > 0.0);
+                const bool timed_out   = timeout_en && (now >= ready_cfm_oldest_ts + timeout_dt);
                 const bool hit_cap     = (ready_cfm_hostids.size() >= SDI1_CFM_MSG_MAX_HOSTIDS);
                 const bool hit_batches = (ready_cfm_batches >= std::max<uint32_t>(1U, sc.sdio_cfm_coalesce_batches));
                 const bool tx_idle     = sdio_tx_queue.empty() && sdio_cfm_queue.empty();
@@ -1403,6 +1480,7 @@ public:
                 } else if (is_piggyback) {
                     if (zero_usable) { do_flush = true; ++sdio_cfm_emergency_flushes; }
                     else if (hit_cap) { do_flush = true; ++sdio_cfm_coalesce_flushes; }
+                    else if (timed_out) { do_flush = true; ++sdio_cfm_timeout_flushes; }
                     else if (ul_tail || dl_tail) { do_flush = true; ++sdio_cfm_tail_flushes; }
                 } else if (is_hybrid) {
                     if (low_credit) { do_flush = true; ++sdio_cfm_emergency_flushes; }
@@ -1428,7 +1506,7 @@ public:
                 next_due = sdio_cfm_queue.front().due;
                 has_deadline = true;
             }
-            if (!ready_cfm_hostids.empty() && (is_coalesced || is_hybrid)) {
+            if (!ready_cfm_hostids.empty() && sc.sdio_cfm_timeout_us > 0.0 && (is_coalesced || is_piggyback || is_hybrid)) {
                 const sc_core::sc_time t_due = ready_cfm_oldest_ts + timeout_dt;
                 if (!has_deadline || t_due < next_due) {
                     next_due = t_due;
@@ -1965,22 +2043,31 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"sdio_rx_0x12_inject",        sc.sdio_rx_0x12_inject},
         {"sdio_cfm_policy",            sc.sdio_cfm_policy},
         {"avg_sdio_tx_frames_per_batch", host.stage2_cmd53_done_batches ? (double(host.stage2_cmd53_done_frames) / double(host.stage2_cmd53_done_batches)) : 0.0},
-        {"sdio_cfm_bus_pct",           std::min(100.0, (host.sdio_bus.ctrl_busy_in_window(epoch_us, egress_end_us) / span_us) * 100.0)},
-        {"sdio_cfm_piggyback_msgs",    host.sdio_cfm_piggyback_msgs},
-        {"sdio_cfm_standalone_msgs",   host.sdio_cfm_standalone_msgs},
-        {"sdio_cfm_emergency_flushes", host.sdio_cfm_emergency_flushes},
-        {"sdio_cfm_timeout_flushes",   host.sdio_cfm_timeout_flushes},
-        {"sdio_cfm_coalesce_flushes",  host.sdio_cfm_coalesce_flushes},
-        {"sdio_cfm_tail_flushes",      host.sdio_cfm_tail_flushes},
+        {"sdio_cfm_bus_pct",             std::min(100.0, (host.sdio_bus.ctrl_busy_in_window(epoch_us, egress_end_us) / span_us) * 100.0)},
+        {"sdio_cfm_standalone_bus_pct",  std::min(100.0, (host.sdio_bus.standalone_ctrl_busy_in_window(epoch_us, egress_end_us) / span_us) * 100.0)},
+        {"sdio_cfm_piggyback_bus_pct",   std::min(100.0, (host.sdio_bus.piggyback_ctrl_busy_in_window(epoch_us, egress_end_us) / span_us) * 100.0)},
+        {"sdio_cfm_piggyback_extra_blocks",  host.sdio_bus.piggyback_extra_blocks},
+        {"sdio_cfm_piggyback_extra_data_us", host.sdio_bus.piggyback_extra_data_us},
+        {"sdio_cfm_piggyback_extra_gap_us",  host.sdio_bus.piggyback_extra_gap_us},
+        {"sdio_cfm_piggyback_extra_us",      host.sdio_bus.piggyback_extra_us},
+        {"sdio_cfm_piggyback_msgs",      host.sdio_cfm_piggyback_msgs},
+        {"sdio_cfm_standalone_msgs",     host.sdio_cfm_standalone_msgs},
+        {"sdio_cfm_emergency_flushes",   host.sdio_cfm_emergency_flushes},
+        {"sdio_cfm_timeout_flushes",     host.sdio_cfm_timeout_flushes},
+        {"sdio_cfm_coalesce_flushes",    host.sdio_cfm_coalesce_flushes},
+        {"sdio_cfm_tail_flushes",        host.sdio_cfm_tail_flushes},
         {"sdio_timing_breakdown", {
-            {"cmd_us",                 host.sdio_bus.cmd_total_us},
-            {"gap_us",                 host.sdio_bus.gap_total_us},
-            {"sched_us",               host.sdio_bus.sched_total_us},
-            {"turnaround_us",          host.sdio_bus.turnaround_total_us},
-            {"turnaround_count",       host.sdio_bus.turnaround_count},
-            {"data_us",                host.sdio_bus.data_total_us},
-            {"cfm_0x12_bus_us",        host.sdio_bus.cfm_0x12_bus_us},
-            {"injected_0x12_msgs",     host.sdio_rx_0x12_injected_msgs}
+            {"cmd_us",                   host.sdio_bus.cmd_total_us},
+            {"gap_us",                   host.sdio_bus.gap_total_us},
+            {"sched_us",                 host.sdio_bus.sched_total_us},
+            {"turnaround_us",            host.sdio_bus.turnaround_total_us},
+            {"turnaround_count",         host.sdio_bus.turnaround_count},
+            {"data_us",                  host.sdio_bus.data_total_us},
+            {"cfm_0x12_bus_us",          host.sdio_bus.cfm_0x12_bus_us},
+            {"cfm_standalone_bus_us",    host.sdio_bus.cfm_standalone_bus_us},
+            {"cfm_piggyback_extra_blocks", host.sdio_bus.piggyback_extra_blocks},
+            {"cfm_piggyback_extra_us",   host.sdio_bus.piggyback_extra_us},
+            {"injected_0x12_msgs",       host.sdio_rx_0x12_injected_msgs}
         }},
         {"usb_eff_pct",                usb_eff_pct},
         {"sdio_eff_pct",               sdio_eff_pct},

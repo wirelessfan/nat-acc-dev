@@ -148,3 +148,8 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - `P0-3` / `P1-1`：`Dma2SgTlm` 新增 `err_tag_mask`（`0x2C`, RO/W1C）与 `fifo_ovf_cnt`（`0x30`, RO）并强制 `MAX_QUEUE = 32` 溢出拦截（P2）；USB+SDIO 混合批次错误严格按出口标签隔离，单帧预取错误不污染后续批次。
     - `P1-2` / `P1-3`：512 B 块间隙修正为 `max(0, N - 1)` 计费（1 块 `0.0 µs`、4 块 `1.5 µs`）；Guard 3D 补齐吞吐与 P99 显式门限（`T4` 显式标注 `[CPU-BOUND]`）。
     - `3E` & `--mode cfm_sweep`：支持 4 种 `0x12` 确认策略（`per_batch` / `coalesced` / `piggyback` / `piggyback_hybrid`），在纯 DL、稀疏 UL、低信用耗尽（`8/2`）与尾批确认边界下零死锁闭环，并提供 `20 / 100 / 500 ms` 长稳对比扫描。
+  - **Patch 2 Piggyback 闭环与边界扫描（`P2-P0` / `P2-P1-1` / `P2-P1-2` + 3 组产品边界扫描）**：
+    - `P2-P0`：`n22_sdio_host.hpp` 改为按成员声明长度（与固件 `n22_sdio_fw.c` 严格一致的 4 B 对齐步进）遍历定位 RX 有效区末端，插入 `0x12` 确认后重建 4 B 零结束符与 512 B 块填充；守卫在 `-O2/-Os` × `piggyback/piggyback_hybrid` 四组合下验证“无结束符且 TCP 载荷末 4 B 全零”与“268 B 有效聚合补齐至 512 B”双用例零载荷损坏、信用 32/32 与 `lifecycle_ok=True`。
+    - `P2-P1-1`：`HalfDuplexBus` 精确统计 Piggyback 触发的额外 512 B 块及对应线缆与块间隙开销（`sdio_cfm_piggyback_extra_blocks / data_us / gap_us / us`），并纳入 `sdio_cfm_bus_pct`（同时拆分导出 `sdio_cfm_standalone_bus_pct` 与 `sdio_cfm_piggyback_bus_pct`）；守卫验证 `508 B -> 520 B` 精确计入 `+1` 块与 `10.54 µs`。
+    - `P2-P1-2`：纯 `piggyback` 策略在 `sdio_cfm_timeout_us > 0` 时与 `piggyback_hybrid` 一致启用有界确认超时；守卫验证 `150 µs` 超时对比 `2000 µs` 上行到达时均触发 `sdio_cfm_timeout_flushes >= 1`。
+    - 新增三组产品边界扫描入口：`--mode sustain_sweep`（固定 `DL:UL=2:1`，`240–290 Mbps` 稳态可持续吞吐扫描）、`--mode hybrid_sweep`（`timeout_us ∈ {150,300,500,750,1000}` × `low_credit ∈ {2,4,6,8}` 20 点联合参数扫描）与 `--mode dual_cap_sweep`（USB + D40L `0%–50%` 16 客户端分流扫描，定量定位 330 Mbps 无积压最小 USB 分流占比）。
