@@ -20,7 +20,8 @@
 extern "C" {
 #endif
 
-#define FW_SDIO_READY_MAGIC        0x53444931U /* 'SDI1' */
+#define FW_SDIO_READY_MAGIC_LEGACY 0x53444931U /* V0.9.5.x 'SDI1' */
+#define FW_SDIO_READY_MAGIC        0x53444932U /* V0.9.6   'SDI2' */
 #define SDI1_DLM_CTRL_OFFSET       0x1800U /* after SW cache + 0x15F0 hooks + static cache */
 #define SDI1_DLM_CTRL_ADDR         (0x10000000U + SDI1_DLM_CTRL_OFFSET)
 #define SDI1_DLM_RX_SCRATCH_ADDR   (0x10000000U + 0x5800U)
@@ -130,7 +131,8 @@ typedef struct {
     uint32_t frames_parsed;
     uint32_t err_offset;
     uint32_t src_port;       /* 0=PURE_L3, 1=USB_RNDIS, 2=WIFI_SDIO */
-    uint32_t rsvd;
+    uint32_t punt_enq_cnt;   /* V0.9.6: monotonic UL PUNT enqueues held by N45 (N22-written) */
+    uint32_t punt_rel_cnt;   /* V0.9.6: monotonic UL PUNT releases completed by N45 (N45-written) */
 } sdi1_agg_owner_t;
 
 typedef struct {
@@ -216,10 +218,14 @@ typedef struct {
     uint32_t action_code;
     uint32_t pkt_len;
     uint32_t ddr_addr;
+    uint32_t owner_id;       /* UL: 0..7; DL: 0xFFFFFFFF */
+    uint32_t slot_id;        /* DL: 0..127; UL: 0xFFFFFFFF */
+    uint32_t generation;     /* UL: owners[oid].generation; DL: dl_slot_gen[slot] */
 } sdi1_punt_desc_t;
 
 typedef struct {
     volatile uint32_t fw_ready;
+    volatile uint32_t fw_abi_bytes;           /* V0.9.6: sizeof(n22_sdio_ctrl_t) layout handshake */
     volatile uint32_t shutdown;
     volatile uint32_t wan_ip;
     volatile uint32_t dtd_depth;
@@ -293,6 +299,8 @@ typedef struct {
     volatile uint32_t fw_punt_ring_drops;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
+    volatile uint32_t             dl_slot_gen[SDI1_DL_SLOT_COUNT];
+    volatile uint8_t              dl_slot_punt_held[SDI1_DL_SLOT_COUNT];
     volatile sdi1_agg_owner_t     owners[SDI1_AGG_OWNER_COUNT];
     volatile sdi1_ul_agg_desc_t   ul_agg_ring[SDI1_AGG_OWNER_COUNT];
     volatile sdi1_dl_batch_desc_t dl_batch_ring[SDI1_DL_BATCH_RING_SIZE];

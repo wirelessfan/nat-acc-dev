@@ -561,14 +561,25 @@ static inline int sdi1_is_punt_action(uint32_t act) {
             act == SDI1_ACT_PUNT_PROTO_EXT);
 }
 
-static inline void sdi1_push_punt(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t is_dl,
-                                  uint32_t act, uint32_t pkt_len, uint32_t ddr_addr) {
+static inline uint32_t sdi1_push_punt(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t is_dl,
+                                      uint32_t act, uint32_t pkt_len, uint32_t ddr_addr,
+                                      uint32_t owner_id, uint32_t slot_id, uint32_t generation) {
     uint32_t cap = ctrl->punt_ring_cap;
     if (cap == 0U || cap > SDI1_PUNT_RING_SIZE) cap = SDI1_PUNT_RING_SIZE;
     if ((uint32_t)(ctrl->punt_prod - ctrl->punt_cons) >= cap) {
         /* Non-blocking tail-drop under N45 slow-path congestion so N22 fast-path never stalls */
         ctrl->fw_punt_ring_drops++;
-        return;
+        return 0U;
+    }
+    /* Acquire source-buffer ownership BEFORE publishing punt_prod or releasing fast-path slot */
+    if (is_dl) {
+        if (slot_id < SDI1_DL_SLOT_COUNT) {
+            ctrl->dl_slot_punt_held[slot_id] = 1U;
+        }
+    } else {
+        if (owner_id < SDI1_AGG_OWNER_COUNT) {
+            ctrl->owners[owner_id].punt_enq_cnt = ctrl->owners[owner_id].punt_enq_cnt + 1U;
+        }
     }
     uint32_t pidx = ctrl->punt_prod & SDI1_PUNT_RING_MASK;
     ctrl->punt_ring[pidx].frame_id    = fid;
@@ -576,17 +587,18 @@ static inline void sdi1_push_punt(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t 
     ctrl->punt_ring[pidx].action_code = act;
     ctrl->punt_ring[pidx].pkt_len     = pkt_len;
     ctrl->punt_ring[pidx].ddr_addr    = ddr_addr;
+    ctrl->punt_ring[pidx].owner_id    = owner_id;
+    ctrl->punt_ring[pidx].slot_id     = slot_id;
+    ctrl->punt_ring[pidx].generation  = generation;
     __asm__ volatile("" ::: "memory");
     ctrl->punt_prod = ctrl->punt_prod + 1U;
     ctrl->fw_punt_enqueued++;
+    return 1U;
 }
 
 static inline void post_comp(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t oid, uint32_t gen,
                              uint32_t is_dl, uint32_t act, uint32_t out_len, uint32_t ddr_addr,
                              uint32_t dma1_kicks, uint32_t tx_req_id, uint32_t egress_port) {
-    if (sdi1_is_punt_action(act)) {
-        sdi1_push_punt(ctrl, fid, is_dl, act, out_len, ddr_addr);
-    }
     while ((uint32_t)(ctrl->comp_prod - ctrl->comp_cons) >= SDI1_COMP_RING_SIZE) { }
     uint32_t idx = ctrl->comp_prod & SDI1_COMP_RING_MASK;
     ctrl->comp_ring[idx].frame_id    = fid;
@@ -1215,6 +1227,10 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
         }
 
         if (act != SDI1_ACT_DL_CACHE_HIT && act != SDI1_ACT_DL_DMA_HIT && act != SDI1_ACT_DL_STATIC_HIT) {
+            if (sdi1_is_punt_action(act)) {
+                sdi1_push_punt(ctrl, fid, 1U, act, l3_len, dl_ddr,
+                               0xFFFFFFFFU, slot, ctrl->dl_slot_gen[slot]);
+            }
             if (dmode == SDI1_DMA2_MODE_SYNC) {
                 ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
@@ -1790,6 +1806,11 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
 
     if (act != SDI1_ACT_CACHE_HIT && act != SDI1_ACT_DMA_HIT &&
         act != SDI1_ACT_OVERFLOW_CACHE_HIT && act != SDI1_ACT_OVERFLOW_DMA_HIT) {
+        if (sdi1_is_punt_action(act)) {
+            uint32_t punt_len = (ip_tot_len >= 20U && ip_tot_len <= l3_avail) ? ip_tot_len : l3_avail;
+            sdi1_push_punt(ctrl, fid, 0U, act, punt_len, l3_ddr_addr,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
+        }
         set_phase(SDI1_PHASE_SCHED);
         post_comp(ctrl, fid, st->owner_id, st->generation, 0U, act, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, DP_PORT_DTD);
         return;
@@ -1933,6 +1954,8 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         const uint8_t *f  = rx_scratch + 60U;
 
         if ((status & 0x0380U) != 0U || (rx_flags & 0x40U) == 0U || (rx_flags & 0x2FU) != 0U || n < 24U) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, (uint32_t)n, st->base_addr + C + 60U,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -1948,12 +1971,16 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         uint16_t seq_ctl = rd_le16(f + 22U);
 
         if (ftype != 2U || (to_ds && from_ds) || more_frag || (seq_ctl & 0x0FU) != 0U) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, (uint32_t)n, st->base_addr + C + 60U,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
         }
         uint32_t is_qos = (subtype & 0x08U) ? 1U : 0U;
         if (is_qos && n >= 26U && (f[24] & 0x80U)) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, (uint32_t)n, st->base_addr + C + 60U,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -1962,6 +1989,8 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         uint32_t slen = prot ? 8U : 0U;
         uint32_t snap_off = hlen + slen;
         if ((uint32_t)n < snap_off + 8U) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, (uint32_t)n, st->base_addr + C + 60U,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -1969,6 +1998,8 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         if (f[snap_off] != 0xAAU || f[snap_off + 1U] != 0xAAU || f[snap_off + 2U] != 0x03U ||
             f[snap_off + 3U] != 0U || f[snap_off + 4U] != 0U || f[snap_off + 5U] != 0U ||
             f[snap_off + 6U] != 0x08U || f[snap_off + 7U] != 0x00U) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, (uint32_t)n, st->base_addr + C + 60U,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -2050,6 +2081,10 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         st->frames_parsed++;
         ctrl->fw_ul_frames_parsed++;
         if (oob_l != 0U || ppi_l != 0U || dlen < 14U) {
+            uint32_t p_addr = (dlen > 0U) ? (st->base_addr + C + D) : (st->base_addr + C);
+            uint32_t p_len  = (dlen > 0U) ? dlen : mlen;
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, p_len, p_addr,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -2058,6 +2093,8 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
         uint32_t l3_avail = dlen - 14U;
         uint32_t l3_in_s = (fetch > l3_rel) ? (fetch - l3_rel) : 0U;
         if (rx_scratch[D + 12U] != 0x08U || rx_scratch[D + 13U] != 0x00U) {
+            sdi1_push_punt(ctrl, fid, 0U, SDI1_ACT_PUNT_PROTO_EXT, dlen, st->base_addr + C + D,
+                           st->owner_id, 0xFFFFFFFFU, st->generation);
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, st->owner_id, st->generation, 0U, SDI1_ACT_PUNT_PROTO_EXT, 0U, 0U, 0U, 0xFFFFFFFFU, DP_PORT_DTD);
             return;
@@ -2158,6 +2195,8 @@ int main(void) {
     tx_pool.hostid_cursor      = 1U;
     tx_pool.sdio_credits_spent = 0U;
 
+    ctrl->fw_abi_bytes = (uint32_t)sizeof(n22_sdio_ctrl_t);
+    __asm__ volatile("" ::: "memory");
     ctrl->fw_ready = FW_SDIO_READY_MAGIC;
     REG32(TRACE_ACTIVE_ADDR) = 0U;
     uint32_t is_active = 0U;

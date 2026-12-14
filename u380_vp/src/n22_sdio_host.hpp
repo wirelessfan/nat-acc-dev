@@ -541,12 +541,15 @@ public:
     uint32_t stage3_tx_cfm_done_batches = 0U;
     uint32_t stage3_tx_cfm_done_frames = 0U;
 
-    /* Owner pool tracking */
+    /* Owner pool & DL slot PUNT ownership tracking */
     std::array<bool, SDI1_AGG_OWNER_COUNT> owner_in_use{};
+    std::array<bool, SDI1_AGG_OWNER_COUNT> owner_parse_done{};
     std::array<uint32_t, SDI1_AGG_OWNER_COUNT> owner_gen{};
+    std::array<uint32_t, SDI1_DL_SLOT_COUNT> dl_slot_gen_host{};
     uint32_t free_owners = SDI1_AGG_OWNER_COUNT;
     uint32_t min_free_owners = SDI1_AGG_OWNER_COUNT;
     uint32_t owners_released_count = 0;
+    bool punt_err = false;
 
     /* Exact 5-phase + ISR telemetry */
     enum class Phase { IDLE, UNWRAP, NAT, ENCAP, DMA, SCHED, ISR };
@@ -579,6 +582,7 @@ public:
     std::vector<nlohmann::json> owner_releases;
     std::vector<nlohmann::json> tx_completions;
     std::vector<nlohmann::json> cfm_msgs_rx;
+    std::vector<nlohmann::json> punt_packets;
     std::map<uint32_t, std::string> dtd_l3_hex_by_frame;
 
     /* Counters & byte totals */
@@ -642,6 +646,8 @@ public:
           sdio_free_credits(sc_ref.sdio_init_credits),
           min_sdio_free_credits(sc_ref.sdio_init_credits) {
         owner_in_use.fill(false);
+        owner_parse_done.fill(false);
+        dl_slot_gen_host.fill(0U);
         owner_gen.fill(0U);
         tx_slot_in_use_host.fill(false);
         SC_THREAD(boot_thread);
@@ -874,24 +880,57 @@ public:
                 uint16_t idx = uint16_t(p.value("idx", 0U));
                 uint32_t h1  = hot[idx].ul_hash_key;
                 uint32_t b1  = h1 & 0xFFFU;
-                hot[idx].flags = 0U;
-                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS; ++w) {
-                    if (nat_ul_slot_is_valid(ul_idx[b1].way[w]) && nat_ul_slot_idx(ul_idx[b1].way[w]) == idx) {
-                        ul_idx[b1].way[w] = 0U;
-                    }
-                }
-                if (p.contains("lan_ip")) {
-                    uint8_t  proto    = uint8_t(p.value("proto", uint32_t(NAT_PROTO_TCP)));
-                    uint32_t h2       = rnd1_hash_tuple(p.value("lan_ip", 0U), p.value("remote_ip", 0U),
-                                                        uint16_t(p.value("lan_port", 0U)), uint16_t(p.value("remote_port", 0U)),
-                                                        proto, 0x9E3779B9U);
-                    uint32_t b2       = h2 & 0xFFFU;
+                uint32_t lan_ip_ev = p.contains("lan_ip")
+                    ? p.value("lan_ip", 0U)
+                    : clients[hot[idx].client_idx & 0x0FU].lan_ip;
+                uint32_t rem_ip_ev = p.contains("remote_ip") ? p.value("remote_ip", 0U) : hot[idx].remote_ip;
+                uint16_t lport_ev  = p.contains("lan_port") ? uint16_t(p.value("lan_port", 0U)) : hot[idx].lan_port;
+                uint16_t rport_ev  = p.contains("remote_port") ? uint16_t(p.value("remote_port", 0U)) : hot[idx].remote_port;
+                uint8_t  proto_ev  = p.contains("proto")
+                    ? uint8_t(p.value("proto", uint32_t(NAT_PROTO_TCP)))
+                    : uint8_t((hot[idx].flags & NAT_FLAG_PROTO_MASK) >> NAT_FLAG_PROTO_SHIFT);
+                uint32_t h2 = rnd1_hash_tuple(lan_ip_ev, rem_ip_ev, lport_ev, rport_ev, proto_ev, 0x9E3779B9U);
+                uint32_t b2 = h2 & 0xFFFU;
+
+                auto unlink_bucket = [&](uint32_t b) {
                     for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS; ++w) {
-                        if (nat_ul_slot_is_valid(ul_idx[b2].way[w]) && nat_ul_slot_idx(ul_idx[b2].way[w]) == idx) {
-                            ul_idx[b2].way[w] = 0U;
+                        uint32_t sv = ul_idx[b].way[w];
+                        if (!nat_ul_slot_is_valid(sv)) continue;
+                        uint16_t head_i = nat_ul_slot_idx(sv);
+                        if (head_i == idx) {
+                            uint16_t nxt = hot[idx].next_idx;
+                            if (nxt != 0xFFFFU) {
+                                uint32_t nh1 = hot[nxt].ul_hash_key;
+                                uint16_t ntag16 = uint16_t((nh1 >> 16) ^ (nh1 & 0xFFFFU));
+                                uint8_t nflags = UL_SLOT_FLAG_VALID |
+                                                 ((hot[nxt].next_idx != 0xFFFFU) ? UL_SLOT_FLAG_OVERFLOW : 0U);
+                                ul_idx[b].way[w] = nat_ul_slot_pack(ntag16, nxt, nflags);
+                            } else {
+                                ul_idx[b].way[w] = 0U;
+                            }
+                        } else if (nat_ul_slot_has_overflow(sv)) {
+                            uint16_t prev = head_i;
+                            for (uint32_t hops = 0U; prev != 0xFFFFU && hops < 16U; ++hops) {
+                                uint16_t nxt = hot[prev].next_idx;
+                                if (nxt == idx) {
+                                    hot[prev].next_idx = hot[idx].next_idx;
+                                    if (prev == head_i && hot[prev].next_idx == 0xFFFFU) {
+                                        uint32_t ph1 = hot[prev].ul_hash_key;
+                                        uint16_t ptag16 = uint16_t((ph1 >> 16) ^ (ph1 & 0xFFFFU));
+                                        ul_idx[b].way[w] = nat_ul_slot_pack(ptag16, prev, UL_SLOT_FLAG_VALID);
+                                    }
+                                    push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(prev), 0U);
+                                    break;
+                                }
+                                prev = nxt;
+                            }
                         }
                     }
-                }
+                };
+                unlink_bucket(b1);
+                if (b2 != b1) unlink_bucket(b2);
+                hot[idx].flags    = 0U;
+                hot[idx].next_idx = 0xFFFFU;
                 push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(idx), 0U);
             } else if (ev.type == "client_update") {
                 const auto& c = p.contains("client") ? p["client"] : p;
@@ -936,9 +975,76 @@ public:
             const uint32_t depth = ctrl->punt_prod - ctrl->punt_cons;
             if (depth > 0U) {
                 if (depth > n45_punt_peak_depth) n45_punt_peak_depth = depth;
+                const uint32_t pidx   = ctrl->punt_cons & SDI1_PUNT_RING_MASK;
+                const uint32_t fid    = uint32_t(ctrl->punt_ring[pidx].frame_id);
+                const uint32_t is_dl  = uint32_t(ctrl->punt_ring[pidx].is_dl);
+                const uint32_t act    = uint32_t(ctrl->punt_ring[pidx].action_code);
+                const uint32_t plen   = uint32_t(ctrl->punt_ring[pidx].pkt_len);
+                const uint32_t daddr  = uint32_t(ctrl->punt_ring[pidx].ddr_addr);
+                const uint32_t oid    = uint32_t(ctrl->punt_ring[pidx].owner_id);
+                const uint32_t sid    = uint32_t(ctrl->punt_ring[pidx].slot_id);
+                const uint32_t gen    = uint32_t(ctrl->punt_ring[pidx].generation);
+
+                /* Hold source buffer across the entire N45 slow-path service latency before reading */
                 if (sc.punt_n45_service_us > 0.0) {
                     wait(sc.punt_n45_service_us, sc_core::SC_US);
                     n45_punt_busy_us += sc.punt_n45_service_us;
+                }
+
+                bool valid_desc = (plen > 0U);
+                if (is_dl) {
+                    if (sid >= SDI1_DL_SLOT_COUNT || ctrl->dl_slot_punt_held[sid] == 0U ||
+                        ctrl->dl_slot_gen[sid] != gen) {
+                        valid_desc = false;
+                    } else {
+                        const uint32_t sbase = SDI1_DL_RX_POOL_BASE + sid * SDI1_DL_SLOT_BYTES;
+                        if (daddr < sbase || plen > SDI1_DL_SLOT_BYTES ||
+                            (daddr - sbase) + plen > SDI1_DL_SLOT_BYTES) {
+                            valid_desc = false;
+                        }
+                    }
+                } else {
+                    if (oid >= SDI1_AGG_OWNER_COUNT || !owner_in_use[oid] || owner_gen[oid] != gen) {
+                        valid_desc = false;
+                    } else {
+                        const uint32_t obase = SDI1_RX_AGG_POOL_BASE + oid * SDI1_AGG_SLOT_BYTES;
+                        if (daddr < obase || plen > SDI1_AGG_SLOT_BYTES ||
+                            (daddr - obase) + plen > SDI1_AGG_SLOT_BYTES) {
+                            valid_desc = false;
+                        }
+                    }
+                }
+
+                std::string phex;
+                if (!valid_desc) {
+                    punt_err = true;
+                } else {
+                    const uint32_t off = daddr - HYPERRAM_BASE;
+                    wait(hyperram.access_dma(true, off, plen, "n45_punt_rd"));
+                    phex = bytes_to_hex(hyperram.raw_ptr() + off, plen);
+                }
+
+                punt_packets.push_back({
+                    {"frame_id",    fid},
+                    {"is_dl",       is_dl},
+                    {"action_code", act},
+                    {"pkt_len",     plen},
+                    {"ddr_addr",    daddr},
+                    {"owner_id",    oid},
+                    {"slot_id",     sid},
+                    {"generation",  gen},
+                    {"pkt_hex",     phex}
+                });
+
+                /* Release source buffer ownership ONLY after N45 finishes reading the original packet */
+                if (is_dl) {
+                    if (sid < SDI1_DL_SLOT_COUNT) {
+                        ctrl->dl_slot_punt_held[sid] = 0U;
+                    }
+                } else {
+                    if (oid < SDI1_AGG_OWNER_COUNT) {
+                        ctrl->owners[oid].punt_rel_cnt = ctrl->owners[oid].punt_rel_cnt + 1U;
+                    }
                 }
                 ctrl->punt_cons = ctrl->punt_cons + 1U;
                 ++n45_punt_consumed;
@@ -985,13 +1091,23 @@ public:
             this->on_dtd_retired(fid, l3);
         };
 
-        while (ctrl->fw_ready != FW_SDIO_READY_MAGIC) {
+        while (ctrl->fw_ready == 0U) {
             wait(1.0, sc_core::SC_US);
             if (sc_core::sc_time_stamp().to_seconds() * 1e6 > 2000.0) {
-                std::cerr << "[VP++ SDIO] Timeout waiting for SDI1 fw_ready\n";
+                std::cerr << "[VP++ SDIO] Timeout waiting for SDI2 fw_ready\n";
                 sc_core::sc_stop();
                 return;
             }
+        }
+        if (ctrl->fw_ready != FW_SDIO_READY_MAGIC ||
+            ctrl->fw_abi_bytes != uint32_t(sizeof(n22_sdio_ctrl_t))) {
+            std::cerr << "[VP++ SDIO] Incompatible firmware ABI: magic=0x" << std::hex
+                      << uint32_t(ctrl->fw_ready) << " expected=0x" << FW_SDIO_READY_MAGIC
+                      << std::dec << " ctrl_bytes=" << uint32_t(ctrl->fw_abi_bytes)
+                      << " expected=" << sizeof(n22_sdio_ctrl_t) << "\n";
+            abi_ok = false;
+            sc_core::sc_stop();
+            return;
         }
         hyperram.reset_stats();
         abi_ok = true;
@@ -1154,6 +1270,7 @@ public:
             }
 
             owner_in_use[oid] = true;
+            owner_parse_done[oid] = false;
             owner_gen[oid] += 1U;
             --free_owners;
             if (free_owners < min_free_owners) min_free_owners = free_owners;
@@ -1184,6 +1301,8 @@ public:
             ctrl->owners[oid].frames_parsed = 0U;
             ctrl->owners[oid].err_offset    = 0xFFFFFFFFU;
             ctrl->owners[oid].src_port      = agg.src_port;
+            ctrl->owners[oid].punt_enq_cnt  = 0U;
+            ctrl->owners[oid].punt_rel_cnt  = 0U;
 
             uint32_t uidx = ctrl->ul_agg_prod & SDI1_AGG_OWNER_MASK;
             ctrl->ul_agg_ring[uidx].owner_id       = oid;
@@ -1225,8 +1344,15 @@ public:
             }
             bool waited_dl = false;
             const sc_core::sc_time dl_w_start = sc_core::sc_time_stamp();
+            auto dl_slots_punt_busy = [&]() -> bool {
+                for (uint32_t k = 0U; k < need_slots; ++k) {
+                    if (ctrl->dl_slot_punt_held[(slot_cursor + k) & SDI1_DL_SLOT_MASK] != 0U) return true;
+                }
+                return false;
+            };
             while ((uint32_t)(ctrl->dl_batch_prod - ctrl->dl_batch_cons) >= SDI1_DL_BATCH_RING_SIZE ||
-                   ((uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed) + need_slots) > SDI1_DL_SLOT_COUNT) {
+                   ((uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed) + need_slots) > SDI1_DL_SLOT_COUNT ||
+                   dl_slots_punt_busy()) {
                 if (!waited_dl) { ++dl_backpressure_count; waited_dl = true; }
                 wait(0.2, sc_core::SC_US);
             }
@@ -1246,6 +1372,8 @@ public:
                 std::memcpy(hyperram.raw_ptr() + (addr - HYPERRAM_BASE), l3.data(), l3.size());
                 wait(hyperram.access_dma(false, addr - HYPERRAM_BASE, uint32_t(l3.size()), "cell_dl_rx"));
                 ctrl->dl_slot_lens[slot] = uint16_t(l3.size());
+                dl_slot_gen_host[slot] += 1U;
+                ctrl->dl_slot_gen[slot]  = dl_slot_gen_host[slot];
                 dl_in_l3_bytes_total += l3.size();
                 const uint32_t fid_i = batch.first_frame_id + fi;
                 const double orig_t = (fi < batch.frame_arrivals_us.size()) ? batch.frame_arrivals_us[fi] : batch.arrival_us;
@@ -1557,6 +1685,7 @@ public:
         }
 
         owner_in_use[oid] = true;
+        owner_parse_done[oid] = false;
         owner_gen[oid] += 1U;
         --free_owners;
         if (free_owners < min_free_owners) min_free_owners = free_owners;
@@ -1575,6 +1704,8 @@ public:
         ctrl->owners[oid].frames_parsed = 0U;
         ctrl->owners[oid].err_offset    = 0xFFFFFFFFU;
         ctrl->owners[oid].src_port      = DP_PORT_SDIO_WIFI;
+        ctrl->owners[oid].punt_enq_cnt  = 0U;
+        ctrl->owners[oid].punt_rel_cnt  = 0U;
 
         uint32_t uidx = ctrl->ul_agg_prod & SDI1_AGG_OWNER_MASK;
         ctrl->ul_agg_ring[uidx].owner_id       = oid;
@@ -1794,11 +1925,7 @@ public:
                     owner_gen[oid] != gen || ctrl->owners[oid].refs != 0U) {
                     owner_err = true;
                 } else {
-                    owner_in_use[oid] = false;
-                    ctrl->owners[oid].state = SDI1_OWNER_FREE;
-                    ++free_owners;
-                    ++owners_released_count;
-                    owner_free_ev.notify(sc_core::SC_ZERO_TIME);
+                    owner_parse_done[oid] = true;
                 }
                 const uint32_t parsed_f = uint32_t(ctrl->owner_rel_ring[ridx].frames_parsed);
                 owner_parsed_frames[{oid, gen}] = parsed_f;
@@ -1812,6 +1939,18 @@ public:
                 });
                 ctrl->owner_rel_cons = ctrl->owner_rel_cons + 1U;
                 progress = true;
+            }
+            for (uint32_t oid_chk = 0U; oid_chk < SDI1_AGG_OWNER_COUNT; ++oid_chk) {
+                if (owner_in_use[oid_chk] && owner_parse_done[oid_chk] &&
+                    ctrl->owners[oid_chk].punt_enq_cnt == ctrl->owners[oid_chk].punt_rel_cnt) {
+                    owner_in_use[oid_chk] = false;
+                    owner_parse_done[oid_chk] = false;
+                    ctrl->owners[oid_chk].state = SDI1_OWNER_FREE;
+                    ++free_owners;
+                    ++owners_released_count;
+                    owner_free_ev.notify(sc_core::SC_ZERO_TIME);
+                    progress = true;
+                }
             }
 
             /* 3. Reap SDIO RX non-data msg forwards (0x12 TX confirm / 0x11 ctrl / 0x13 log) */
@@ -1981,7 +2120,14 @@ public:
                                       sdio_cfm_queue.empty() && ready_cfm_hostids.empty() && (sdio_inflight_frames == 0U) &&
                                       all_tx_slots_free &&
                                       (stage1_sdio_dma2_batches == stage3_tx_cfm_done_batches);
-            if (ul_all_done && dl_all_done && bus_all_done &&
+            bool all_dl_punt_slots_free = true;
+            for (uint32_t s_chk = 0U; s_chk < SDI1_DL_SLOT_COUNT; ++s_chk) {
+                if (ctrl->dl_slot_punt_held[s_chk] != 0U) { all_dl_punt_slots_free = false; break; }
+            }
+            const bool ctrl_all_done = (ctrl_events_applied == sc.ctrl_events.size()) &&
+                                       (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod);
+            if (ul_all_done && dl_all_done && bus_all_done && ctrl_all_done &&
+                all_dl_punt_slots_free &&
                 ctrl->comp_cons == ctrl->comp_prod &&
                 ctrl->owner_rel_cons == ctrl->owner_rel_prod &&
                 ctrl->tx_comp_cons == ctrl->tx_comp_prod &&
@@ -2149,7 +2295,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     for (bool u : host.tx_slot_in_use_host) { if (u) { all_tx_slots_free_end = false; break; } }
     const uint32_t avail_cap_end = (sc.sdio_init_credits > sc.sdio_reserved_credits)
         ? (sc.sdio_init_credits - sc.sdio_reserved_credits) : 0U;
-    const bool lifecycle_ok =
+    bool lifecycle_ok =
         (host.stage1_sdio_dma2_batches == host.stage2_cmd53_done_batches) &&
         (host.stage2_cmd53_done_batches == host.stage3_tx_cfm_done_batches) &&
         (host.stage1_sdio_dma2_frames == host.stage2_cmd53_done_frames) &&
@@ -2163,9 +2309,16 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         all_tx_slots_free_end &&
         !host.tx_slot_err &&
         !host.hostid_err &&
+        !host.punt_err &&
         host.inflight_hostids.empty() &&
         host.pending_dl_tx_info.empty() &&
+        (host.ctrl_events_applied == sc.ctrl_events.size()) &&
+        (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod) &&
+        (ctrl->punt_cons == ctrl->punt_prod) &&
         (uint32_t(ctrl->fw_ref_underflows) == 0U);
+    for (uint32_t s_chk = 0U; s_chk < SDI1_DL_SLOT_COUNT; ++s_chk) {
+        if (ctrl->dl_slot_punt_held[s_chk] != 0U) { lifecycle_ok = false; break; }
+    }
 
     nlohmann::json dtd_map = nlohmann::json::object();
     for (const auto& kv : host.dtd_l3_hex_by_frame) {
@@ -2179,6 +2332,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"buf_overflow_err",           host.buf_overflow_err},
         {"tx_slot_err",                host.tx_slot_err},
         {"hostid_err",                 host.hostid_err},
+        {"punt_err",                   host.punt_err},
         {"ul_count_ok",                ul_count_ok},
         {"dl_count_ok",                dl_count_ok},
         {"lifecycle_ok",               lifecycle_ok},
@@ -2348,7 +2502,8 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"tx_completions",    host.tx_completions},
         {"tx_aborts",         host.tx_aborts},
         {"confirmed_hostids", host.confirmed_hostids},
-        {"cfm_msgs_rx",       host.cfm_msgs_rx}
+        {"cfm_msgs_rx",       host.cfm_msgs_rx},
+        {"punt_packets",      host.punt_packets}
     };
 
     if (!out_json_path.empty()) {

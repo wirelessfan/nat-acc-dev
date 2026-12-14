@@ -19,7 +19,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import ipaddress
+import inspect
 import json
+import math
 import struct
 import subprocess
 import sys
@@ -2166,6 +2168,33 @@ _SDIO_PROFILE_ALLOWED_KEYS = {
 }
 
 
+_SDIO_VALID_CFM_MODES = {"timer", "rx_0x12"}
+_SDIO_VALID_CFM_POLICIES = {"per_batch", "coalesced", "piggyback", "piggyback_hybrid"}
+
+
+def _check_profile_num(k: str, v, allow_zero: bool, path: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"SDIO profile {path}: '{k}' must be a finite number, got {v!r}")
+    fv = float(v)
+    if not math.isfinite(fv):
+        raise ValueError(f"SDIO profile {path}: '{k}' must be finite, got {v!r}")
+    if allow_zero:
+        if fv < 0.0:
+            raise ValueError(f"SDIO profile {path}: '{k}' must be >= 0, got {v!r}")
+    else:
+        if fv <= 0.0:
+            raise ValueError(f"SDIO profile {path}: '{k}' must be > 0, got {v!r}")
+    return fv
+
+
+def _check_profile_int(k: str, v, min_v: int, max_v: int | None, path: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ValueError(f"SDIO profile {path}: '{k}' must be an integer, got {v!r}")
+    if v < min_v or (max_v is not None and v > max_v):
+        raise ValueError(f"SDIO profile {path}: '{k}' out of range [{min_v}, {max_v}], got {v!r}")
+    return v
+
+
 def load_sdio_profile_json(profile_path: str) -> dict:
     """Load and validate an external real-board SDIO timing calibration JSON profile."""
     if not profile_path:
@@ -2176,11 +2205,49 @@ def load_sdio_profile_json(profile_path: str) -> dict:
     unknown = sorted(set(raw.keys()) - _SDIO_PROFILE_ALLOWED_KEYS)
     if unknown:
         raise ValueError(f"Unknown keys in SDIO profile JSON {profile_path}: {unknown}")
-    return {k: v for k, v in raw.items() if k != "name"}
+
+    out: dict = {}
+    for k, v in raw.items():
+        if k == "name":
+            if not isinstance(v, str):
+                raise ValueError(f"SDIO profile {profile_path}: 'name' must be a string")
+            continue
+        elif k == "sdio_rate_mb_s":
+            out[k] = _check_profile_num(k, v, allow_zero=False, path=profile_path)
+        elif k in ("sdio_cmd53_us", "sdio_block_gap_us", "sdio_turnaround_us",
+                   "sdio_chip_sched_us", "sdio_cfm_us", "sdio_cfm_timeout_us"):
+            out[k] = _check_profile_num(k, v, allow_zero=True, path=profile_path)
+        elif k == "sdio_chip_profile":
+            out[k] = _check_profile_int(k, v, 0, 1, profile_path)
+        elif k == "sdio_cfm_mode":
+            if not isinstance(v, str) or v not in _SDIO_VALID_CFM_MODES:
+                raise ValueError(f"SDIO profile {profile_path}: invalid sdio_cfm_mode {v!r}")
+            out[k] = v
+        elif k == "sdio_cfm_policy":
+            if not isinstance(v, str) or v not in _SDIO_VALID_CFM_POLICIES:
+                raise ValueError(f"SDIO profile {profile_path}: invalid sdio_cfm_policy {v!r}")
+            out[k] = v
+        elif k == "sdio_cfm_low_credit_thresh":
+            out[k] = _check_profile_int(k, v, 0, None, profile_path)
+        elif k == "sdio_init_credits":
+            out[k] = _check_profile_int(k, v, 1, None, profile_path)
+        elif k == "sdio_reserved_credits":
+            out[k] = _check_profile_int(k, v, 0, None, profile_path)
+        elif k == "sdio_max_frames":
+            out[k] = _check_profile_int(k, v, 1, None, profile_path)
+
+    init_cr = out.get("sdio_init_credits", 32)
+    res_cr = out.get("sdio_reserved_credits", 2)
+    if res_cr >= init_cr:
+        raise ValueError(
+            f"SDIO profile {profile_path}: sdio_reserved_credits ({res_cr}) must be < sdio_init_credits ({init_cr})"
+        )
+    return out
 
 
 def run_sustain_sweep_mode(
     vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int,
+    sdio_profile_overrides: dict | None = None,
 ) -> list[dict]:
     """V0.9.5.3 Patch 2: Sustainable Throughput Sweep (DL:UL = 2:1, 240..290 Mbps, D40L 125us Typical Real)."""
     elf = build_sdio_fw(out_dir, opt="O2")
@@ -2208,6 +2275,8 @@ def run_sustain_sweep_mode(
             "sdio_turnaround_us": 3.0, "sdio_chip_sched_us": 4.0,
             "sdio_cfm_mode": "rx_0x12", "sdio_rx_0x12_inject": True, "dma2_mode": 1,
         })
+        if sdio_profile_overrides:
+            base_sc.update(sdio_profile_overrides)
         for pname, pcfg in policies:
             sc = json.loads(json.dumps(base_sc))
             sc.update(pcfg)
@@ -2237,6 +2306,7 @@ def run_sustain_sweep_mode(
 
 def run_hybrid_sweep_mode(
     vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int,
+    sdio_profile_overrides: dict | None = None,
 ) -> list[dict]:
     """V0.9.5.3 Patch 2: Hybrid Joint Parameter Sweep (timeout 150..1000us x low_credit 2..8)."""
     elf = build_sdio_fw(out_dir, opt="O2")
@@ -2255,6 +2325,8 @@ def run_hybrid_sweep_mode(
             "sdio_cfm_mode": "rx_0x12", "sdio_rx_0x12_inject": True,
             "sdio_cfm_policy": "piggyback_hybrid", "dma2_mode": 1,
         })
+        if sdio_profile_overrides:
+            base_sc.update(sdio_profile_overrides)
         print(f"\n=== V0.9.5.3 Patch 2: Hybrid Joint Sweep [{label}] ({duration_ms:.0f}ms, D40L 125us Typical Real) ===")
         print(
             f"{'TmoUs':>6} {'LowCr':>5} {'EffMbps':>8} {'DrainMs':>8} {'MinCr':>5} {'Cfm%':>6} "
@@ -2297,6 +2369,7 @@ def run_hybrid_sweep_mode(
 
 def run_dual_cap_sweep_mode(
     vp_bin: Path, out_dir: Path, duration_ms: float, irq_mode: str, tick_us: float, bg_cycles: int, sec_hdr_len: int,
+    sdio_profile_overrides: dict | None = None,
 ) -> list[dict]:
     """V0.9.5.3 Patch 2: USB + D40L Dual-Interface Joint Capacity Sweep at 330 Mbps."""
     elf = build_sdio_fw(out_dir, opt="O2")
@@ -2322,6 +2395,8 @@ def run_dual_cap_sweep_mode(
             "sdio_cfm_timeout_us": 500.0, "sdio_cfm_low_credit_thresh": 6,
             "dma2_mode": 1,
         })
+        if sdio_profile_overrides:
+            sc.update(sdio_profile_overrides)
         res = run_vp_sdio(
             vp_bin, elf, sc, out_dir, f"dual_usb{u_cnt}", irq_mode=irq_mode,
             sim_us=duration_ms * 1000.0 * 3.0 + 50000.0, tick_us=tick_us, bg_cycles=bg_cycles,
@@ -2352,11 +2427,32 @@ def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
     elf_o2 = build_sdio_fw(out_dir, opt="O2")
     elf_os = build_sdio_fw(out_dir, opt="Os")
 
-    # 17A: Real-board SDIO Profile JSON loader & schema guard
+    # 17A: Real-board SDIO Profile JSON loader, strict value validation & sweep signature guard
     prof_path = ROOT / "tools" / "sdio_d40l_typical_profile.json"
     prof_ov = load_sdio_profile_json(str(prof_path))
     assert prof_ov["sdio_cmd53_us"] == 5.0 and prof_ov["sdio_cfm_timeout_us"] == 300.0 and prof_ov["sdio_cfm_low_credit_thresh"] == 6
-    print("[V0.9.6 17A] DMA2 HW-SG SSOT & Real-Board SDIO Profile JSON Loader PASS")
+    for bad_idx, bad_obj in enumerate((
+        {"sdio_rate_mb_s": 0},
+        {"sdio_rate_mb_s": -10.0},
+        {"sdio_cmd53_us": -1.0},
+        {"sdio_cmd53_us": float("nan")},
+        {"sdio_cmd53_us": "5.0"},
+        {"sdio_cmd53_us": True},
+        {"sdio_cfm_policy": "bogus_policy"},
+        {"sdio_cfm_mode": "invalid_mode"},
+        {"sdio_init_credits": 4, "sdio_reserved_credits": 4},
+        {"sdio_init_credits": 4, "sdio_reserved_credits": 6},
+    )):
+        bad_p = out_dir / f"bad_prof_{bad_idx}.json"
+        bad_p.write_text(json.dumps(bad_obj, allow_nan=True), encoding="utf-8")
+        try:
+            load_sdio_profile_json(str(bad_p))
+            raise AssertionError(f"17A expected ValueError for bad profile {bad_obj}")
+        except ValueError:
+            pass
+    for fn in (run_sustain_sweep_mode, run_hybrid_sweep_mode, run_dual_cap_sweep_mode):
+        assert "sdio_profile_overrides" in inspect.signature(fn).parameters, f"Missing sdio_profile_overrides on {fn.__name__}"
+    print("[V0.9.6 17A] DMA2 HW-SG SSOT, SDIO Profile Validation & Sweep API Guard PASS")
 
     clients_p, flows_p = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO], n_flows=4)
     common_p = {
@@ -2406,13 +2502,24 @@ def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
             dl_batches=dl_mix_batches,
         )
         r_17b = run_vp_sdio(vp_bin, elf_cur, sc_17b, out_dir, f"v096_17b_punt_bp_{opt_lbl}", irq_mode="irq", sim_us=30000.0)
-        assert r_17b["abi_ok"] and r_17b["sim_done"] and r_17b["lifecycle_ok"] and r_17b["end_sdio_free_credits"] == 32
+        assert r_17b["abi_ok"] and r_17b["sim_done"] and r_17b["lifecycle_ok"] and not r_17b["punt_err"] and r_17b["end_sdio_free_credits"] == 32
         fw_b = r_17b["fw_counters"]
         assert fw_b["fw_punt_enqueued"] + fw_b["fw_punt_ring_drops"] == 24, fw_b
         assert fw_b["fw_punt_ring_drops"] > 0, f"17B ({opt_lbl}) expected tail drops under slow N45, got {fw_b}"
         assert fw_b["n45_punt_consumed"] == fw_b["fw_punt_enqueued"], fw_b
         assert fw_b["n45_punt_peak_depth"] <= 4, fw_b
         assert r_17b["dl_fwd_frames"] == 24, f"17B ({opt_lbl}) fast-path frames lost: {r_17b['dl_fwd_frames']}"
+        # Byte-for-byte original L3 verification of every N45-consumed PUNT packet
+        exp_dl_by_fid = {}
+        for batch_i in dl_mix_batches:
+            for pi, phex in enumerate(batch_i["l3_hex"]):
+                exp_dl_by_fid[batch_i["first_frame_id"] + pi] = phex
+        pp_b = r_17b["punt_packets"]
+        assert len(pp_b) == fw_b["n45_punt_consumed"] and len(pp_b) > 0
+        for rec in pp_b:
+            assert rec["is_dl"] == 1 and rec["pkt_len"] > 0 and rec["ddr_addr"] >= 0x40180000
+            assert 0 <= rec["slot_id"] < 128 and rec["generation"] >= 1
+            assert rec["pkt_hex"] == exp_dl_by_fid[rec["frame_id"]], f"17B ({opt_lbl}) PUNT byte mismatch fid={rec['frame_id']}"
     print(
         f"[V0.9.6 17B] N22->N45 PUNT Ring Backpressure & Tail-Drop (-O2 & -Os) PASS: "
         f"enq={fw_b['fw_punt_enqueued']} drop={fw_b['fw_punt_ring_drops']} peak={fw_b['n45_punt_peak_depth']}/4 fast_fwd=24/24"
@@ -2451,12 +2558,191 @@ def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
     assert r_17c["dl_fwd_frames"] == 96 * 2 and r_17c["ul_fwd_frames"] == 48
     assert fw_c["fw_punt_enqueued"] + fw_c["fw_punt_ring_drops"] == 96 + 48, fw_c
     assert fw_c["fw_punt_ring_drops"] > 0 and fw_c["n45_punt_consumed"] == fw_c["fw_punt_enqueued"], fw_c
+    assert not r_17c["punt_err"]
+    exp_17c_by_fid = {}
+    for batch_i in dl_flood:
+        for pi, phex in enumerate(batch_i["l3_hex"]):
+            exp_17c_by_fid[batch_i["first_frame_id"] + pi] = phex
+    for tick in range(96):
+        if tick % 2 == 0:
+            uf0 = 15000 + (tick // 2) * 2
+            exp_17c_by_fid[uf0] = _mk_ul(tick, ttl=64, sz=800).hex()
+            exp_17c_by_fid[uf0 + 1] = _mk_ul(tick + 1, ttl=1, sz=64).hex()
+    pp_c = r_17c["punt_packets"]
+    assert len(pp_c) == fw_c["n45_punt_consumed"] and len(pp_c) > 0
+    ul_punt_verified = 0
+    dl_punt_verified = 0
+    for rec in pp_c:
+        assert rec["pkt_len"] > 0 and rec["ddr_addr"] != 0 and rec["generation"] >= 1
+        assert rec["pkt_hex"] == exp_17c_by_fid[rec["frame_id"]], f"17C PUNT byte mismatch fid={rec['frame_id']}"
+        if rec["is_dl"] == 1:
+            dl_punt_verified += 1
+        else:
+            ul_punt_verified += 1
+    assert ul_punt_verified > 0 and dl_punt_verified > 0, f"17C expected both UL and DL PUNTs, got ul={ul_punt_verified} dl={dl_punt_verified}"
     assert r_17c["dl_e2e_p99_us"] < 800.0, f"17C fast-path DL P99 degraded under PUNT flood: {r_17c['dl_e2e_p99_us']}"
     print(
-        f"[V0.9.6 17C] PUNT Flood Isolation (12ms D40L 125us Typical) PASS: "
-        f"fast_dl=192/192 fast_ul=48/48 punt_enq={fw_c['fw_punt_enqueued']} punt_drop={fw_c['fw_punt_ring_drops']} "
-        f"dl_p99={r_17c['dl_e2e_p99_us']:.1f}us min_cr={r_17c['min_sdio_free_credits']}"
+        f"[V0.9.6 17C] PUNT Flood Isolation & Byte-Exact N45 Delivery (12ms D40L 125us Typical) PASS: "
+        f"fast_dl=192/192 fast_ul=48/48 punt_enq={fw_c['fw_punt_enqueued']} (ul={ul_punt_verified},dl={dl_punt_verified}) "
+        f"punt_drop={fw_c['fw_punt_ring_drops']} dl_p99={r_17c['dl_e2e_p99_us']:.1f}us min_cr={r_17c['min_sdio_free_credits']}"
     )
+
+    # 17D: Overflow-Chain Head & Middle flow_evict Guard (-O2 & -Os)
+    # Find 6 flows that hash to the exact same primary bucket b1 (causing way[0] overflow chain)
+    def _fnv_hash(lan_ip: int, rem_ip: int, lport: int, rport: int, proto: int, seed: int) -> int:
+        h = seed
+        for b in struct.pack(">IIHHB", lan_ip, rem_ip, lport, rport, proto):
+            h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+        return (h ^ (h >> 16)) & 0xFFFFFFFF
+
+    c0_ip = clients_p[0]["lan_ip"]
+    rem_base = int(ipaddress.IPv4Address("198.51.100.10"))
+    target_b1 = None
+    colliding = []
+    lp_cand = 20000
+    while len(colliding) < 6:
+        h1 = _fnv_hash(c0_ip, rem_base, lp_cand, 443, 1, 2166136261)
+        b1 = h1 & 0xFFF
+        if target_b1 is None:
+            target_b1 = b1
+        if b1 == target_b1:
+            idx_c = len(colliding)
+            colliding.append({
+                "idx": idx_c, "proto": 1, "client_idx": 0, "client_gen": 1, "port_gen": 0,
+                "lan_ip": c0_ip, "remote_ip": rem_base, "lan_port": lp_cand, "remote_port": 443,
+            })
+        lp_cand += 1
+    # Initial 4 flows fill b1/b2; then live flow_add flows 4 and 5 so way[0] becomes overflow chain 5 -> 4 -> head0
+    # Wait: fill b1 all 4 ways AND put extra flows so flow 4 & 5 definitely overflow way[0] of b1
+    # Even better: pick flows whose b1 == target_b1 and also fill their b2 buckets via 4 filler flows per b2, OR
+    # simply pre-fill 8 flows with b1 == target_b1 and b2 == same or add 10 colliding flows so overflow is guaranteed!
+    while len(colliding) < 10:
+        h1 = _fnv_hash(c0_ip, rem_base, lp_cand, 443, 1, 2166136261)
+        if (h1 & 0xFFF) == target_b1:
+            colliding.append({
+                "idx": len(colliding), "proto": 1, "client_idx": 0, "client_gen": 1, "port_gen": 0,
+                "lan_ip": c0_ip, "remote_ip": rem_base, "lan_port": lp_cand, "remote_port": 443,
+            })
+        lp_cand += 1
+    # Check which colliding flows land in b1 overflow chain using the exact same 2-choice placement
+    used_b = {}
+    placed_where = []
+    for fl in colliding:
+        h1 = _fnv_hash(fl["lan_ip"], fl["remote_ip"], fl["lan_port"], fl["remote_port"], 1, 2166136261)
+        h2 = _fnv_hash(fl["lan_ip"], fl["remote_ip"], fl["lan_port"], fl["remote_port"], 1, 0x9E3779B9)
+        b1, b2 = h1 & 0xFFF, h2 & 0xFFF
+        if used_b.get(b1, 0) < 4:
+            used_b[b1] = used_b.get(b1, 0) + 1
+            placed_where.append(("b1", b1))
+        elif used_b.get(b2, 0) < 4:
+            used_b[b2] = used_b.get(b2, 0) + 1
+            placed_where.append(("b2", b2))
+        else:
+            placed_where.append(("ovf", b1))
+    # Force an explicit 3-deep overflow chain in b1 by filling b2 of colliding[4] & colliding[5] with 4 fillers each
+    fillers = []
+    next_idx = len(colliding)
+    for target_fl in (colliding[4], colliding[5]):
+        tb2 = _fnv_hash(target_fl["lan_ip"], target_fl["remote_ip"], target_fl["lan_port"], target_fl["remote_port"], 1, 0x9E3779B9) & 0xFFF
+        found_f = 0
+        rp_c = 1000
+        while found_f < 4:
+            fh1 = _fnv_hash(c0_ip, rem_base + 1, 30000 + next_idx, rp_c, 1, 2166136261)
+            if (fh1 & 0xFFF) == tb2:
+                fillers.append({
+                    "idx": next_idx, "proto": 1, "client_idx": 0, "client_gen": 1, "port_gen": 0,
+                    "lan_ip": c0_ip, "remote_ip": rem_base + 1, "lan_port": 30000 + next_idx, "remote_port": rp_c,
+                })
+                next_idx += 1
+                found_f += 1
+            rp_c += 1
+    init_flows_17d = colliding[:4] + fillers + [colliding[4], colliding[5]]
+    # colliding[5] is now guaranteed head of b1.way[0] -> colliding[4] -> colliding[0]
+    def _mk_ul_fl(fl_x: dict, tag_b: int) -> bytes:
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl_x["lan_ip"])), fl_x["lan_port"],
+            str(ipaddress.IPv4Address(fl_x["remote_ip"])), fl_x["remote_port"],
+            bytes([tag_b & 0xFF]) * 80, ttl=64,
+        )
+    ul_17d = [
+        {
+            "batch_id": 0, "arrival_us": 10.0, "first_frame_id": 18000, "expected_frames": 3, "now_tick": 1,
+            "src_port": DP_PORT_WIFI_SDIO,
+            "wire_hex": _pack_sdio_rx_l3_list([
+                _mk_ul_fl(colliding[5], 0x51), _mk_ul_fl(colliding[4], 0x41), _mk_ul_fl(colliding[0], 0x01)
+            ]).hex(),
+        },
+        {
+            "batch_id": 1, "arrival_us": 200.0, "first_frame_id": 18003, "expected_frames": 3, "now_tick": 2,
+            "src_port": DP_PORT_WIFI_SDIO,
+            "wire_hex": _pack_sdio_rx_l3_list([
+                _mk_ul_fl(colliding[5], 0x52), _mk_ul_fl(colliding[4], 0x42), _mk_ul_fl(colliding[0], 0x02)
+            ]).hex(),
+        },
+    ]
+    for opt_lbl, elf_cur in (("O2", elf_o2), ("Os", elf_os)):
+        sc_17d = dict(
+            common_p,
+            flows=init_flows_17d,
+            ul_aggregates=ul_17d,
+            dl_batches=[],
+            ctrl_events=[{"time_us": 100.0, "type": "flow_evict", "idx": colliding[5]["idx"]}],
+        )
+        r_17d = run_vp_sdio(vp_bin, elf_cur, sc_17d, out_dir, f"v096_17d_ovf_evict_{opt_lbl}", irq_mode="irq", sim_us=15000.0)
+        assert r_17d["abi_ok"] and r_17d["sim_done"] and r_17d["lifecycle_ok"] and not r_17d["punt_err"]
+        acts_d = {c["frame_id"]: c["action_code"] for c in r_17d["frame_completions"]}
+        hit_acts = {1, 2, 9, 10}
+        assert acts_d[18000] in hit_acts and acts_d[18001] in hit_acts and acts_d[18002] in hit_acts, f"17D pre-evict ({opt_lbl}): {acts_d}"
+        assert acts_d[18003] == 5, f"17D evicted head should be PUNT_INDEX(5), got {acts_d}"
+        assert acts_d[18004] in hit_acts and acts_d[18005] in hit_acts, f"17D surviving chain flows broken ({opt_lbl}): {acts_d}"
+    print("[V0.9.6 17D] Overflow-Chain Head Eviction Preserves Surviving Flows (-O2 & -Os) PASS")
+
+    # 17E: Auto-Shutdown Waits for Late-Scheduled ctrl_events (IRQ & WFI)
+    for imode in ("irq", "wfi"):
+        sc_17e = dict(
+            common_p,
+            ul_aggregates=[],
+            dl_batches=[{
+                "batch_id": 0, "arrival_us": 10.0, "first_frame_id": 19000, "now_tick": 1,
+                "l3_hex": [_mk_dl(0, ttl=64, sz=100).hex()],
+            }],
+            ctrl_events=[{"time_us": 100.0, "type": "flow_evict", "idx": flows_p[0]["idx"]}],
+        )
+        r_17e = run_vp_sdio(vp_bin, elf_o2, sc_17e, out_dir, f"v096_17e_late_ctrl_{imode}", irq_mode=imode, sim_us=15000.0)
+        assert r_17e["abi_ok"] and r_17e["sim_done"] and r_17e["lifecycle_ok"]
+        fw_e = r_17e["fw_counters"]
+        assert fw_e["ctrl_events_applied"] == 1 and fw_e["fw_ctrl_inv_processed"] == 1, f"17E ({imode}) skipped late ctrl_event: {fw_e}"
+    print("[V0.9.6 17E] Auto-Shutdown Waits for Late-Scheduled ctrl_events (IRQ & WFI) PASS")
+
+    # 17F: Legacy 'SDI1' ABI Handshake Rejection Guard
+    from n22_bidi_fw_replay import n22_toolchain
+    legacy_c = out_dir / "legacy_sdi1_stub.c"
+    legacy_elf = out_dir / "legacy_sdi1_stub.elf"
+    legacy_c.write_text(
+        "#include <stdint.h>\n"
+        "void n22_irq_handler(uint32_t mcause) { (void)mcause; }\n"
+        "int main(void) {\n"
+        "    *(volatile uint32_t *)0x10001800U = 0x53444931U;\n"
+        "    for (;;) { __asm__ volatile(\"nop\"); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    cc, cc_flags = n22_toolchain()
+    fw_dir = ROOT / "firmware"
+    subprocess.run(
+        [
+            str(cc), *cc_flags, "-Os", "-ffreestanding", "-nostdlib",
+            "-msmall-data-limit=0", "-mno-relax", "-mno-save-restore",
+            "-T", str(fw_dir / "n22_ul_fw.ld"),
+            str(fw_dir / "n22_ul_start.S"), str(legacy_c),
+            "-o", str(legacy_elf),
+        ],
+        check=True,
+    )
+    sc_17f = dict(common_p, ul_aggregates=[], dl_batches=[])
+    r_17f = run_vp_sdio(vp_bin, legacy_elf, sc_17f, out_dir, "v096_17f_legacy_abi", irq_mode="irq", sim_us=5000.0, allow_fail=True)
+    assert r_17f["abi_ok"] is False, f"17F expected abi_ok=False for legacy SDI1 ELF, got {r_17f}"
+    print("[V0.9.6 17F] Legacy 'SDI1' ABI Handshake Rejected Immediately (abi_ok=False) PASS")
 
 
 def main() -> int:
