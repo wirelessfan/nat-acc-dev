@@ -44,6 +44,8 @@ struct Dma2Regs {
     uint32_t queue_depth;   /* 0x20: (RO) Current pending/in-flight jobs in HW FIFO */
     uint32_t completed_cnt; /* 0x24: (RO) Monotonic completed DMA2 jobs */
     uint32_t sg_descs_done; /* 0x28: (RO) Monotonic completed SG descriptors */
+    uint32_t err_tag_mask;  /* 0x2C: (RO/W1C) Per-tag AXI error bitmask (bit = client_idx & 31, bit31 = FIFO_OVF) */
+    uint32_t fifo_ovf_cnt;  /* 0x30: (RO) Rejected submissions when queue_depth >= MAX_QUEUE (32) */
 };
 
 class Dma2SgTlm : public sc_core::sc_module {
@@ -56,6 +58,7 @@ public:
     static constexpr uint32_t STAT_BUSY     = 0x1U;
     static constexpr uint32_t STAT_DONE     = 0x2U;
     static constexpr uint32_t STAT_AXI_ERR  = 0x4U;
+    static constexpr uint32_t STAT_FIFO_OVF = 0x8U;
     static constexpr size_t   MAX_QUEUE     = 32U;
     static constexpr uint32_t MAX_SG_DESCS  = 64U;
 
@@ -113,21 +116,36 @@ private:
                 const bool kick_single = (val & CTRL_START) != 0U;
                 const bool kick_sg     = (val & CTRL_SG_START) != 0U;
                 if (kick_single || kick_sg) {
-                    Dma2Job job;
-                    job.is_sg         = kick_sg;
-                    job.src_addr      = regs_.src_addr;
-                    job.dst_addr      = regs_.dst_addr;
-                    job.length        = regs_.length;
-                    job.client_idx    = regs_.client_idx;
-                    job.sg_desc_addr  = regs_.sg_desc_addr;
-                    job.sg_desc_count = std::min<uint32_t>(regs_.sg_desc_count, MAX_SG_DESCS);
-                    job_queue_.push_back(job);
-                    regs_.queue_depth = uint32_t(job_queue_.size()) + (in_flight_ ? 1U : 0U);
-                    regs_.status |= STAT_BUSY;
-                    start_ev_.notify(delay);
+                    const size_t cur_depth = job_queue_.size() + (in_flight_ ? 1U : 0U);
+                    if (cur_depth >= MAX_QUEUE) {
+                        regs_.status |= (STAT_AXI_ERR | STAT_FIFO_OVF);
+                        regs_.err_tag_mask |= (1U << 31);
+                        ++regs_.fifo_ovf_cnt;
+                        irq_changed_.notify(sc_core::SC_ZERO_TIME);
+                    } else {
+                        Dma2Job job;
+                        job.is_sg         = kick_sg;
+                        job.src_addr      = regs_.src_addr;
+                        job.dst_addr      = regs_.dst_addr;
+                        job.length        = regs_.length;
+                        job.client_idx    = regs_.client_idx;
+                        job.sg_desc_addr  = regs_.sg_desc_addr;
+                        job.sg_desc_count = std::min<uint32_t>(regs_.sg_desc_count, MAX_SG_DESCS);
+                        job_queue_.push_back(job);
+                        regs_.queue_depth = uint32_t(job_queue_.size()) + (in_flight_ ? 1U : 0U);
+                        regs_.status |= STAT_BUSY;
+                        start_ev_.notify(delay);
+                    }
                 }
             } else if (off == 0x04U) {
-                regs_.status &= ~(val & (STAT_DONE | STAT_AXI_ERR));
+                regs_.status &= ~(val & (STAT_DONE | STAT_AXI_ERR | STAT_FIFO_OVF));
+                if (val & STAT_AXI_ERR) regs_.err_tag_mask = 0U;
+                irq_changed_.notify(sc_core::SC_ZERO_TIME);
+            } else if (off == 0x2CU) {
+                regs_.err_tag_mask &= ~val;
+                if (regs_.err_tag_mask == 0U) {
+                    regs_.status &= ~(STAT_AXI_ERR | STAT_FIFO_OVF);
+                }
                 irq_changed_.notify(sc_core::SC_ZERO_TIME);
             } else if (off < 0x20U) {
                 std::memcpy(reinterpret_cast<uint8_t*>(&regs_) + off, &val, 4U);
@@ -186,6 +204,7 @@ private:
 
             const double t_start_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
             bool axi_err = false;
+            uint32_t job_err_mask = 0U;
             uint32_t total_bytes = 0U;
             uint32_t descs_ran = 0U;
 
@@ -194,6 +213,7 @@ private:
                     total_bytes = job.length;
                     if (!execute_transfer(job.src_addr, job.dst_addr, job.length, chunk)) {
                         axi_err = true;
+                        job_err_mask |= (1U << (job.client_idx & 31U));
                     }
                     descs_ran = 1U;
                 }
@@ -209,6 +229,7 @@ private:
                 axi_sock->b_transport(rd_desc, dd);
                 if (rd_desc.is_response_error()) {
                     axi_err = true;
+                    job_err_mask |= (1U << (job.client_idx & 31U));
                 } else {
                     wait(dd);
                     for (uint32_t i = 0; i < job.sg_desc_count; ++i) {
@@ -217,7 +238,8 @@ private:
                         total_bytes += d.length;
                         if (!execute_transfer(d.src_addr, d.dst_addr, d.length, chunk)) {
                             axi_err = true;
-                            break;
+                            job_err_mask |= (1U << (d.client_idx & 31U));
+                            continue;
                         }
                         ++descs_ran;
                         ++regs_.sg_descs_done;
@@ -245,6 +267,7 @@ private:
             regs_.queue_depth = uint32_t(job_queue_.size());
             if (axi_err) {
                 regs_.status |= STAT_AXI_ERR;
+                regs_.err_tag_mask |= job_err_mask;
             }
             if (job_queue_.empty()) {
                 regs_.status &= ~STAT_BUSY;

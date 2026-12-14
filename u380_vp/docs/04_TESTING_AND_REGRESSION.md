@@ -142,3 +142,9 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
 - **独立量化评估入口**：
   - `python3 u380_vp/scripts/n22_sdio_replay.py --mode sdio_cal --duration-ms 20.0`：D40L（`100 / 125 / 150 µs`）与 DW（`62.5/37.5` & `75/25`）跨 4 组真实板级时序角点（`Ideal_V0952` / `Typical_Real` / `Mod_Heavy` / `Worst_Heavy`）的可用带宽标定扫描。
   - `python3 u380_vp/scripts/n22_sdio_replay.py --mode dma2_compare --duration-ms 20.0`：同流量下 `sync_dma2` vs `async_dma2` vs `hw_sg` 跨 `T1 / T1_ack1 / T2 / T3 / T4` 周期、CPU 余量、门铃次数与 P99 延迟对照。
+  - **Patch 1 复现守卫（P0-1..P0-3 / P1-1..P1-3 / P2 / 3E 确认边界）**：
+    - `P0-1`：`128+2` 帧 DL 源槽回绕逐字节校验（`160 B / 1460 B` × `USB / SDIO` × `async / hw_sg` × `-O2 / -Os`），`fw_dl_frames_consumed` 严格按 DMA2 完成序号延迟推进。
+    - `P0-2`：`HW-SG` 第二帧 PUNT（`[正常, TTL=1, 正常, 正常]`）bank 切换与 3/4 转发逐字节校验（`-O2 / -Os`）。
+    - `P0-3` / `P1-1`：`Dma2SgTlm` 新增 `err_tag_mask`（`0x2C`, RO/W1C）与 `fifo_ovf_cnt`（`0x30`, RO）并强制 `MAX_QUEUE = 32` 溢出拦截（P2）；USB+SDIO 混合批次错误严格按出口标签隔离，单帧预取错误不污染后续批次。
+    - `P1-2` / `P1-3`：512 B 块间隙修正为 `max(0, N - 1)` 计费（1 块 `0.0 µs`、4 块 `1.5 µs`）；Guard 3D 补齐吞吐与 P99 显式门限（`T4` 显式标注 `[CPU-BOUND]`）。
+    - `3E` & `--mode cfm_sweep`：支持 4 种 `0x12` 确认策略（`per_batch` / `coalesced` / `piggyback` / `piggyback_hybrid`），在纯 DL、稀疏 UL、低信用耗尽（`8/2`）与尾批确认边界下零死锁闭环，并提供 `20 / 100 / 500 ms` 长稳对比扫描。
