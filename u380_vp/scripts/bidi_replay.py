@@ -29,10 +29,11 @@ def ipv4_checksum(data: bytes) -> int:
 
 
 def tcp_packet(src_ip: str, src_port: int, dst_ip: str, dst_port: int, payload: bytes,
-               ttl: int = 64, flags: int = 0x10, data_offset: int = 5) -> bytes:
+               ttl: int = 64, flags: int = 0x10, data_offset: int = 5,
+               seq: int = 1000, ack: int = 2000) -> bytes:
     src = socket.inet_aton(src_ip)
     dst = socket.inet_aton(dst_ip)
-    tcp_hdr = struct.pack("!HHIIBBHHH", src_port, dst_port, 1000, 2000, (data_offset << 4), flags, 65535, 0, 0)
+    tcp_hdr = struct.pack("!HHIIBBHHH", src_port, dst_port, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF, (data_offset << 4), flags, 65535, 0, 0)
     tcp_len = len(tcp_hdr) + len(payload)
     pseudo = src + dst + struct.pack("!BBH", 0, 6, tcp_len)
     tcsum = ipv4_checksum(pseudo + tcp_hdr + payload)

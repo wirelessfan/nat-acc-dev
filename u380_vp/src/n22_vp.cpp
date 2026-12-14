@@ -1371,3 +1371,5 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
 }
 
 } // namespace u380
+
+#include "n22_rndis_host.hpp"
