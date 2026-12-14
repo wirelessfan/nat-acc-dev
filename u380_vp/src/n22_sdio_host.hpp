@@ -84,6 +84,8 @@ struct SdioScenario {
     uint32_t dma2_mode = SDI1_DMA2_MODE_SYNC; /* V0.9.5.3: 0=sync, 1=async, 2=hw_sg */
     uint32_t punt_ring_cap = SDI1_PUNT_RING_SIZE; /* V0.9.6: N22->N45 PUNT ring depth (1..32) */
     double   punt_n45_service_us = 0.0;           /* V0.9.6: N45 slow-path service time per PUNT (us) */
+    bool     punt_auto_install = false;           /* V0.9.6 B2: N45 event-driven flow_add on UL first-pkt PUNT */
+    uint32_t punt_install_base_idx = 100U;        /* V0.9.6 B2: starting NAT flow idx for N45 auto-install */
 
     /* USB bus parameters */
     double   usb_rate_mb_s = 48.0;
@@ -138,6 +140,8 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
     sc.dma2_mode                  = j.value("dma2_mode", uint32_t(SDI1_DMA2_MODE_SYNC));
     sc.punt_ring_cap              = j.value("punt_ring_cap", uint32_t(SDI1_PUNT_RING_SIZE));
     sc.punt_n45_service_us        = j.value("punt_n45_service_us", 0.0);
+    sc.punt_auto_install          = j.value("punt_auto_install", false);
+    sc.punt_install_base_idx      = j.value("punt_install_base_idx", 100U);
     sc.usb_rate_mb_s         = j.value("usb_rate_mb_s", 48.0);
     sc.usb_setup_us          = j.value("usb_setup_us", 2.0);
 
@@ -460,6 +464,24 @@ public:
     uint32_t      n45_punt_consumed = 0U;
     uint32_t      n45_punt_peak_depth = 0U;
     double        n45_punt_busy_us = 0.0;
+    uint32_t      n45_flows_installed = 0U;
+    uint32_t      n45_flows_dedup = 0U;
+    uint32_t      n45_next_flow_idx = 100U;
+    struct N45FlowKey {
+        uint32_t lan_ip;
+        uint32_t rem_ip;
+        uint16_t lan_port;
+        uint16_t rem_port;
+        uint8_t  proto;
+        bool operator<(const N45FlowKey& o) const {
+            if (lan_ip != o.lan_ip) return lan_ip < o.lan_ip;
+            if (rem_ip != o.rem_ip) return rem_ip < o.rem_ip;
+            if (lan_port != o.lan_port) return lan_port < o.lan_port;
+            if (rem_port != o.rem_port) return rem_port < o.rem_port;
+            return proto < o.proto;
+        }
+    };
+    std::map<N45FlowKey, uint16_t> n45_installed_flows;
     SdioScenario& sc;
     N22TimingCounters& stats;
     const double period_ns;
@@ -645,6 +667,7 @@ public:
           tick_us(t_us), bg_cycles(bg_c), dtd_hook(hook_ref),
           sdio_free_credits(sc_ref.sdio_init_credits),
           min_sdio_free_credits(sc_ref.sdio_init_credits) {
+        n45_next_flow_idx = sc_ref.punt_install_base_idx;
         owner_in_use.fill(false);
         owner_parse_done.fill(false);
         dl_slot_gen_host.fill(0U);
@@ -816,6 +839,79 @@ public:
         trigger_mei_doorbell();
     }
 
+    bool install_flow_entry(volatile n22_sdio_ctrl_t* ctrl, uint16_t idx, uint8_t proto,
+                            uint8_t cidx, uint8_t cgen, uint8_t pgen,
+                            uint32_t lan_ip, uint32_t rem_ip, uint16_t lan_port, uint16_t rem_port) {
+        if (idx >= NAT_MAX_FLOWS) return false;
+        auto* ul_idx = reinterpret_cast<ul_hash_bucket_t*>(sram.raw_ptr() + SRAM_UL_IDX_OFFSET);
+        auto* hot    = reinterpret_cast<nat_hot_entry_t*>(hyperram.raw_ptr());
+
+        const uint32_t h1 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 2166136261U);
+        const uint32_t h2 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 0x9E3779B9U);
+        const uint32_t b1 = h1 & 0xFFFU;
+        const uint32_t b2 = h2 & 0xFFFU;
+        const uint16_t tag16 = uint16_t((h1 >> 16) ^ (h1 & 0xFFFFU));
+
+        /* Idempotency guard: if this exact idx+tuple is already live in hot[], avoid duplicate UL index insertion */
+        if ((hot[idx].flags & NAT_FLAG_VALID) != 0U &&
+            hot[idx].ul_hash_key == h1 &&
+            hot[idx].client_idx == cidx &&
+            hot[idx].client_gen == cgen &&
+            hot[idx].port_gen == pgen &&
+            hot[idx].lan_port == lan_port &&
+            hot[idx].remote_port == rem_port &&
+            hot[idx].remote_ip == rem_ip) {
+            return false;
+        }
+
+        /* Check if idx is already linked in b1/b2 so we never create a self-loop in an overflow chain */
+        auto is_idx_linked = [&](uint32_t b) -> bool {
+            for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS; ++w) {
+                uint32_t sv = ul_idx[b].way[w];
+                if (!nat_ul_slot_is_valid(sv)) continue;
+                uint16_t cur = nat_ul_slot_idx(sv);
+                for (uint32_t hops = 0U; cur != 0xFFFFU && hops < 16U; ++hops) {
+                    if (cur == idx) return true;
+                    cur = hot[cur].next_idx;
+                }
+            }
+            return false;
+        };
+        const bool already_linked = is_idx_linked(b1) || (b2 != b1 && is_idx_linked(b2));
+
+        hot[idx].flags       = uint8_t(NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED | (proto << NAT_FLAG_PROTO_SHIFT));
+        hot[idx].client_idx  = cidx;
+        hot[idx].client_gen  = cgen;
+        hot[idx].port_gen    = pgen;
+        hot[idx].lan_port    = lan_port;
+        hot[idx].remote_port = rem_port;
+        hot[idx].remote_ip   = rem_ip;
+        hot[idx].ul_hash_key = h1;
+        if (!already_linked) {
+            hot[idx].next_idx = 0xFFFFU;
+            bool placed = false;
+            for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
+                if (!nat_ul_slot_is_valid(ul_idx[b1].way[w])) {
+                    ul_idx[b1].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
+                    placed = true;
+                }
+            }
+            for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
+                if (!nat_ul_slot_is_valid(ul_idx[b2].way[w])) {
+                    ul_idx[b2].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
+                    placed = true;
+                }
+            }
+            if (!placed) {
+                uint16_t head = nat_ul_slot_idx(ul_idx[b1].way[0]);
+                hot[idx].next_idx = head;
+                ul_idx[b1].way[0] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID | UL_SLOT_FLAG_OVERFLOW);
+            }
+        }
+        push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(idx), 0U);
+        return true;
+    }
+
     void ctrl_plane_thread() {
         wait(fw_booted_ev);
         auto* ctrl    = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
@@ -840,42 +936,7 @@ public:
                 uint32_t rem_ip   = f.value("remote_ip", 0U);
                 uint16_t lan_port = uint16_t(f.value("lan_port", 0U));
                 uint16_t rem_port = uint16_t(f.value("remote_port", 0U));
-
-                uint32_t h1 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 2166136261U);
-                uint32_t h2 = rnd1_hash_tuple(lan_ip, rem_ip, lan_port, rem_port, proto, 0x9E3779B9U);
-                uint32_t b1 = h1 & 0xFFFU;
-                uint32_t b2 = h2 & 0xFFFU;
-                uint16_t tag16 = uint16_t((h1 >> 16) ^ (h1 & 0xFFFFU));
-
-                hot[idx].flags       = uint8_t(NAT_FLAG_VALID | NAT_FLAG_ESTABLISHED | (proto << NAT_FLAG_PROTO_SHIFT));
-                hot[idx].client_idx  = cidx;
-                hot[idx].client_gen  = cgen;
-                hot[idx].port_gen    = pgen;
-                hot[idx].lan_port    = lan_port;
-                hot[idx].remote_port = rem_port;
-                hot[idx].remote_ip   = rem_ip;
-                hot[idx].ul_hash_key = h1;
-                hot[idx].next_idx    = 0xFFFFU;
-
-                bool placed = false;
-                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
-                    if (!nat_ul_slot_is_valid(ul_idx[b1].way[w])) {
-                        ul_idx[b1].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
-                        placed = true;
-                    }
-                }
-                for (uint32_t w = 0; w < NAT_UL_BUCKET_WAYS && !placed; ++w) {
-                    if (!nat_ul_slot_is_valid(ul_idx[b2].way[w])) {
-                        ul_idx[b2].way[w] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID);
-                        placed = true;
-                    }
-                }
-                if (!placed) {
-                    uint16_t head = nat_ul_slot_idx(ul_idx[b1].way[0]);
-                    hot[idx].next_idx = head;
-                    ul_idx[b1].way[0] = nat_ul_slot_pack(tag16, idx, UL_SLOT_FLAG_VALID | UL_SLOT_FLAG_OVERFLOW);
-                }
-                push_ctrl_inv(ctrl, SDI1_INV_OP_FLOW_ENTRY, uint32_t(idx), 0U);
+                install_flow_entry(ctrl, idx, proto, cidx, cgen, pgen, lan_ip, rem_ip, lan_port, rem_port);
             } else if (ev.type == "flow_evict") {
                 uint16_t idx = uint16_t(p.value("idx", 0U));
                 uint32_t h1  = hot[idx].ul_hash_key;
@@ -1003,24 +1064,90 @@ public:
                 }
 
                 std::string phex;
+                int32_t installed_idx = -1;
                 if (!valid_desc) {
                     punt_err = true;
                 } else {
                     const uint32_t off = daddr - HYPERRAM_BASE;
                     wait(hyperram.access_dma(true, off, plen, "n45_punt_rd"));
-                    phex = bytes_to_hex(hyperram.raw_ptr() + off, plen);
+                    const uint8_t* pkt = hyperram.raw_ptr() + off;
+                    phex = bytes_to_hex(pkt, plen);
+
+                    /* V0.9.6 Batch 2: Event-driven first-packet PUNT -> N45 conntrack flow_add -> fast-path cutover */
+                    if (sc.punt_auto_install && is_dl == 0U &&
+                        (act == SDI1_ACT_PUNT_INDEX || act == SDI1_ACT_PUNT_TCP_CTRL || act == SDI1_ACT_PUNT_ENTRY) &&
+                        plen >= 28U && ((pkt[0] >> 4) == 4U)) {
+                        const uint32_t ihl = uint32_t(pkt[0] & 0x0FU) * 4U;
+                        const uint8_t ip_ttl = pkt[8];
+                        const uint8_t ip_proto = pkt[9];
+                        if (ihl >= 20U && plen >= ihl + 8U && ip_ttl > 1U &&
+                            (ip_proto == 6U || ip_proto == 17U)) {
+                            const uint8_t nat_proto = (ip_proto == 6U) ? uint8_t(NAT_PROTO_TCP) : uint8_t(NAT_PROTO_UDP);
+                            const uint32_t src_ip = (uint32_t(pkt[12]) << 24) | (uint32_t(pkt[13]) << 16) |
+                                                    (uint32_t(pkt[14]) << 8)  | uint32_t(pkt[15]);
+                            const uint32_t dst_ip = (uint32_t(pkt[16]) << 24) | (uint32_t(pkt[17]) << 16) |
+                                                    (uint32_t(pkt[18]) << 8)  | uint32_t(pkt[19]);
+                            const uint16_t src_port = uint16_t((uint16_t(pkt[ihl]) << 8) | pkt[ihl + 1U]);
+                            const uint16_t dst_port = uint16_t((uint16_t(pkt[ihl + 2U]) << 8) | pkt[ihl + 3U]);
+
+                            auto* clients = reinterpret_cast<nat_client_entry_t*>(sram.raw_ptr() + SRAM_CLIENT_OFFSET);
+                            auto* hot     = reinterpret_cast<nat_hot_entry_t*>(hyperram.raw_ptr());
+                            int32_t match_cidx = -1;
+                            for (uint32_t ci = 0U; ci < NAT_MAX_CLIENTS; ++ci) {
+                                if ((clients[ci].flags & 1U) != 0U && clients[ci].lan_ip == src_ip) {
+                                    match_cidx = int32_t(ci);
+                                    break;
+                                }
+                            }
+                            if (match_cidx >= 0) {
+                                const N45FlowKey fkey{src_ip, dst_ip, src_port, dst_port, nat_proto};
+                                auto it = n45_installed_flows.find(fkey);
+                                if (it != n45_installed_flows.end() &&
+                                    (hot[it->second].flags & NAT_FLAG_VALID) != 0U) {
+                                    /* Concurrent duplicate PUNT while flow is already active */
+                                    ++n45_flows_dedup;
+                                } else {
+                                    uint16_t alloc_idx = 0xFFFFU;
+                                    if (it != n45_installed_flows.end()) {
+                                        /* Re-establishing a previously evicted flow on its original slot */
+                                        alloc_idx = it->second;
+                                    } else {
+                                        for (uint32_t probe = 0U; probe < NAT_MAX_FLOWS; ++probe) {
+                                            uint32_t cand = (n45_next_flow_idx + probe) % NAT_MAX_FLOWS;
+                                            if ((hot[cand].flags & NAT_FLAG_VALID) == 0U) {
+                                                alloc_idx = uint16_t(cand);
+                                                n45_next_flow_idx = (cand + 1U) % NAT_MAX_FLOWS;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (alloc_idx != 0xFFFFU) {
+                                        const uint8_t cgen = clients[match_cidx].client_gen;
+                                        if (install_flow_entry(ctrl, alloc_idx, nat_proto,
+                                                               uint8_t(match_cidx), cgen, 0U,
+                                                               src_ip, dst_ip, src_port, dst_port)) {
+                                            n45_installed_flows[fkey] = alloc_idx;
+                                            ++n45_flows_installed;
+                                            installed_idx = int32_t(alloc_idx);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 punt_packets.push_back({
-                    {"frame_id",    fid},
-                    {"is_dl",       is_dl},
-                    {"action_code", act},
-                    {"pkt_len",     plen},
-                    {"ddr_addr",    daddr},
-                    {"owner_id",    oid},
-                    {"slot_id",     sid},
-                    {"generation",  gen},
-                    {"pkt_hex",     phex}
+                    {"frame_id",      fid},
+                    {"is_dl",         is_dl},
+                    {"action_code",   act},
+                    {"pkt_len",       plen},
+                    {"ddr_addr",      daddr},
+                    {"owner_id",      oid},
+                    {"slot_id",       sid},
+                    {"generation",    gen},
+                    {"installed_idx", installed_idx},
+                    {"pkt_hex",       phex}
                 });
 
                 /* Release dedicated slow-path PUNT slot ONLY after N45 finishes reading the original packet */
@@ -2467,7 +2594,9 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"fw_punt_ring_drops",    uint32_t(ctrl->fw_punt_ring_drops)},
             {"n45_punt_consumed",     host.n45_punt_consumed},
             {"n45_punt_peak_depth",   host.n45_punt_peak_depth},
-            {"n45_punt_busy_us",      host.n45_punt_busy_us}
+            {"n45_punt_busy_us",      host.n45_punt_busy_us},
+            {"n45_flows_installed",   host.n45_flows_installed},
+            {"n45_flows_dedup",       host.n45_flows_dedup}
         }},
         {"dtd_l3_hex",        dtd_map},
         {"frame_completions", host.frame_completions},

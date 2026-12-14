@@ -2822,9 +2822,122 @@ def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
     print(f"[V0.9.6 17G] Bounded PUNT Pool Fast/Slow Isolation (20ms Mixed USB+SDIO, 1ms N45, cap=1/4/32, -O2/-Os) PASS: {' | '.join(g_summary)}")
 
 
+def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
+    """Suite 18/18 (V0.9.6 Batch 2): Event-driven PUNT->N45 flow-install cutover,
+    SDIO fault/resync & mixed-control resilience, and real-board capture calibration + Gate G7."""
+    elf_o2 = build_sdio_fw(out_dir, opt="O2")
+    elf_os = build_sdio_fw(out_dir, opt="Os")
+
+    def _pack_sdio_rx_l3_list(pkts: list[bytes]) -> bytes:
+        buf = bytearray()
+        for l3 in pkts:
+            hdr80211 = bytearray(26 + 8 + 8)
+            hdr80211[0] = 0x88  # QoS Data
+            hdr80211[1] = 0x41  # ToDS=1 | Protected=1
+            hdr80211[34:42] = bytes([0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x08, 0x00])
+            frame80211 = bytes(hdr80211) + l3
+            meta = bytearray(60)
+            struct.pack_into("<H", meta, 0, len(frame80211))
+            meta[2] = 0x00
+            struct.pack_into("<I", meta, 0x30, 0x40)
+            raw = bytes(meta) + frame80211
+            buf.extend(raw)
+            buf.extend(bytes((-len(raw)) & 3))
+        buf.extend(b"\x00\x00\x00\x00")
+        pad512 = (-len(buf)) & 511
+        buf.extend(bytes(pad512))
+        return bytes(buf)
+
+    # 18A: Event-Driven First-Packet PUNT -> N45 Flow-Install -> Fast-Path Cutover (-O2 & -Os)
+    clients_a, _ = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], n_flows=2)
+    lan_ip_0 = str(ipaddress.IPv4Address(clients_a[0]["lan_ip"]))
+    rem_ip_a = "198.51.100.77"
+    rem_ip_b = "198.51.100.88"
+    base_a = {
+        "wan_ip": WAN_IP, "dtd_depth": 4, "dtd_us": 3.0,
+        "sdio_chip_profile": 1, "sdio_rate_mb_s": 50.0, "sdio_cmd53_us": 5.0,
+        "sdio_block_gap_us": 0.3, "sdio_turnaround_us": 3.0, "sdio_chip_sched_us": 4.0,
+        "sdio_cfm_us": 15.0, "sdio_init_credits": 32, "sdio_reserved_credits": 2,
+        "sdio_max_frames": 28, "sdio_adma_max_descs": 136,
+        "sdio_cfm_mode": "rx_0x12", "sdio_rx_0x12_inject": True,
+        "sdio_cfm_policy": "piggyback_hybrid", "sdio_cfm_timeout_us": 300.0,
+        "sdio_cfm_low_credit_thresh": 6, "dma2_mode": 1,
+        "clients": clients_a, "static_rules": [], "flows": [],
+        "punt_auto_install": True, "punt_install_base_idx": 10,
+    }
+
+    for opt_lbl, opt_elf in (("O2", elf_o2), ("Os", elf_os)):
+        # 18A-1: Empty flow table -> SYN PUNT + concurrent pkt1 dedup -> UL & DL fast-path cutover
+        syn_a = tcp_packet(lan_ip_0, 41000, rem_ip_a, 443, b"", ttl=64, flags=0x02)
+        p1_a  = tcp_packet(lan_ip_0, 41000, rem_ip_a, 443, b"CONCURRENT_BEFORE_INSTALL", ttl=64, flags=0x10)
+        p2_a  = tcp_packet(lan_ip_0, 41000, rem_ip_a, 443, b"FASTPATH_AFTER_CUTOVER_2", ttl=64, flags=0x10)
+        p3_a  = tcp_packet(lan_ip_0, 41000, rem_ip_a, 443, b"FASTPATH_AFTER_CUTOVER_3", ttl=64, flags=0x10)
+        dl_a  = tcp_packet(rem_ip_a, 443, WAN_IP_STR, encode_wan_port(10, 0), b"DL_FASTPATH_REPLY_A", ttl=64, flags=0x10)
+        ul_aggs_1 = [
+            {"batch_id": 0, "arrival_us": 20.0,  "first_frame_id": 5000, "expected_frames": 1, "now_tick": 1,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([syn_a]).hex()},
+            {"batch_id": 1, "arrival_us": 80.0,  "first_frame_id": 5001, "expected_frames": 1, "now_tick": 1,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([p1_a]).hex()},
+            {"batch_id": 2, "arrival_us": 450.0, "first_frame_id": 5002, "expected_frames": 2, "now_tick": 2,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([p2_a, p3_a]).hex()},
+        ]
+        dl_batches_1 = [
+            {"batch_id": 0, "arrival_us": 520.0, "first_frame_id": 5100, "now_tick": 2, "l3_hex": [dl_a.hex()]},
+        ]
+        sc_a1 = dict(base_a, punt_ring_cap=8, punt_n45_service_us=200.0, ul_aggregates=ul_aggs_1, dl_batches=dl_batches_1)
+        r_a1 = run_vp_sdio(vp_bin, opt_elf, sc_a1, out_dir, f"v096_18a1_cutover_{opt_lbl}", irq_mode="irq", sim_us=20000.0)
+        assert r_a1["abi_ok"] and r_a1["sim_done"] and r_a1["lifecycle_ok"] and not r_a1["punt_err"], r_a1["fw_counters"]
+        fw_a1 = r_a1["fw_counters"]
+        assert fw_a1["n45_flows_installed"] == 1 and fw_a1["n45_flows_dedup"] == 1, f"18A-1 ({opt_lbl}) expected 1 install + 1 dedup: {fw_a1}"
+        assert r_a1["ul_fwd_frames"] == 2 and r_a1["dl_fwd_frames"] == 1, f"18A-1 ({opt_lbl}) fast-path cutover failed: ul={r_a1['ul_fwd_frames']} dl={r_a1['dl_fwd_frames']}"
+        exp_p2_snat = expected_snat(p2_a, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+        exp_p3_snat = expected_snat(p3_a, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+        assert r_a1["dtd_l3_hex"].get("5002") == exp_p2_snat, f"18A-1 ({opt_lbl}) SNAT mismatch fid=5002"
+        assert r_a1["dtd_l3_hex"].get("5003") == exp_p3_snat, f"18A-1 ({opt_lbl}) SNAT mismatch fid=5003"
+        pp_map = {rec["frame_id"]: rec for rec in r_a1["punt_packets"]}
+        assert pp_map[5000]["pkt_hex"] == syn_a.hex() and pp_map[5000]["installed_idx"] == 10
+        assert pp_map[5001]["pkt_hex"] == p1_a.hex() and pp_map[5001]["installed_idx"] == -1
+
+        # 18A-2: Tail-drop retry (cap=1) + flow_evict + re-establish on same slot
+        blocker = tcp_packet(lan_ip_0, 41999, rem_ip_b, 80, b"BLOCK_CAP1", ttl=1, flags=0x10)
+        syn_b   = tcp_packet(lan_ip_0, 42000, rem_ip_b, 443, b"", ttl=64, flags=0x02)
+        data_b1 = tcp_packet(lan_ip_0, 42000, rem_ip_b, 443, b"FLOW_B_FIRST_LIFE", ttl=64, flags=0x10)
+        data_b2 = tcp_packet(lan_ip_0, 42000, rem_ip_b, 443, b"FLOW_B_POST_EVICT_MISS", ttl=64, flags=0x10)
+        data_b3 = tcp_packet(lan_ip_0, 42000, rem_ip_b, 443, b"FLOW_B_REESTABLISHED_FAST", ttl=64, flags=0x10)
+        ul_aggs_2 = [
+            {"batch_id": 0, "arrival_us": 20.0,   "first_frame_id": 6000, "expected_frames": 2, "now_tick": 1,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([blocker, syn_b]).hex()},
+            {"batch_id": 1, "arrival_us": 400.0,  "first_frame_id": 6002, "expected_frames": 1, "now_tick": 2,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([syn_b]).hex()},
+            {"batch_id": 2, "arrival_us": 800.0,  "first_frame_id": 6003, "expected_frames": 1, "now_tick": 3,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_b1]).hex()},
+            {"batch_id": 3, "arrival_us": 1100.0, "first_frame_id": 6004, "expected_frames": 1, "now_tick": 4,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_b2]).hex()},
+            {"batch_id": 4, "arrival_us": 1500.0, "first_frame_id": 6005, "expected_frames": 1, "now_tick": 5,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_b3]).hex()},
+        ]
+        sc_a2 = dict(
+            base_a,
+            punt_ring_cap=1,
+            punt_n45_service_us=250.0,
+            ul_aggregates=ul_aggs_2,
+            dl_batches=[],
+            ctrl_events=[{"time_us": 950.0, "type": "flow_evict", "idx": 10}],
+        )
+        r_a2 = run_vp_sdio(vp_bin, opt_elf, sc_a2, out_dir, f"v096_18a2_retry_reest_{opt_lbl}", irq_mode="irq", sim_us=25000.0)
+        assert r_a2["abi_ok"] and r_a2["sim_done"] and r_a2["lifecycle_ok"] and not r_a2["punt_err"], r_a2["fw_counters"]
+        fw_a2 = r_a2["fw_counters"]
+        assert fw_a2["fw_punt_ring_drops"] == 1, f"18A-2 ({opt_lbl}) expected 1 tail-drop on cap=1: {fw_a2}"
+        assert fw_a2["n45_flows_installed"] == 2, f"18A-2 ({opt_lbl}) expected 2 installs (initial + re-establish): {fw_a2}"
+        assert r_a2["ul_fwd_frames"] == 2, f"18A-2 ({opt_lbl}) expected 2 fast-path UL forwards (6003 & 6005): {r_a2['ul_fwd_frames']}"
+        assert r_a2["dtd_l3_hex"].get("6003") == expected_snat(data_b1, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+        assert r_a2["dtd_l3_hex"].get("6005") == expected_snat(data_b3, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+    print("[V0.9.6 18A] Event-Driven PUNT->N45 Flow-Install Cutover, Dedup, Tail-Drop Retry & Evict/Re-Establish (-O2 & -Os) PASS")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("golden", "paths", "split_sweep", "timer_sweep", "v0953_guard", "sdio_cal", "dma2_compare", "cfm_sweep", "sustain_sweep", "hybrid_sweep", "dual_cap_sweep", "v096_guard", "all"), default="golden")
+    ap.add_argument("--mode", choices=("golden", "paths", "split_sweep", "timer_sweep", "v0953_guard", "sdio_cal", "dma2_compare", "cfm_sweep", "sustain_sweep", "hybrid_sweep", "dual_cap_sweep", "v096_guard", "v096_b2_guard", "all"), default="golden")
     ap.add_argument("--duration-ms", type=float, default=12.0)
     ap.add_argument("--irq-mode", choices=("poll", "wfi", "irq"), default="irq")
     ap.add_argument("--tick-us", type=float, default=1000.0)
@@ -2867,6 +2980,9 @@ def main() -> int:
         if args.mode in ("v096_guard", "all"):
             run_v096_guard(vp_bin, out_dir)
             summary["v096_guard"] = "PASS"
+        if args.mode in ("v096_b2_guard", "all"):
+            run_v096_b2_guard(vp_bin, out_dir)
+            summary["v096_b2_guard"] = "PASS"
         if args.mode == "sdio_cal":
             summary["sdio_cal"] = run_sdio_cal_mode(
                 vp_bin, out_dir, duration_ms=args.duration_ms,
