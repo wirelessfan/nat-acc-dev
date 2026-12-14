@@ -73,6 +73,9 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
         else if (arg == "--inject-dma2-err" && i + 1 < argc) boot.inject_dma2_err = std::stoi(argv[++i]);
+        else if (arg == "--irq-mode" && i + 1 < argc) boot.irq_mode = argv[++i];
+        else if (arg == "--tick-us" && i + 1 < argc) boot.tick_us = std::stod(argv[++i]);
+        else if (arg == "--bg-cycles" && i + 1 < argc) boot.bg_cycles = static_cast<uint32_t>(std::stoul(argv[++i]));
         else if (arg == "--until-uart" && i + 1 < argc) boot.until_uart = argv[++i];
         else if (arg == "--profile" && i + 1 < argc) {
             std::string profile = argv[++i];
@@ -93,6 +96,11 @@ int sc_main(int argc, char* argv[]) {
         }
     }
 
+    if ((boot.irq_mode != "poll" && boot.irq_mode != "wfi" && boot.irq_mode != "irq") ||
+        !std::isfinite(boot.tick_us) || boot.tick_us < 0.0) {
+        std::cerr << "Invalid --irq-mode (expected poll|wfi|irq) or --tick-us\n";
+        return 2;
+    }
     if ((!boot.elf.empty() && (((!replay_path.empty() || !bidi_replay_path.empty()) && !boot.target) || !(sim_us > 0 && std::isfinite(sim_us)))) ||
         (boot.elf.empty() && (boot.trace_insns || boot.target || !boot.until_uart.empty())) ||
         (boot.target && !boot.until_uart.empty())) {

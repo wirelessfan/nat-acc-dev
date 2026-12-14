@@ -30,7 +30,7 @@ sudo apt-get update && sudo apt-get install -y \
    export N22_GCC=$HOME/toolchains/riscv-none-elf-gcc/bin/riscv-none-elf-gcc
    ```
 
-## 2. 一键全量回归（10 组测试套件）
+## 2. 一键全量回归（13 组测试套件）
 
 在仓库根目录执行：
 
@@ -42,7 +42,7 @@ python3 u380_vp/test/run_all.py
 py -3.12 u380_vp/test/run_all.py
 ```
 
-> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，10 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
+> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，13 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
 
 ## 3. 回归测试矩阵（V0.9.3）
 
@@ -77,3 +77,14 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
 ```
 
 所有运行均在 `u380_vp/build/` 下生成独立输出目录，包含 `report.json`、`packets.tsv` 与 `u380_trace.json`。将 `u380_trace.json` 拖入 `https://ui.perfetto.dev` 即可查看多泳道纳秒级时序与总线争用详情。
+
+## V0.9.4 Patch 1 新增回归套件（11/13 ~ 13/13）
+
+- **11/13 PCAP/PCAPNG 保真校验 & IMIX + 微突发 + 256-bit 全碰撞边界**：
+  - `n22_bidi_fw_replay.py --mode pcap`：纯 Python `.pcap` / `.pcapng` 解析器（完整解析 IDB `if_tsresol` 十进制/二进制时间分辨率与 `if_tsoffset`，支持 `DLT_EN10MB` / `DLT_RAW` / `DLT_LINUX_SLL` / `DLT_LINUX_SLL2`）；内置无损原地 DL 重写（保留 TCP Options、序列号及 UDP `0x0000` 校验和）与自动保真自测（10 µs 纳秒级 PCAPNG 间隔 + 169 B 含选项 TCP + UDP 零校验和）。默认 CI 使用仓库内合成的 `synthetic_imix.pcap`（JSON 中显式标注 `is_synthetic: true`），真实抓包可通过 `--pcap <file>` 接入。
+  - `n22_bidi_fw_replay.py --mode imix`：40% 64 B / 30% 576 B / 30% 1460 B 混合包长 + 周期性 16 包微突发，并包含 `--static-rules-collision` 256-bit 位图全碰撞压力边界用例。
+- **12/13 大并发流表（16..1024 Flows 预热稳态）与精确 Trap 切分中断开销**：
+  - `n22_bidi_fw_replay.py --mode flow_scale`：支持 `--warmup-packets` 预热窗口与稳态统计，并输出实际触达流数 `unique_flows_touched` / `unique_flows_touched_steady`（CI 默认 `--warmup-packets 256 --packets 600`；长稳评估推荐 `--warmup-packets 1024 --packets 3072`）。
+  - `n22_bidi_fw_replay.py --mode irq_eval`：在 ISS `InstructionPort` 精确捕获 `mtvec` 陷阱入口至 `MRET` 退出全区间归属至 `ISR` 阶段，逐包 `minstret`/`mcycle` 与 `cpu_busy_us` 同步按阶段累计（彻底隔离后台负载，回归自动断言 `bg2k` 与 `bg10k` 下同包 `minstret`/`mcycle` 偏差为 `0`），并断言时间守恒 `|sum_pkt_busy_us + scheduler_us + isr_us - cpu_busy_us| <= 0.05`。
+- **13/13 N22 实板 `mcycle`/`minstret` 对照校准套件（`u380_silicon` 地址图验证）**：
+  - `n22_board_cal.py --opt O2 --emit-board-elf` 与 `--opt Os`：使用独立链接脚本 `n22_board_cal.ld`（`board_silicon=1` 时自动切换至 `u380_silicon` 32K ILM `0x00200000` / 8K DLM `0x00208000` + UART2 `0x10000020`），并在 VP++ `--profile u380_silicon --until-uart CAL_DONE` 上自动装载运行，逐项交叉核对 8 条 UART `CAL` 输出与 SRAM 结果。
