@@ -177,17 +177,44 @@ static inline int dma1_read_entry(uint16_t idx, uint32_t dlm_dst_addr) {
     return (st & 0x4U) ? -1 : 0;
 }
 
+typedef struct {
+    uint32_t src_addr;
+    uint32_t dst_addr;
+    uint32_t length;
+    uint32_t client_idx;
+} sdi1_dma2_sg_desc_t;
+
+typedef struct {
+    volatile uint32_t ctrl;          /* 0x00 */
+    volatile uint32_t status;        /* 0x04 */
+    volatile uint32_t src_addr;      /* 0x08 */
+    volatile uint32_t dst_addr;      /* 0x0C */
+    volatile uint32_t length;        /* 0x10 */
+    volatile uint32_t client_idx;    /* 0x14 */
+    volatile uint32_t sg_desc_addr;  /* 0x18 */
+    volatile uint32_t sg_desc_count; /* 0x1C */
+    volatile uint32_t queue_depth;   /* 0x20 */
+    volatile uint32_t completed_cnt; /* 0x24 */
+    volatile uint32_t sg_descs_done; /* 0x28 */
+} sdi1_dma2_ext_regs_t;
+
 static uint32_t g_dma2_call_cnt = 0U;
+static uint32_t g_dma2_submitted = 0U;
+
+static inline uint32_t dma2_maybe_inject_err(n22_sdio_ctrl_t *ctrl, uint32_t dst_addr) {
+    uint32_t nth = ctrl->inject_dma2_err_nth;
+    if (nth != 0U) {
+        g_dma2_call_cnt++;
+        if (g_dma2_call_cnt == nth) return 0x90000000U;
+    }
+    return dst_addr;
+}
 
 static inline int dma2_xfer(uint32_t src_addr, uint32_t dst_addr, uint32_t len, uint32_t ch_id) {
     if (len == 0U) return 0;
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
-    uint32_t nth = ctrl->inject_dma2_err_nth;
-    if (nth != 0U) {
-        g_dma2_call_cnt++;
-        if (g_dma2_call_cnt == nth) dst_addr = 0x90000000U;
-    }
-    dma2_regs_t *dma2 = (dma2_regs_t *)DMA2_SG_MMIO_BASE;
+    dst_addr = dma2_maybe_inject_err(ctrl, dst_addr);
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
     __asm__ volatile("" ::: "memory");
     dma2->src_addr   = src_addr;
     dma2->dst_addr   = dst_addr;
@@ -195,7 +222,59 @@ static inline int dma2_xfer(uint32_t src_addr, uint32_t dst_addr, uint32_t len, 
     dma2->client_idx = ch_id;
     __asm__ volatile("" ::: "memory");
     dma2->ctrl       = 1U;
-    while ((dma2->status & 0x6U) == 0U) { }
+    g_dma2_submitted++;
+    ctrl->fw_dma2_kicks++;
+    while (dma2->completed_cnt < g_dma2_submitted) { }
+    uint32_t st = dma2->status;
+    dma2->status = st & 0x6U;
+    __asm__ volatile("" ::: "memory");
+    return (st & 0x4U) ? -1 : 0;
+}
+
+static inline uint32_t dma2_submit_async(uint32_t src_addr, uint32_t dst_addr, uint32_t len, uint32_t ch_id) {
+    if (len == 0U) return g_dma2_submitted;
+    n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
+    dst_addr = dma2_maybe_inject_err(ctrl, dst_addr);
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
+    while (dma2->queue_depth >= 24U) { }
+    __asm__ volatile("" ::: "memory");
+    dma2->src_addr   = src_addr;
+    dma2->dst_addr   = dst_addr;
+    dma2->length     = len;
+    dma2->client_idx = ch_id;
+    __asm__ volatile("" ::: "memory");
+    dma2->ctrl       = 0x9U; /* START | ASYNC_EN */
+    g_dma2_submitted++;
+    ctrl->fw_dma2_kicks++;
+    return g_dma2_submitted;
+}
+
+static inline uint32_t dma2_submit_sg_async(uint32_t desc_addr, uint32_t desc_count, uint32_t ch_id) {
+    if (desc_count == 0U) return g_dma2_submitted;
+    n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
+    while (dma2->queue_depth >= 24U) { }
+    __asm__ volatile("" ::: "memory");
+    dma2->sg_desc_addr  = desc_addr;
+    dma2->sg_desc_count = desc_count;
+    dma2->client_idx    = ch_id;
+    __asm__ volatile("" ::: "memory");
+    dma2->ctrl          = 0xCU; /* SG_START | ASYNC_EN */
+    g_dma2_submitted++;
+    ctrl->fw_dma2_kicks++;
+    ctrl->fw_dma2_sg_chains++;
+    ctrl->fw_dma2_sg_descs += desc_count;
+    return g_dma2_submitted;
+}
+
+static inline void dma2_wait_seq(uint32_t seq) {
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
+    while (dma2->completed_cnt < seq) { }
+}
+
+static inline int dma2_fence_all(void) {
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
+    while (dma2->completed_cnt < g_dma2_submitted) { }
     uint32_t st = dma2->status;
     dma2->status = st & 0x6U;
     __asm__ volatile("" ::: "memory");
@@ -271,7 +350,7 @@ static inline void fw_wait_sdio_credit(n22_sdio_ctrl_t *ctrl, uint32_t spent) {
         uint32_t res_c  = ctrl->sdio_reserved_credits;
         uint32_t total_avail = init_c + ctrl->sdio_credits_returned;
         uint32_t free_c = (total_avail > spent) ? (total_avail - spent) : 0U;
-        if (!ctrl->shutdown && free_c <= res_c) {
+        if (!ctrl->shutdown && free_c <= res_c && ctrl->ul_agg_cons == ctrl->ul_agg_prod) {
             ctrl->fw_wfi_count++;
             __asm__ volatile("wfi");
         }
@@ -556,6 +635,20 @@ static void finalize_usb_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t bat
         tx_builder_abort(b, pool);
         return;
     }
+    if (ctrl->dma2_mode != SDI1_DMA2_MODE_SYNC) {
+        set_phase(SDI1_PHASE_DMA);
+        if (dma2_fence_all() != 0) {
+            uint32_t ab_req = b->req_id, ab_slot = b->tx_slot, ab_cnt = b->fwd_cnt;
+            ctrl->fw_dma_err_count++;
+            ctrl->fw_tx_aborts++;
+            tx_builder_abort(b, pool);
+            set_phase(SDI1_PHASE_SCHED);
+            post_tx_comp(ctrl, ab_req, ab_slot, batch_id,
+                         DP_PORT_USB_RNDIS | SDI1_TX_ABORT_FLAG,
+                         ab_cnt, 0U, 0U, 0U, 0U, 0U);
+            return;
+        }
+    }
     uint32_t valid_b = b->tx_off;
     uint32_t bus_b   = valid_b;
     if (ctrl->usb_term_policy && (valid_b & 511U) == 0U) {
@@ -590,6 +683,20 @@ static void finalize_sdio_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t ba
     if (b->fwd_cnt == 0U) {
         tx_builder_abort(b, pool);
         return;
+    }
+    if (ctrl->dma2_mode != SDI1_DMA2_MODE_SYNC) {
+        set_phase(SDI1_PHASE_DMA);
+        if (dma2_fence_all() != 0) {
+            uint32_t ab_req = b->req_id, ab_slot = b->tx_slot, ab_cnt = b->fwd_cnt;
+            ctrl->fw_dma_err_count++;
+            ctrl->fw_tx_aborts++;
+            tx_builder_abort(b, pool);
+            set_phase(SDI1_PHASE_SCHED);
+            post_tx_comp(ctrl, ab_req, ab_slot, batch_id,
+                         DP_PORT_WIFI_SDIO | SDI1_TX_ABORT_FLAG,
+                         ab_cnt, 0U, 0U, 0U, 0U, 0U);
+            return;
+        }
     }
     uint32_t valid_b = b->tx_off;
     uint32_t bus_b   = align512(valid_b);
@@ -636,6 +743,20 @@ static void finalize_pure_l3_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t
         tx_builder_abort(b, pool);
         return;
     }
+    if (ctrl->dma2_mode != SDI1_DMA2_MODE_SYNC) {
+        set_phase(SDI1_PHASE_DMA);
+        if (dma2_fence_all() != 0) {
+            uint32_t ab_req = b->req_id, ab_slot = b->tx_slot, ab_cnt = b->fwd_cnt;
+            ctrl->fw_dma_err_count++;
+            ctrl->fw_tx_aborts++;
+            tx_builder_abort(b, pool);
+            set_phase(SDI1_PHASE_SCHED);
+            post_tx_comp(ctrl, ab_req, ab_slot, batch_id,
+                         DP_PORT_DTD | SDI1_TX_ABORT_FLAG,
+                         ab_cnt, 0U, 0U, 0U, 0U, 0U);
+            return;
+        }
+    }
     set_phase(SDI1_PHASE_SCHED);
     ctrl->fw_dl_tx_batches++;
     post_tx_comp(ctrl, b->req_id, b->tx_slot, batch_id, DP_PORT_DTD,
@@ -645,8 +766,15 @@ static void finalize_pure_l3_tx(n22_sdio_ctrl_t *ctrl, tx_builder_t *b, uint32_t
 }
 
 /* ==================== DL Batch Processing (Multi-Port Routing) ==================== */
+typedef struct ul_parser_state_s ul_parser_state_t;
+static int drain_ul_step_if_ready(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *ul_st,
+                                  nat_sw_elephant_cache_t *cache,
+                                  uint32_t *dtd_slot_cursor, uint32_t *dtd_submitted);
+
 static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache,
-                             sdi1_static_cache_t *sc, tx_pool_state_t *pool) {
+                             sdi1_static_cache_t *sc, tx_pool_state_t *pool,
+                             ul_parser_state_t *ul_st,
+                             uint32_t *dtd_slot_cursor, uint32_t *dtd_submitted) {
     if (ctrl->dl_batch_cons == ctrl->dl_batch_prod) return;
 
     uint32_t bidx = ctrl->dl_batch_cons & SDI1_DL_BATCH_RING_MASK;
@@ -656,7 +784,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
     uint32_t now_tick   = ctrl->dl_batch_ring[bidx].now_tick;
     uint32_t batch_id   = ctrl->dl_batch_ring[bidx].batch_id;
 
-    uint8_t *tx_scratch = (uint8_t *)(uintptr_t)SDI1_DLM_TX_SCRATCH_ADDR;
+    const uint32_t dmode = ctrl->dma2_mode;
     uint8_t *rx_scratch = (uint8_t *)(uintptr_t)SDI1_DLM_RX_SCRATCH_ADDR;
     const volatile nat_client_entry_t *clients =
         (const volatile nat_client_entry_t *)(uintptr_t)(SRAM_BASE + SRAM_CLIENT_OFFSET);
@@ -673,6 +801,47 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
     sdio_b.has_slot = 0U; sdio_b.fwd_cnt = 0U;
     l3_b.has_slot = 0U; l3_b.fwd_cnt = 0U;
 
+    /* V0.9.5.3: 8 x 128 B DLM TX scratch slots (4 ping-pong banks of 2 frames) + 4 HW-SG desc banks */
+    uint32_t slot_busy_seq[8] = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    uint32_t async_hdr_seq = 0U;
+    uint32_t sg_bank = 0U;
+    uint32_t sg_cnt = 0U;
+    uint32_t sg_bank_seq[4] = {0U, 0U, 0U, 0U};
+    uint32_t sg_pf_seq = 0U;
+    sdi1_dma2_sg_desc_t *sg_banks[4] = {
+        (sdi1_dma2_sg_desc_t *)(uintptr_t)(SDI1_DLM_SG_DESC_BANK0 + 0x000U),
+        (sdi1_dma2_sg_desc_t *)(uintptr_t)(SDI1_DLM_SG_DESC_BANK0 + 0x200U),
+        (sdi1_dma2_sg_desc_t *)(uintptr_t)(SDI1_DLM_SG_DESC_BANK1 + 0x000U),
+        (sdi1_dma2_sg_desc_t *)(uintptr_t)(SDI1_DLM_SG_DESC_BANK1 + 0x200U)
+    };
+    sdi1_dma2_sg_desc_t *sg_pf_banks[4] = {
+        sg_banks[0] + 28, sg_banks[1] + 28, sg_banks[2] + 28, sg_banks[3] + 28
+    };
+
+    if (dmode == SDI1_DMA2_MODE_ASYNC && count > 0U) {
+        uint32_t s0 = first_slot & SDI1_DL_SLOT_MASK;
+        uint32_t l0 = (uint32_t)ctrl->dl_slot_lens[s0];
+        uint32_t h0 = (l0 < 64U) ? l0 : 64U;
+        set_phase(SDI1_PHASE_DMA);
+        async_hdr_seq = dma2_submit_async(SDI1_DL_RX_POOL_BASE + s0 * SDI1_DL_SLOT_BYTES,
+                                          SDI1_DLM_TX_SCRATCH_ADDR + 58U, h0, 0U);
+    } else if (dmode == SDI1_DMA2_MODE_HW_SG && count > 0U) {
+        uint32_t grp0 = (count < 2U) ? count : 2U;
+        sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[0];
+        for (uint32_t g = 0U; g < grp0; ++g) {
+            uint32_t sg_sl = (first_slot + g) & SDI1_DL_SLOT_MASK;
+            uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
+            uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
+            uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (g << 7) + 58U;
+            hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
+            hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
+            hdesc[g].length     = sg_h;
+            hdesc[g].client_idx = 0U;
+        }
+        set_phase(SDI1_PHASE_DMA);
+        sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, grp0, 0U);
+    }
+
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t fid  = first_fid + i;
         uint32_t slot = (first_slot + i) & SDI1_DL_SLOT_MASK;
@@ -680,14 +849,57 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
         uint32_t dl_ddr = SDI1_DL_RX_POOL_BASE + slot * SDI1_DL_SLOT_BYTES;
         uint32_t hdr_fetch = (l3_len < 64U) ? l3_len : 64U;
 
+        uint32_t tslot_idx = (dmode == SDI1_DMA2_MODE_SYNC) ? 0U
+                           : (dmode == SDI1_DMA2_MODE_ASYNC) ? (i & 3U)
+                           : ((sg_bank << 1) | (i & 1U));
+        uint32_t tx_scratch_addr = SDI1_DLM_TX_SCRATCH_ADDR + (tslot_idx << 7);
+        uint8_t *tx_scratch = (uint8_t *)(uintptr_t)tx_scratch_addr;
+
         set_phase(SDI1_PHASE_DMA);
-        /* Stage L3 header at tx_scratch + 58 (leaves room for 58 B RNDIS+Eth OR 36 B SDIO ADMA prefix) */
-        if (dma2_xfer(dl_ddr, SDI1_DLM_TX_SCRATCH_ADDR + 58U, hdr_fetch, 0U) != 0) {
-            ctrl->fw_dma_err_count++;
-            ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
-            set_phase(SDI1_PHASE_SCHED);
-            post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, 0U, 0xFFFFFFFFU, 0U);
-            continue;
+        if (dmode == SDI1_DMA2_MODE_SYNC) {
+            if (dma2_xfer(dl_ddr, tx_scratch_addr + 58U, hdr_fetch, 0U) != 0) {
+                ctrl->fw_dma_err_count++;
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                set_phase(SDI1_PHASE_SCHED);
+                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, 0U, 0xFFFFFFFFU, 0U);
+                continue;
+            }
+        } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
+            uint32_t cur_hdr_seq = async_hdr_seq;
+            if (i + 1U < count) {
+                uint32_t nslot_idx = (i + 1U) & 3U;
+                if (slot_busy_seq[nslot_idx] != 0U) dma2_wait_seq(slot_busy_seq[nslot_idx]);
+                uint32_t s1 = (first_slot + i + 1U) & SDI1_DL_SLOT_MASK;
+                uint32_t l1 = (uint32_t)ctrl->dl_slot_lens[s1];
+                uint32_t h1 = (l1 < 64U) ? l1 : 64U;
+                async_hdr_seq = dma2_submit_async(SDI1_DL_RX_POOL_BASE + s1 * SDI1_DL_SLOT_BYTES,
+                                                  SDI1_DLM_TX_SCRATCH_ADDR + (nslot_idx << 7) + 58U, h1, 0U);
+            }
+            dma2_wait_seq(cur_hdr_seq);
+        } else {
+            /* HW-SG mode: 4-bank x 2-frame ping-pong; queue next bank prefetch BEFORE waiting on current */
+            if ((i & 1U) == 0U) {
+                uint32_t cur_pf = sg_pf_seq;
+                if (i + 2U < count) {
+                    uint32_t nb = (sg_bank + 1U) & 3U;
+                    if (sg_bank_seq[nb] != 0U) dma2_wait_seq(sg_bank_seq[nb]);
+                    uint32_t ngrp = count - (i + 2U);
+                    if (ngrp > 2U) ngrp = 2U;
+                    sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[nb];
+                    for (uint32_t g = 0U; g < ngrp; ++g) {
+                        uint32_t sg_sl = (first_slot + i + 2U + g) & SDI1_DL_SLOT_MASK;
+                        uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
+                        uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
+                        uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (((nb << 1) | g) << 7) + 58U;
+                        hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
+                        hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
+                        hdesc[g].length     = sg_h;
+                        hdesc[g].client_idx = 0U;
+                    }
+                    sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, ngrp, 0U);
+                }
+                dma2_wait_seq(cur_pf);
+            }
         }
 
         set_phase(SDI1_PHASE_NAT);
@@ -861,6 +1073,10 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                  (sdio_b.segs + 2U + 1U) > sdio_max_d ||
                  sdio_b.fwd_cnt >= sdio_max_f ||
                  sdio_b.fwd_cnt >= usable_c)) {
+                if (dmode == SDI1_DMA2_MODE_HW_SG && sg_cnt > 0U) {
+                    sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, 0U);
+                    sg_cnt = 0U;
+                }
                 finalize_sdio_tx(ctrl, &sdio_b, batch_id, pool);
                 ctrl->fw_sdio_tx_splits++;
                 set_phase(SDI1_PHASE_ENCAP);
@@ -870,12 +1086,22 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             usable_c = sdio_usable_credits(ctrl, pool);
             if (usable_c <= sdio_b.fwd_cnt) {
                 if (sdio_b.has_slot && sdio_b.fwd_cnt > 0U) {
+                    if (dmode == SDI1_DMA2_MODE_HW_SG && sg_cnt > 0U) {
+                        sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, 0U);
+                        sg_cnt = 0U;
+                    }
                     finalize_sdio_tx(ctrl, &sdio_b, batch_id, pool);
                     ctrl->fw_sdio_tx_splits++;
                 }
                 ctrl->fw_sdio_credit_stalls++;
+                if (dmode != SDI1_DMA2_MODE_SYNC) {
+                    dma2_fence_all();
+                }
                 set_phase(SDI1_PHASE_CREDIT_WAIT);
                 while (sdio_usable_credits(ctrl, pool) == 0U && !ctrl->shutdown) {
+                    if (drain_ul_step_if_ready(ctrl, ul_st, cache, dtd_slot_cursor, dtd_submitted)) {
+                        continue;
+                    }
                     fw_wait_sdio_credit(ctrl, pool->sdio_credits_spent);
                 }
                 set_phase(SDI1_PHASE_CREDIT_DONE);
@@ -914,12 +1140,45 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             set_phase(SDI1_PHASE_DMA);
             uint32_t cur_ddr = sdio_b.tx_base + sdio_b.tx_off;
             uint32_t seg1_len = 36U + hdr_fetch;
-            int derr = dma2_xfer(SDI1_DLM_TX_SCRATCH_ADDR + 22U, cur_ddr, seg1_len, client_idx);
-            if (derr == 0 && l3_len > hdr_fetch) {
-                derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
-            }
-            if (derr == 0 && p4 > 0U) {
-                derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, client_idx);
+            int derr = 0;
+            if (dmode == SDI1_DMA2_MODE_SYNC) {
+                derr = dma2_xfer(tx_scratch_addr + 22U, cur_ddr, seg1_len, client_idx);
+                if (derr == 0 && l3_len > hdr_fetch) {
+                    derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
+                }
+                if (derr == 0 && p4 > 0U) {
+                    derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, client_idx);
+                }
+            } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
+                uint32_t sq = dma2_submit_async(tx_scratch_addr + 22U, cur_ddr, seg1_len, client_idx);
+                slot_busy_seq[tslot_idx] = sq;
+                if (l3_len > hdr_fetch) {
+                    dma2_submit_async(dl_ddr + hdr_fetch, cur_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
+                }
+                if (p4 > 0U) {
+                    dma2_submit_async(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, client_idx);
+                }
+            } else {
+                sdi1_dma2_sg_desc_t *sd = sg_banks[sg_bank];
+                sd[sg_cnt].src_addr   = tx_scratch_addr + 22U;
+                sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr);
+                sd[sg_cnt].length     = seg1_len;
+                sd[sg_cnt].client_idx = client_idx;
+                sg_cnt++;
+                if (l3_len > hdr_fetch) {
+                    sd[sg_cnt].src_addr   = dl_ddr + hdr_fetch;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr + seg1_len);
+                    sd[sg_cnt].length     = l3_len - hdr_fetch;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                }
+                if (p4 > 0U) {
+                    sd[sg_cnt].src_addr   = SDI1_DLM_ZERO_PAD_ADDR;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr + raw_len);
+                    sd[sg_cnt].length     = p4;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                }
             }
             ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
             if (derr != 0) {
@@ -949,6 +1208,10 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             uint32_t projected  = usb_b.tx_off + pad_before + base_m;
             uint32_t term_extra = (ctrl->usb_term_policy && (projected & 511U) == 0U) ? 1U : 0U;
             if (usb_b.fwd_cnt > 0U && (projected + term_extra) > SDI1_AGG_SLOT_BYTES) {
+                if (dmode == SDI1_DMA2_MODE_HW_SG && sg_cnt > 0U) {
+                    sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, 0U);
+                    sg_cnt = 0U;
+                }
                 finalize_usb_tx(ctrl, &usb_b, batch_id, pool);
                 ctrl->fw_usb_tx_splits++;
                 tx_builder_init(ctrl, &usb_b, pool, 0U);
@@ -976,34 +1239,83 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             set_phase(SDI1_PHASE_DMA);
             uint32_t seg1_len = 58U + hdr_fetch;
             uint32_t segs_add = 1U;
-            int derr = dma2_xfer(SDI1_DLM_TX_SCRATCH_ADDR, cur_hdr_ddr, seg1_len, client_idx);
-            if (derr == 0 && l3_len > hdr_fetch) {
-                derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
-                segs_add += 1U;
-            }
-            ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
-            if (derr != 0) {
-                ctrl->fw_dma_err_count++;
-                set_phase(SDI1_PHASE_SCHED);
-                post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
-                continue;
-            }
-            if (usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
-                if (dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, usb_b.tx_base + usb_b.tx_off, pad_before, client_idx) != 0) {
+            int derr = 0;
+            if (dmode == SDI1_DMA2_MODE_SYNC) {
+                derr = dma2_xfer(tx_scratch_addr, cur_hdr_ddr, seg1_len, client_idx);
+                if (derr == 0 && l3_len > hdr_fetch) {
+                    derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
+                    segs_add += 1U;
+                }
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                if (derr != 0) {
                     ctrl->fw_dma_err_count++;
                     set_phase(SDI1_PHASE_SCHED);
                     post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
                     continue;
                 }
-                wr_le32(rx_scratch, usb_b.prev_base_m + pad_before);
-                if (dma2_xfer(SDI1_DLM_RX_SCRATCH_ADDR, usb_b.prev_hdr_ddr + 4U, 4U, client_idx) != 0) {
-                    ctrl->fw_dma_err_count++;
-                    set_phase(SDI1_PHASE_SCHED);
-                    post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
-                    continue;
+                if (usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
+                    if (dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, usb_b.tx_base + usb_b.tx_off, pad_before, client_idx) != 0) {
+                        ctrl->fw_dma_err_count++;
+                        set_phase(SDI1_PHASE_SCHED);
+                        post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
+                        continue;
+                    }
+                    wr_le32(rx_scratch, usb_b.prev_base_m + pad_before);
+                    if (dma2_xfer(SDI1_DLM_RX_SCRATCH_ADDR, usb_b.prev_hdr_ddr + 4U, 4U, client_idx) != 0) {
+                        ctrl->fw_dma_err_count++;
+                        set_phase(SDI1_PHASE_SCHED);
+                        post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, dst_port_id);
+                        continue;
+                    }
+                    usb_b.pad_bytes += pad_before;
+                    segs_add += 1U;
                 }
-                usb_b.pad_bytes += pad_before;
-                segs_add += 1U;
+            } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
+                uint32_t sq = dma2_submit_async(tx_scratch_addr, cur_hdr_ddr, seg1_len, client_idx);
+                if (l3_len > hdr_fetch) {
+                    dma2_submit_async(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, client_idx);
+                    segs_add += 1U;
+                }
+                if (usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
+                    dma2_submit_async(SDI1_DLM_ZERO_PAD_ADDR, usb_b.tx_base + usb_b.tx_off, pad_before, client_idx);
+                    wr_le32(tx_scratch + 124U, usb_b.prev_base_m + pad_before);
+                    sq = dma2_submit_async(tx_scratch_addr + 124U, usb_b.prev_hdr_ddr + 4U, 4U, client_idx);
+                    usb_b.pad_bytes += pad_before;
+                    segs_add += 1U;
+                }
+                slot_busy_seq[tslot_idx] = sq;
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+            } else {
+                sdi1_dma2_sg_desc_t *sd = sg_banks[sg_bank];
+                sd[sg_cnt].src_addr   = tx_scratch_addr;
+                sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_hdr_ddr);
+                sd[sg_cnt].length     = seg1_len;
+                sd[sg_cnt].client_idx = client_idx;
+                sg_cnt++;
+                if (l3_len > hdr_fetch) {
+                    sd[sg_cnt].src_addr   = dl_ddr + hdr_fetch;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_hdr_ddr + seg1_len);
+                    sd[sg_cnt].length     = l3_len - hdr_fetch;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                    segs_add += 1U;
+                }
+                if (usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
+                    sd[sg_cnt].src_addr   = SDI1_DLM_ZERO_PAD_ADDR;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, usb_b.tx_base + usb_b.tx_off);
+                    sd[sg_cnt].length     = pad_before;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                    wr_le32(tx_scratch + 124U, usb_b.prev_base_m + pad_before);
+                    sd[sg_cnt].src_addr   = tx_scratch_addr + 124U;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, usb_b.prev_hdr_ddr + 4U);
+                    sd[sg_cnt].length     = 4U;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                    usb_b.pad_bytes += pad_before;
+                    segs_add += 1U;
+                }
+                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
             }
             usb_b.tx_off       = (cur_hdr_ddr - usb_b.tx_base) + base_m;
             usb_b.segs        += segs_add;
@@ -1027,9 +1339,32 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             }
             uint32_t cur_ddr = l3_b.tx_base + l3_b.tx_off;
             set_phase(SDI1_PHASE_DMA);
-            int derr = dma2_xfer(SDI1_DLM_TX_SCRATCH_ADDR + 58U, cur_ddr, hdr_fetch, client_idx);
-            if (derr == 0 && l3_len > hdr_fetch) {
-                derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, client_idx);
+            int derr = 0;
+            if (dmode == SDI1_DMA2_MODE_SYNC) {
+                derr = dma2_xfer(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, client_idx);
+                if (derr == 0 && l3_len > hdr_fetch) {
+                    derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, client_idx);
+                }
+            } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
+                uint32_t sq = dma2_submit_async(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, client_idx);
+                slot_busy_seq[tslot_idx] = sq;
+                if (l3_len > hdr_fetch) {
+                    dma2_submit_async(dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, client_idx);
+                }
+            } else {
+                sdi1_dma2_sg_desc_t *sd = sg_banks[sg_bank];
+                sd[sg_cnt].src_addr   = tx_scratch_addr + 58U;
+                sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr);
+                sd[sg_cnt].length     = hdr_fetch;
+                sd[sg_cnt].client_idx = client_idx;
+                sg_cnt++;
+                if (l3_len > hdr_fetch) {
+                    sd[sg_cnt].src_addr   = dl_ddr + hdr_fetch;
+                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr + hdr_fetch);
+                    sd[sg_cnt].length     = l3_len - hdr_fetch;
+                    sd[sg_cnt].client_idx = client_idx;
+                    sg_cnt++;
+                }
             }
             ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
             if (derr != 0) {
@@ -1044,6 +1379,23 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
             set_phase(SDI1_PHASE_SCHED);
             post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, act, l3_len, cur_ddr, dma1_kicks, l3_b.req_id, DP_PORT_DTD);
         }
+
+        if (dmode == SDI1_DMA2_MODE_HW_SG && (((i & 1U) == 1U) || (i + 1U == count))) {
+            if (sg_cnt > 0U) {
+                set_phase(SDI1_PHASE_DMA);
+                sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, 0U);
+                sg_cnt = 0U;
+                set_phase(SDI1_PHASE_SCHED);
+            }
+            sg_bank = (sg_bank + 1U) & 3U;
+        }
+    }
+
+    if (dmode == SDI1_DMA2_MODE_HW_SG && sg_cnt > 0U) {
+        set_phase(SDI1_PHASE_DMA);
+        sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, 0U);
+        sg_cnt = 0U;
+        set_phase(SDI1_PHASE_SCHED);
     }
 
     if (usb_b.has_slot)  finalize_usb_tx(ctrl, &usb_b, batch_id, pool);
@@ -1054,7 +1406,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
 }
 
 /* ==================== UL Aggregate Unwrap + SNAT + DTD ==================== */
-typedef struct {
+struct ul_parser_state_s {
     int      active;
     uint32_t owner_id;
     uint32_t generation;
@@ -1068,7 +1420,7 @@ typedef struct {
     uint32_t msg_count;
     uint32_t pad_bytes;
     uint32_t err_offset;
-} ul_parser_state_t;
+};
 
 static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
                                   nat_sw_elephant_cache_t *cache, uint32_t *dtd_slot_cursor,
@@ -1231,9 +1583,28 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
     uint32_t dslot   = (*dtd_slot_cursor) & SDI1_UL_DTD_SLOT_MASK;
     uint32_t dst_ddr = SDI1_UL_DTD_POOL_BASE + dslot * SDI1_UL_DTD_SLOT_BYTES;
     uint32_t hdr_copy = (ip_tot_len < l3_in_scratch) ? ip_tot_len : l3_in_scratch;
-    int derr = dma2_xfer((uint32_t)(uintptr_t)l3_ptr, dst_ddr, hdr_copy, client_idx);
-    if (derr == 0 && ip_tot_len > hdr_copy) {
-        derr = dma2_xfer(l3_ddr_addr + hdr_copy, dst_ddr + hdr_copy, ip_tot_len - hdr_copy, client_idx);
+    int derr = 0;
+    if (ctrl->dma2_mode == SDI1_DMA2_MODE_HW_SG && ip_tot_len > hdr_copy) {
+        sdi1_dma2_sg_desc_t *ud = (sdi1_dma2_sg_desc_t *)(uintptr_t)SDI1_DLM_SG_DESC_BANK0;
+        ud[0].src_addr   = (uint32_t)(uintptr_t)l3_ptr;
+        ud[0].dst_addr   = dma2_maybe_inject_err(ctrl, dst_ddr);
+        ud[0].length     = hdr_copy;
+        ud[0].client_idx = client_idx;
+        ud[1].src_addr   = l3_ddr_addr + hdr_copy;
+        ud[1].dst_addr   = dma2_maybe_inject_err(ctrl, dst_ddr + hdr_copy);
+        ud[1].length     = ip_tot_len - hdr_copy;
+        ud[1].client_idx = client_idx;
+        dma2_submit_sg_async(SDI1_DLM_SG_DESC_BANK0, 2U, client_idx);
+        derr = dma2_fence_all();
+    } else if (ctrl->dma2_mode == SDI1_DMA2_MODE_ASYNC && ip_tot_len > hdr_copy) {
+        dma2_submit_async((uint32_t)(uintptr_t)l3_ptr, dst_ddr, hdr_copy, client_idx);
+        dma2_submit_async(l3_ddr_addr + hdr_copy, dst_ddr + hdr_copy, ip_tot_len - hdr_copy, client_idx);
+        derr = dma2_fence_all();
+    } else {
+        derr = dma2_xfer((uint32_t)(uintptr_t)l3_ptr, dst_ddr, hdr_copy, client_idx);
+        if (derr == 0 && ip_tot_len > hdr_copy) {
+            derr = dma2_xfer(l3_ddr_addr + hdr_copy, dst_ddr + hdr_copy, ip_tot_len - hdr_copy, client_idx);
+        }
     }
     if (derr != 0) {
         ctrl->fw_dma_err_count++;
@@ -1511,6 +1882,34 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
 }
 
 /* ==================== Main Firmware Entry ==================== */
+static int drain_ul_step_if_ready(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *ul_st,
+                                  nat_sw_elephant_cache_t *cache,
+                                  uint32_t *dtd_slot_cursor, uint32_t *dtd_submitted) {
+    uint32_t dtd_inflight = (*dtd_submitted) - ctrl->dtd_retired_cnt;
+    uint32_t dtd_can_push = (dtd_inflight < ctrl->dtd_depth);
+    if (!dtd_can_push) return 0;
+    if (!ul_st->active) {
+        if (ctrl->ul_agg_cons == ctrl->ul_agg_prod) return 0;
+        uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
+        ul_st->owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
+        ul_st->generation     = ctrl->ul_agg_ring[uidx].generation;
+        ul_st->base_addr      = ctrl->owners[ul_st->owner_id].base_addr;
+        ul_st->valid_bytes    = ctrl->ul_agg_ring[uidx].valid_bytes;
+        ul_st->cursor         = 0U;
+        ul_st->first_frame_id = ctrl->ul_agg_ring[uidx].first_frame_id;
+        ul_st->now_tick       = ctrl->ul_agg_ring[uidx].now_tick;
+        ul_st->src_port       = ctrl->ul_agg_ring[uidx].src_port;
+        ul_st->frames_parsed  = 0U;
+        ul_st->msg_count      = 0U;
+        ul_st->pad_bytes      = 0U;
+        ul_st->err_offset     = 0xFFFFFFFFU;
+        ul_st->active         = 1;
+        ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
+    }
+    step_ul_aggregate(ctrl, ul_st, cache, dtd_slot_cursor, dtd_submitted);
+    return 1;
+}
+
 int main(void) {
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
 
@@ -1583,7 +1982,7 @@ int main(void) {
 
         if (has_dl) {
             if (ul_st.active && !dtd_can_push) ctrl->fw_dl_preemptions++;
-            process_dl_batch(ctrl, sw_cache_ptr, &sc, &tx_pool);
+            process_dl_batch(ctrl, sw_cache_ptr, &sc, &tx_pool, &ul_st, &dtd_slot_cursor, &dtd_submitted);
             continue;
         }
 

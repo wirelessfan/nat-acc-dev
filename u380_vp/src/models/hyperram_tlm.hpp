@@ -97,15 +97,32 @@ public:
     HyperRamTlm(sc_core::sc_module_name name, uint32_t size_bytes, HyperRamTiming timing)
         : SimpleMemTlm(name, size_bytes, 0, timing.stream_mb_s), timing_(timing) {}
 
+    struct Span {
+        double start_ns;
+        double end_ns;
+        bool   is_if_dma;
+    };
+
     double   total_busy_ns() const { return total_busy_ns_; }
     uint64_t total_bytes()   const { return total_bytes_; }
     double   if_dma_busy_ns() const { return if_dma_busy_ns_; }
     uint64_t if_dma_bytes()   const { return if_dma_bytes_; }
+    double   busy_ns_in_window(double win_start_ns, double win_end_ns, bool if_dma_only = false) const {
+        double sum = 0.0;
+        for (const auto& sp : spans_) {
+            if (if_dma_only && !sp.is_if_dma) continue;
+            const double a = std::max(sp.start_ns, win_start_ns);
+            const double b = std::min(sp.end_ns, win_end_ns);
+            if (b > a) sum += (b - a);
+        }
+        return sum;
+    }
     void     reset_stats()         {
         total_busy_ns_ = 0.0;
         total_bytes_ = 0;
         if_dma_busy_ns_ = 0.0;
         if_dma_bytes_ = 0;
+        spans_.clear();
     }
 
     /**
@@ -132,6 +149,7 @@ public:
         total_bytes_ += bytes;
         if_dma_busy_ns_ += service_ns;
         if_dma_bytes_ += bytes;
+        spans_.push_back(Span{start.to_seconds() * 1e9, next_free_.to_seconds() * 1e9, true});
         PerfettoTracer::instance().add_span(
             TraceLane::HYPERRAM,
             is_read ? "HyperRAM_IF_Read" : "HyperRAM_IF_Write",
@@ -162,6 +180,7 @@ private:
         delay += next_free_ - arrival;
         total_busy_ns_ += service_ns;
         total_bytes_ += bytes;
+        spans_.push_back(Span{start.to_seconds() * 1e9, next_free_.to_seconds() * 1e9, false});
         PerfettoTracer::instance().add_span(
             TraceLane::HYPERRAM, trans.is_read() ? "HyperRAM_Read" : "HyperRAM_Write",
             "hyperram", start.to_seconds() * 1e9, duration.to_seconds() * 1e9,
@@ -176,6 +195,7 @@ private:
     uint64_t total_bytes_ = 0;
     double if_dma_busy_ns_ = 0.0;
     uint64_t if_dma_bytes_ = 0;
+    std::vector<Span> spans_;
 };
 
 }  // namespace u380

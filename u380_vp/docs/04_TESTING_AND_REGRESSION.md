@@ -30,7 +30,7 @@ sudo apt-get update && sudo apt-get install -y \
    export N22_GCC=$HOME/toolchains/riscv-none-elf-gcc/bin/riscv-none-elf-gcc
    ```
 
-## 2. 一键全量回归（15 组测试套件）
+## 2. 一键全量回归（16 组测试套件）
 
 在仓库根目录执行：
 
@@ -42,7 +42,7 @@ python3 u380_vp/test/run_all.py
 py -3.12 u380_vp/test/run_all.py
 ```
 
-> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，15 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
+> **完整性强制策略**：默认情况下，`run_all.py` 要求主机 `gcc` 与 RISC-V 交叉编译器均就绪，16 组测试必须全部通过才会返回退出码 `0`；缺少工具链会直接返回非零失败码，杜绝“跳过关键测试却报全部通过”的假绿。仅在明确只需跑行为模型时，可显式传入 `--allow-skip-fw`（此时输出标注 `PARTIAL PASS (FW SKIPPED)`）。
 
 ## 3. 回归测试矩阵（V0.9.3）
 
@@ -131,3 +131,14 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - **P1-1 严格 `0x12` 逐 `hostid` 匹配（2D 升级）**：`sdi1_cfm_msg_t` 透传最多 32 个小端 `uint32_t hostid` 载荷与格式异常标志；宿主侧改为按 `inflight_hostid_map` 逐 `hostid` 核销，支持乱序确认（`[2]` 后 `[1]`），并对全零载荷、1 B 短包畸形消息、未知 `hostid` 与重复 `hostid` 分别计数拒收（`sdio_cfm_malformed_msgs` / `sdio_cfm_unknown_hostids` / `sdio_cfm_dup_hostids`），不触发错误信用回充。
     - **P1-2 静态端口映射客户端租约代际绑定（2B 升级）**：`nat_static_rule_t` 第 7 字节由保留位升级为 `client_gen`（保持 8 B 布局不变），明确静态规则与客户端租约代际绑定；固件 DL 静态命中路径统一校验 `flags & 1` 与 `client_gen == rule.client_gen`，2B 守卫在 `flags=0` 与 `client_gen` 失配两种场景下均覆盖 UL / DL 动态 / DL 静态三条路径并断言返回 `SDI1_ACT_PUNT_CLIENT_GEN (16)`。
     - **P1-3 总线利用率出口时间窗统一（2G 新增）**：`HalfDuplexBus` 记录每次传输的 `[start_us, end_us]` 区间，`sdio_busy_us` / `usb_busy_us` / `dma_hw_busy_us` 均严格裁剪至 `[epoch_us, egress_end_us]` 出口窗内再除以 `egress_span_us`（同时保留 `sdio_total_busy_us` / `usb_total_busy_us` 全程总忙时）；2G 守卫断言出口完成后追加两条 `0x11` 控制响应时，`egress_span_us`、`sdio_busy_us` 与 `sdio_busy_pct` 零偏移。
+
+## V0.9.5.3 新增回归套件（16/16：真实 SDIO 时序标定、异步 DMA2 / 硬件 SG 对比与统一资源统计窗口）
+
+- **16/16 V0.9.5.3 专项守卫（`scripts/n22_sdio_replay.py --mode v0953_guard`，`-O2` & `-Os`）**：
+  - **3A P2 统一出口时间窗全资源不变性守卫**：`HyperRamTlm` 记录逐笔访问区间 `busy_ns_in_window(epoch_ns, egress_end_ns, if_dma_only)`，`HalfDuplexBus` 记录逐笔字节区间 `bus_bytes_in_window(epoch_us, egress_end_us)`，将 `sdio_busy_pct`、`sdio_bus_mb_s`、`usb_wire_mb_s`、`hyperram_busy_pct` 与 `hyperram_if_dma_busy_pct` 全部严格统一裁剪至 `[epoch_us, egress_end_us]` 出口窗（同时保留 `*_total_*` 全程统计字段）；3A 断言出口结束后追加两条 `0x11` 控制消息时上述指标偏移 `< 1e-6`。
+  - **3B P0 真实 SDIO 时序开销分解 & 真实带内 `0x12` 确认注入**：扩展 `HalfDuplexBus::transfer_ex` 建模 CMD53 固定开销（`sdio_cmd53_us`）、512 B 块间间隙（`sdio_block_gap_us`）、半双工 RX↔TX 翻转开销（`sdio_turnaround_us`）与芯片调度开销（`sdio_chip_sched_us`），并新增 `sdio_rx_0x12_inject` 由芯片模型在 `sdio_cfm_us` 后生成真实带内 `0x12` RX 确认聚合参与半双工 SDIO 总线 + HyperRAM IF-DMA + N22 拆包竞争（固件同步修复信用等待期间排空带内 `0x12` 的死锁防护）。
+  - **3C P1 `sync_dma2` / `async_dma2` / `hw_sg` 逐字节一致性 & 故障注入恢复**：向后兼容扩展 `Dma2SgTlm`（32 深硬件异步命令队列 + 16 B 硬件 SG 描述符链引擎）与 `n22_sdio_fw.c`（`dma2_mode=0/1/2`：同步基线、异步 FIFO + 4 槽 DLM 预取、四体两帧前瞻硬件 SG），在 `-O2` 与 `-Os` 下验证三模式 UL DTD L3 与 DL USB/SDIO/PureL3 出口字节流 100% 一致，验证 `hw_sg` 门铃次数显著下降，并验证异步与硬件 SG 模式下中段 DMA2 故障注入均可干净中止且下一批无损恢复。
+  - **3D P1 产品级稳态验收**：覆盖 `T1 D40L 125 µs`、`T1 每包 ACK 125 µs`、`T2 4u/32f`、`T3 16u/128f`、`T4 297 B` 与 `DW 62.5/37.5` 稳态零泄漏验收。
+- **独立量化评估入口**：
+  - `python3 u380_vp/scripts/n22_sdio_replay.py --mode sdio_cal --duration-ms 20.0`：D40L（`100 / 125 / 150 µs`）与 DW（`62.5/37.5` & `75/25`）跨 4 组真实板级时序角点（`Ideal_V0952` / `Typical_Real` / `Mod_Heavy` / `Worst_Heavy`）的可用带宽标定扫描。
+  - `python3 u380_vp/scripts/n22_sdio_replay.py --mode dma2_compare --duration-ms 20.0`：同流量下 `sync_dma2` vs `async_dma2` vs `hw_sg` 跨 `T1 / T1_ack1 / T2 / T3 / T4` 周期、CPU 余量、门铃次数与 P99 延迟对照。

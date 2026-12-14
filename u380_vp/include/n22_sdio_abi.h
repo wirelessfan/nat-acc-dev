@@ -26,6 +26,13 @@ extern "C" {
 #define SDI1_DLM_RX_SCRATCH_ADDR   (0x10000000U + 0x5800U)
 #define SDI1_DLM_TX_SCRATCH_ADDR   (0x10000000U + 0x6000U)
 #define SDI1_DLM_ZERO_PAD_ADDR     (0x10000000U + 0x6700U) /* 64 B zeroed pad buffer */
+#define SDI1_DLM_SG_DESC_BANK0     (0x10000000U + 0x6800U) /* 64 x 16 B = 1024 B HW-SG bank 0 */
+#define SDI1_DLM_SG_DESC_BANK1     (0x10000000U + 0x6C00U) /* 64 x 16 B = 1024 B HW-SG bank 1 */
+
+/* V0.9.5.3 DMA2 execution modes */
+#define SDI1_DMA2_MODE_SYNC        0U
+#define SDI1_DMA2_MODE_ASYNC       1U
+#define SDI1_DMA2_MODE_HW_SG       2U
 
 /* HyperRAM Type-B Aggregate Buffer Pools */
 #define SDI1_AGG_SLOT_BYTES        16384U /* 16 KiB per Type-B owner / TX slot */
@@ -203,6 +210,7 @@ typedef struct {
     volatile uint32_t sdio_reserved_credits;  /* reserved TX credits (default 2) */
     volatile uint32_t sdio_credits_returned;  /* monotonic credits returned via Stage-3 0x12 confirm */
     volatile uint32_t inject_dma2_err_nth;    /* 0=disabled; N=force AXI_ERR (0x90000000) on N-th dma2_xfer */
+    volatile uint32_t dma2_mode;              /* 0=sync, 1=async_pipe, 2=hw_sg */
 
     /* Ring pointers */
     volatile uint32_t ul_agg_prod;
@@ -245,6 +253,9 @@ typedef struct {
     volatile uint32_t fw_tx_slot_stalls;
     volatile uint32_t fw_sdio_credit_stalls;
     volatile uint32_t fw_dl_frames_consumed;
+    volatile uint32_t fw_dma2_kicks;
+    volatile uint32_t fw_dma2_sg_chains;
+    volatile uint32_t fw_dma2_sg_descs;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile sdi1_agg_owner_t     owners[SDI1_AGG_OWNER_COUNT];

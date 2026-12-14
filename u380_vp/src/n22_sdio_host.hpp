@@ -73,6 +73,11 @@ struct SdioScenario {
     uint32_t sdio_adma_max_descs = SDI1_ADMA_MAX_DESCS;
     uint32_t inject_dma2_err_nth = 0U;
     std::string sdio_cfm_mode = "timer"; /* "timer" (chip model) or "rx_0x12" (strict RX 0x12 confirm only) */
+    double   sdio_block_gap_us = 0.0;    /* V0.9.5.3: per-512B-block inter-block gap */
+    double   sdio_turnaround_us = 0.0;   /* V0.9.5.3: half-duplex RX<->TX turnaround overhead */
+    double   sdio_chip_sched_us = 0.0;   /* V0.9.5.3: chip-side CMD53 scheduling overhead */
+    bool     sdio_rx_0x12_inject = false;/* V0.9.5.3: real in-band 0x12 RX confirm injection */
+    uint32_t dma2_mode = SDI1_DMA2_MODE_SYNC; /* V0.9.5.3: 0=sync, 1=async, 2=hw_sg */
 
     /* USB bus parameters */
     double   usb_rate_mb_s = 48.0;
@@ -110,6 +115,11 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
     sc.sdio_adma_max_descs   = j.value("sdio_adma_max_descs", uint32_t(SDI1_ADMA_MAX_DESCS));
     sc.inject_dma2_err_nth   = j.value("inject_dma2_err_nth", 0U);
     sc.sdio_cfm_mode         = j.value("sdio_cfm_mode", std::string("timer"));
+    sc.sdio_block_gap_us     = j.value("sdio_block_gap_us", 0.0);
+    sc.sdio_turnaround_us    = j.value("sdio_turnaround_us", 0.0);
+    sc.sdio_chip_sched_us    = j.value("sdio_chip_sched_us", 0.0);
+    sc.sdio_rx_0x12_inject   = j.value("sdio_rx_0x12_inject", false);
+    sc.dma2_mode             = j.value("dma2_mode", uint32_t(SDI1_DMA2_MODE_SYNC));
     sc.usb_rate_mb_s         = j.value("usb_rate_mb_s", 48.0);
     sc.usb_setup_us          = j.value("usb_setup_us", 2.0);
 
@@ -249,40 +259,91 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
 namespace {
 
 struct HalfDuplexBus {
+    struct Record {
+        double start_us;
+        double end_us;
+        uint32_t bus_bytes;
+        int dir;       /* 0=none, 1=RX, 2=TX */
+        bool is_ctrl;
+    };
+
     bool busy = false;
     sc_core::sc_event free_ev;
     double total_busy_us = 0.0;
     double total_wait_us = 0.0;
     uint32_t transfers = 0;
     uint32_t wait_count = 0;
+    int last_dir = 0;
 
-    void transfer(double dur_us) {
-        if (dur_us <= 0.0) return;
+    /* V0.9.5.3 SDIO timing breakdown */
+    double cmd_total_us = 0.0;
+    double gap_total_us = 0.0;
+    double sched_total_us = 0.0;
+    double turnaround_total_us = 0.0;
+    uint32_t turnaround_count = 0;
+    double data_total_us = 0.0;
+    double cfm_0x12_bus_us = 0.0;
+
+    std::vector<Record> records;
+
+    void transfer_ex(double data_us, double cmd_us, double gap_us,
+                     double sched_us, double turnaround_us_cfg,
+                     uint32_t bus_bytes, int dir, bool is_ctrl = false) {
         const sc_core::sc_time t0 = sc_core::sc_time_stamp();
         if (busy) {
             ++wait_count;
             while (busy) sc_core::wait(free_ev);
             total_wait_us += (sc_core::sc_time_stamp() - t0).to_seconds() * 1e6;
         }
+        const double ta_us = (last_dir != 0 && dir != 0 && last_dir != dir && turnaround_us_cfg > 0.0)
+            ? turnaround_us_cfg : 0.0;
+        const double dur_us = cmd_us + gap_us + sched_us + ta_us + data_us;
+        if (dur_us <= 0.0) return;
         busy = true;
         const double s_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
         sc_core::wait(dur_us, sc_core::SC_US);
         const double e_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
-        intervals_us.push_back({s_us, e_us});
+        records.push_back({s_us, e_us, bus_bytes, dir, is_ctrl});
         total_busy_us += dur_us;
+        cmd_total_us += cmd_us;
+        gap_total_us += gap_us;
+        sched_total_us += sched_us;
+        if (ta_us > 0.0) {
+            turnaround_total_us += ta_us;
+            ++turnaround_count;
+        }
+        data_total_us += data_us;
+        if (is_ctrl) cfm_0x12_bus_us += dur_us;
+        if (dir != 0) last_dir = dir;
         ++transfers;
         busy = false;
         free_ev.notify(sc_core::SC_ZERO_TIME);
     }
 
-    std::vector<std::pair<double, double>> intervals_us;
+    void transfer(double dur_us, uint32_t bus_bytes = 0, int dir = 0) {
+        transfer_ex(dur_us, 0.0, 0.0, 0.0, 0.0, bus_bytes, dir, false);
+    }
 
     double busy_in_window(double win_start_us, double win_end_us) const {
         double sum = 0.0;
-        for (const auto& iv : intervals_us) {
-            const double a = std::max(iv.first, win_start_us);
-            const double b = std::min(iv.second, win_end_us);
+        for (const auto& r : records) {
+            const double a = std::max(r.start_us, win_start_us);
+            const double b = std::min(r.end_us, win_end_us);
             if (b > a) sum += (b - a);
+        }
+        return sum;
+    }
+
+    double bus_bytes_in_window(double win_start_us, double win_end_us) const {
+        double sum = 0.0;
+        for (const auto& r : records) {
+            const double dur = r.end_us - r.start_us;
+            if (dur <= 0.0 || r.bus_bytes == 0U) continue;
+            const double a = std::max(r.start_us, win_start_us);
+            const double b = std::min(r.end_us, win_end_us);
+            if (b > a) {
+                sum += double(r.bus_bytes) * ((b - a) / dur);
+            }
         }
         return sum;
     }
@@ -369,6 +430,8 @@ public:
     uint32_t sdio_timer_cfm_batches = 0U;
     uint32_t sdio_rx_0x12_cfm_msgs = 0U;
     uint32_t sdio_rx_0x12_cfm_frames = 0U;
+    uint32_t sdio_rx_0x12_injected_msgs = 0U;
+    uint32_t injected_owners_count = 0U;
     uint32_t sdio_cfm_malformed_msgs = 0U;
     uint32_t sdio_cfm_dup_hostids = 0U;
     uint32_t sdio_cfm_unknown_hostids = 0U;
@@ -658,6 +721,7 @@ public:
         ctrl->sdio_reserved_credits = sc.sdio_reserved_credits;
         ctrl->sdio_credits_returned = 0U;
         ctrl->inject_dma2_err_nth   = sc.inject_dma2_err_nth;
+        ctrl->dma2_mode             = sc.dma2_mode;
 
         for (uint32_t i = 0; i < SDI1_AGG_OWNER_COUNT; ++i) {
             ctrl->owners[i].owner_id   = i;
@@ -704,12 +768,16 @@ public:
             /* Model half-duplex RX bus transfer before delivering aggregate into HyperRAM */
             if (agg.src_port == DP_PORT_USB_RNDIS) {
                 const double dur_us = sc.usb_setup_us + double(agg.wire_bytes.size()) / sc.usb_rate_mb_s;
-                usb_bus.transfer(dur_us);
+                usb_bus.transfer(dur_us, uint32_t(agg.wire_bytes.size()), 1);
                 usb_rx_wire_bytes += agg.wire_bytes.size();
             } else if (agg.src_port == DP_PORT_SDIO_WIFI) {
                 const uint32_t bus_b = (uint32_t(agg.wire_bytes.size()) + 511U) & ~511U;
-                const double dur_us = sc.sdio_cmd53_us + double(bus_b) / sc.sdio_rate_mb_s;
-                sdio_bus.transfer(dur_us);
+                const uint32_t n_blk = std::max<uint32_t>(1U, bus_b / 512U);
+                const double gap_us  = sc.sdio_block_gap_us * double(n_blk);
+                const double data_us = double(bus_b) / sc.sdio_rate_mb_s;
+                sdio_bus.transfer_ex(data_us, sc.sdio_cmd53_us, gap_us,
+                                     sc.sdio_chip_sched_us, sc.sdio_turnaround_us,
+                                     bus_b, 1, false);
                 sdio_rx_valid_bytes += agg.wire_bytes.size();
                 sdio_rx_bus_bytes   += bus_b;
             }
@@ -866,7 +934,7 @@ public:
             wait(hyperram.access_dma(true, tbase - HYPERRAM_BASE, safe_bytes, "usb_tx"));
 
             const double dur_us = sc.usb_setup_us + double(job.bus_bytes) / sc.usb_rate_mb_s;
-            usb_bus.transfer(dur_us);
+            usb_bus.transfer(dur_us, job.bus_bytes, 2);
 
             /* Capture wire_hex AFTER bus transfer completes, proving slot was not overwritten in flight */
             const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
@@ -936,8 +1004,12 @@ public:
             const uint32_t safe_bytes = std::min<uint32_t>(job.bus_bytes, SDI1_AGG_SLOT_BYTES);
             wait(hyperram.access_dma(true, tbase - HYPERRAM_BASE, safe_bytes, "sdio_tx"));
 
-            const double dur_us = sc.sdio_cmd53_us + double(job.bus_bytes) / sc.sdio_rate_mb_s;
-            sdio_bus.transfer(dur_us);
+            const uint32_t n_blk = std::max<uint32_t>(1U, job.bus_bytes / 512U);
+            const double gap_us  = sc.sdio_block_gap_us * double(n_blk);
+            const double data_us = double(job.bus_bytes) / sc.sdio_rate_mb_s;
+            sdio_bus.transfer_ex(data_us, sc.sdio_cmd53_us, gap_us,
+                                 sc.sdio_chip_sched_us, sc.sdio_turnaround_us,
+                                 job.bus_bytes, 2, false);
 
             /* Capture wire_hex and parse exact ADMA HostDesc hostids AFTER CMD53 finishes */
             const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
@@ -1003,7 +1075,7 @@ public:
                 }
             }
 
-            if (sc.sdio_cfm_mode != "rx_0x12") {
+            if (sc.sdio_cfm_mode != "rx_0x12" || sc.sdio_rx_0x12_inject) {
                 SdioCfmJob cfm;
                 cfm.due     = sc_core::sc_time_stamp() + sc_core::sc_time(sc.sdio_cfm_us, sc_core::SC_US);
                 cfm.hostids = std::move(batch_hostids);
@@ -1079,10 +1151,95 @@ public:
         return matched_frames;
     }
 
+    void inject_sdio_rx_0x12_aggregate(const std::vector<uint32_t>& hids) {
+        if (hids.empty()) return;
+        auto* ctrl = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
+
+        /* Pack into 1 or more 0x12 RX messages (each <= SDI1_CFM_MSG_MAX_HOSTIDS hostids) */
+        std::vector<uint8_t> wire;
+        size_t pos = 0;
+        while (pos < hids.size()) {
+            const size_t chunk = std::min<size_t>(hids.size() - pos, SDI1_CFM_MSG_MAX_HOSTIDS);
+            const uint16_t body_len = uint16_t(chunk * 4U);
+            wire.push_back(uint8_t(body_len & 0xFFU));
+            wire.push_back(uint8_t((body_len >> 8) & 0xFFU));
+            wire.push_back(0x12U);
+            wire.push_back(0x00U);
+            for (size_t k = 0; k < chunk; ++k) {
+                const uint32_t h = hids[pos + k];
+                wire.push_back(uint8_t(h & 0xFFU));
+                wire.push_back(uint8_t((h >> 8) & 0xFFU));
+                wire.push_back(uint8_t((h >> 16) & 0xFFU));
+                wire.push_back(uint8_t((h >> 24) & 0xFFU));
+            }
+            ++sdio_rx_0x12_injected_msgs;
+            pos += chunk;
+        }
+        /* Append 4-byte zero terminator */
+        for (int z = 0; z < 4; ++z) wire.push_back(0x00U);
+
+        /* Real half-duplex SDIO RX CMD53 transfer (contends with TX & UL RX) */
+        const uint32_t bus_b = (uint32_t(wire.size()) + 511U) & ~511U;
+        const uint32_t n_blk = std::max<uint32_t>(1U, bus_b / 512U);
+        const double gap_us  = sc.sdio_block_gap_us * double(n_blk);
+        const double data_us = double(bus_b) / sc.sdio_rate_mb_s;
+        sdio_bus.transfer_ex(data_us, sc.sdio_cmd53_us, gap_us,
+                             sc.sdio_chip_sched_us, sc.sdio_turnaround_us,
+                             bus_b, 1, true);
+        sdio_rx_valid_bytes += wire.size();
+        sdio_rx_bus_bytes   += bus_b;
+
+        /* Acquire RX owner slot, DMA into HyperRAM, and post to N22 ul_agg_ring */
+        uint32_t oid = 0xFFFFFFFFU;
+        while (oid == 0xFFFFFFFFU) {
+            for (uint32_t i = 0; i < SDI1_AGG_OWNER_COUNT; ++i) {
+                if (!owner_in_use[i] &&
+                    (uint32_t)(ctrl->ul_agg_prod - ctrl->ul_agg_cons) < SDI1_AGG_OWNER_COUNT) {
+                    oid = i;
+                    break;
+                }
+            }
+            if (oid == 0xFFFFFFFFU) wait(owner_free_ev);
+        }
+
+        owner_in_use[oid] = true;
+        owner_gen[oid] += 1U;
+        --free_owners;
+        if (free_owners < min_free_owners) min_free_owners = free_owners;
+        ++injected_owners_count;
+        owner_expected_frames[{oid, owner_gen[oid]}] = {true, 0U};
+
+        const uint32_t base = SDI1_RX_AGG_POOL_BASE + oid * SDI1_AGG_SLOT_BYTES;
+        std::memcpy(hyperram.raw_ptr() + (base - HYPERRAM_BASE), wire.data(), wire.size());
+        wait(hyperram.access_dma(false, base - HYPERRAM_BASE, uint32_t(wire.size()), "sdio_rx_0x12"));
+
+        ctrl->owners[oid].generation    = owner_gen[oid];
+        ctrl->owners[oid].valid_bytes   = uint32_t(wire.size());
+        ctrl->owners[oid].rx_time_us    = uint32_t(sc_core::sc_time_stamp().to_seconds() * 1e6);
+        ctrl->owners[oid].refs          = 1U;
+        ctrl->owners[oid].state         = SDI1_OWNER_ACTIVE;
+        ctrl->owners[oid].frames_parsed = 0U;
+        ctrl->owners[oid].err_offset    = 0xFFFFFFFFU;
+        ctrl->owners[oid].src_port      = DP_PORT_SDIO_WIFI;
+
+        uint32_t uidx = ctrl->ul_agg_prod & SDI1_AGG_OWNER_MASK;
+        ctrl->ul_agg_ring[uidx].owner_id       = oid;
+        ctrl->ul_agg_ring[uidx].generation     = owner_gen[oid];
+        ctrl->ul_agg_ring[uidx].valid_bytes    = uint32_t(wire.size());
+        ctrl->ul_agg_ring[uidx].first_frame_id = 0x70000000U + injected_owners_count;
+        ctrl->ul_agg_ring[uidx].arrival_us_lo  = uint32_t(sc_core::sc_time_stamp().to_seconds() * 1e6);
+        ctrl->ul_agg_ring[uidx].now_tick       = 1U;
+        ctrl->ul_agg_ring[uidx].batch_id       = 0x70000000U + injected_owners_count;
+        ctrl->ul_agg_ring[uidx].src_port       = DP_PORT_SDIO_WIFI;
+        ctrl->ul_agg_prod = ctrl->ul_agg_prod + 1U;
+
+        trigger_mei_doorbell();
+    }
+
     void sdio_cfm_thread() {
         wait(fw_booted_ev);
-        if (sc.sdio_cfm_mode == "rx_0x12") {
-            /* Strict RX-driven confirm mode: never auto-confirm on a host timer */
+        if (sc.sdio_cfm_mode == "rx_0x12" && !sc.sdio_rx_0x12_inject) {
+            /* Strict external RX-driven confirm mode: never auto-confirm on a host timer */
             return;
         }
         while (!sim_done || !sdio_cfm_queue.empty()) {
@@ -1095,7 +1252,11 @@ public:
             if (cfm.due > sc_core::sc_time_stamp()) {
                 wait(cfm.due - sc_core::sc_time_stamp());
             }
-            confirm_sdio_hostids(cfm.hostids, false);
+            if (sc.sdio_cfm_mode == "rx_0x12" && sc.sdio_rx_0x12_inject) {
+                inject_sdio_rx_0x12_aggregate(cfm.hostids);
+            } else {
+                confirm_sdio_hostids(cfm.hostids, false);
+            }
         }
     }
 
@@ -1360,7 +1521,7 @@ public:
                 progress = true;
             }
 
-            const bool ul_all_done = (owners_released_count == target_owners) &&
+            const bool ul_all_done = (owners_released_count == (target_owners + injected_owners_count)) &&
                                      (dtd_hook.submitted == dtd_hook.retired);
             const bool dl_all_done = (ctrl->dl_batch_cons == target_dl_batches) &&
                                      (dl_frames_done == sc.total_expected_dl_frames);
@@ -1484,13 +1645,19 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             if (b > a) dma_hw_busy_us += (b - a);
         }
     }
+    const double epoch_ns                 = epoch_us * 1e3;
+    const double egress_end_ns            = egress_end_us * 1e3;
     const double dma_busy_pct             = std::min(100.0, (dma_hw_busy_us / span_us) * 100.0);
-    const double hyperram_busy_us         = hyperram.total_busy_ns() * 1e-3;
+    const double hyperram_total_busy_us   = hyperram.total_busy_ns() * 1e-3;
+    const double hyperram_busy_us         = hyperram.busy_ns_in_window(epoch_ns, egress_end_ns, false) * 1e-3;
     const double hyperram_busy_pct        = std::min(100.0, (hyperram_busy_us / span_us) * 100.0);
-    const double hyperram_if_dma_busy_us  = hyperram.if_dma_busy_ns() * 1e-3;
+    const double hyperram_if_dma_total_busy_us = hyperram.if_dma_busy_ns() * 1e-3;
+    const double hyperram_if_dma_busy_us  = hyperram.busy_ns_in_window(epoch_ns, egress_end_ns, true) * 1e-3;
     const double hyperram_if_dma_busy_pct = std::min(100.0, (hyperram_if_dma_busy_us / span_us) * 100.0);
     const double usb_window_busy_us       = host.usb_bus.busy_in_window(epoch_us, egress_end_us);
     const double sdio_window_busy_us      = host.sdio_bus.busy_in_window(epoch_us, egress_end_us);
+    const double usb_window_wire_bytes    = host.usb_bus.bus_bytes_in_window(epoch_us, egress_end_us);
+    const double sdio_window_bus_bytes    = host.sdio_bus.bus_bytes_in_window(epoch_us, egress_end_us);
     const double usb_busy_pct             = std::min(100.0, (usb_window_busy_us / span_us) * 100.0);
     const double sdio_busy_pct            = std::min(100.0, (sdio_window_busy_us / span_us) * 100.0);
 
@@ -1515,7 +1682,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     const uint32_t total_frames = host.ul_frames_done + host.dl_frames_done;
     const double cyc_per_us = mhz;
 
-    bool ul_count_ok = (host.owner_expected_frames.size() == sc.ul_aggs.size());
+    bool ul_count_ok = (host.owner_expected_frames.size() == (sc.ul_aggs.size() + host.injected_owners_count));
     for (const auto& kv : host.owner_expected_frames) {
         const auto& key = kv.first;
         const bool has_exp = kv.second.first;
@@ -1592,8 +1759,10 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"dma_hw_busy_us",             dma_hw_busy_us},
         {"dma_busy_pct",               dma_busy_pct},
         {"hyperram_busy_us",           hyperram_busy_us},
+        {"hyperram_total_busy_us",     hyperram_total_busy_us},
         {"hyperram_busy_pct",          hyperram_busy_pct},
         {"hyperram_if_dma_busy_us",    hyperram_if_dma_busy_us},
+        {"hyperram_if_dma_total_busy_us", hyperram_if_dma_total_busy_us},
         {"hyperram_if_dma_busy_pct",   hyperram_if_dma_busy_pct},
         {"egress_ul_mbps",             (host.ul_l3_bytes_total * 8.0) / span_us},
         {"egress_dl_usb_mbps",         (host.egress_dl_usb_l3_bytes * 8.0) / span_us},
@@ -1601,8 +1770,22 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         {"egress_dl_pure_mbps",        (host.egress_dl_pure_l3_bytes * 8.0) / span_us},
         {"egress_dl_mbps",             (egress_dl_l3_total * 8.0) / span_us},
         {"egress_total_mbps",          ((host.ul_l3_bytes_total + egress_dl_l3_total) * 8.0) / span_us},
-        {"usb_wire_mb_s",              double(usb_total_wire) / span_us},
-        {"sdio_bus_mb_s",              double(sdio_total_bus) / span_us},
+        {"usb_wire_mb_s",              usb_window_wire_bytes / span_us},
+        {"usb_total_wire_mb_s",        double(usb_total_wire) / span_us},
+        {"sdio_bus_mb_s",              sdio_window_bus_bytes / span_us},
+        {"sdio_total_bus_mb_s",        double(sdio_total_bus) / span_us},
+        {"dma2_mode",                  sc.dma2_mode},
+        {"sdio_rx_0x12_inject",        sc.sdio_rx_0x12_inject},
+        {"sdio_timing_breakdown", {
+            {"cmd_us",                 host.sdio_bus.cmd_total_us},
+            {"gap_us",                 host.sdio_bus.gap_total_us},
+            {"sched_us",               host.sdio_bus.sched_total_us},
+            {"turnaround_us",          host.sdio_bus.turnaround_total_us},
+            {"turnaround_count",       host.sdio_bus.turnaround_count},
+            {"data_us",                host.sdio_bus.data_total_us},
+            {"cfm_0x12_bus_us",        host.sdio_bus.cfm_0x12_bus_us},
+            {"injected_0x12_msgs",     host.sdio_rx_0x12_injected_msgs}
+        }},
         {"usb_eff_pct",                usb_eff_pct},
         {"sdio_eff_pct",               sdio_eff_pct},
         {"sdio_block_eff_pct",         sdio_block_eff_pct},
@@ -1675,7 +1858,10 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"fw_dma_err_count",      uint32_t(ctrl->fw_dma_err_count)},
             {"fw_tx_aborts",          uint32_t(ctrl->fw_tx_aborts)},
             {"fw_tx_slot_stalls",     uint32_t(ctrl->fw_tx_slot_stalls)},
-            {"fw_sdio_credit_stalls", uint32_t(ctrl->fw_sdio_credit_stalls)}
+            {"fw_sdio_credit_stalls", uint32_t(ctrl->fw_sdio_credit_stalls)},
+            {"fw_dma2_kicks",         uint32_t(ctrl->fw_dma2_kicks)},
+            {"fw_dma2_sg_chains",     uint32_t(ctrl->fw_dma2_sg_chains)},
+            {"fw_dma2_sg_descs",      uint32_t(ctrl->fw_dma2_sg_descs)}
         }},
         {"dtd_l3_hex",        dtd_map},
         {"frame_completions", host.frame_completions},
