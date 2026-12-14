@@ -156,6 +156,11 @@ class SdioRxPackResult:
     msg_count: int
 
 
+def pack_sdio_tx_cfm_payload(hostids: Sequence[int]) -> bytes:
+    """Pack little-endian uint32 hostid list for SDIO RX 0x12 TX confirm message body."""
+    return b"".join(struct.pack("<I", int(h) & 0xFFFFFFFF) for h in hostids)
+
+
 def pack_sdio_rx_aggregate(
     blocks: Sequence[SdioRxBlockSpec],
     *,

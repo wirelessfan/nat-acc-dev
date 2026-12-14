@@ -292,6 +292,7 @@ typedef struct {
     uint8_t  proto[NAT_MAX_STATIC_RULES];
     uint8_t  client_idx[NAT_MAX_STATIC_RULES];
     uint8_t  flags[NAT_MAX_STATIC_RULES];
+    uint8_t  client_gen[NAT_MAX_STATIC_RULES];
 } sdi1_static_cache_t;
 
 static void static_cache_refresh(sdi1_static_cache_t *sc, uint32_t count, uint32_t gen) {
@@ -308,6 +309,7 @@ static void static_cache_refresh(sdi1_static_cache_t *sc, uint32_t count, uint32
         sc->proto[i]      = srules[i].proto;
         sc->client_idx[i] = srules[i].client_idx;
         sc->flags[i]      = srules[i].flags;
+        sc->client_gen[i] = srules[i].client_gen;
         if (sc->flags[i] & 1U) {
             uint8_t b = (uint8_t)((wp ^ (wp >> 8)) & 0xFFU);
             sc->port_mask[b >> 5] |= (1U << (b & 31U));
@@ -424,13 +426,28 @@ static inline void post_tx_comp(n22_sdio_ctrl_t *ctrl, uint32_t req_id, uint32_t
 }
 
 static inline void post_cfm_msg(n22_sdio_ctrl_t *ctrl, uint32_t oid, uint32_t gen,
-                                uint32_t msg_type, uint32_t body_len) {
+                                uint32_t msg_type, uint32_t body_len, const uint8_t *body) {
     if ((uint32_t)(ctrl->cfm_msg_prod - ctrl->cfm_msg_cons) < SDI1_CFM_MSG_RING_SIZE) {
         uint32_t idx = ctrl->cfm_msg_prod & SDI1_CFM_MSG_RING_MASK;
-        ctrl->cfm_msg_ring[idx].owner_id   = oid;
-        ctrl->cfm_msg_ring[idx].generation = gen;
-        ctrl->cfm_msg_ring[idx].msg_type   = msg_type;
-        ctrl->cfm_msg_ring[idx].body_len   = body_len;
+        volatile sdi1_cfm_msg_t *m = &ctrl->cfm_msg_ring[idx];
+        m->owner_id   = oid;
+        m->generation = gen;
+        m->msg_type   = msg_type;
+        m->body_len   = body_len;
+        uint32_t hcnt = 0U;
+        uint32_t flg  = 0U;
+        if (msg_type == 0x12U) {
+            if (body_len < 4U || (body_len & 3U) != 0U || (body_len >> 2) > SDI1_CFM_MSG_MAX_HOSTIDS) {
+                flg |= SDI1_CFM_MSG_FLAG_MALFORMED;
+            } else {
+                hcnt = body_len >> 2;
+                for (uint32_t k = 0U; k < hcnt; ++k) {
+                    m->hostids[k] = rd_le32(body + (k << 2));
+                }
+            }
+        }
+        m->hostid_count = hcnt;
+        m->flags        = flg;
         __asm__ volatile("" ::: "memory");
         ctrl->cfm_msg_prod = ctrl->cfm_msg_prod + 1U;
     }
@@ -734,7 +751,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                 if ((sc->flags[si] & 1U) && sc->wan_port[si] == dst_port && sc->proto[si] == nat_proto) {
                                     client_idx = sc->client_idx[si];
                                     const volatile nat_client_entry_t *cl_chk = &clients[client_idx & 0x0FU];
-                                    if (!(cl_chk->flags & 1U)) {
+                                    if (!(cl_chk->flags & 1U) || cl_chk->client_gen != sc->client_gen[si]) {
                                         act = SDI1_ACT_PUNT_CLIENT_GEN;
                                     } else {
                                         lan_ip   = cl_chk->lan_ip;
@@ -1316,7 +1333,7 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
 
         if (btype != 0x00U) {
             st->msg_count++;
-            post_cfm_msg(ctrl, st->owner_id, st->generation, btype, n);
+            post_cfm_msg(ctrl, st->owner_id, st->generation, btype, n, rx_scratch + 4U);
             return;
         }
 

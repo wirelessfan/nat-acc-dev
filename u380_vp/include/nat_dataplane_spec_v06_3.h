@@ -319,7 +319,7 @@ typedef struct __attribute__((packed, aligned(8))) {
     uint8_t  proto;
     uint8_t  client_idx;
     uint8_t  flags;
-    uint8_t  rsvd;
+    uint8_t  client_gen;        /* Client lease generation bound to static rule */
 } nat_static_rule_t;
 
 _Static_assert(sizeof(nat_static_rule_t) == 8, "nat_static_rule_t must be 8 bytes");

@@ -173,11 +173,17 @@ typedef struct {
     uint32_t first_hostid;
 } sdi1_tx_comp_t;
 
+#define SDI1_CFM_MSG_MAX_HOSTIDS    32U
+#define SDI1_CFM_MSG_FLAG_MALFORMED 1U
+
 typedef struct {
     uint32_t owner_id;
     uint32_t generation;
     uint32_t msg_type;
     uint32_t body_len;
+    uint32_t hostid_count;
+    uint32_t flags;
+    uint32_t hostids[SDI1_CFM_MSG_MAX_HOSTIDS];
 } sdi1_cfm_msg_t;
 
 typedef struct {
@@ -250,6 +256,14 @@ typedef struct {
     volatile uint32_t             tx_slot_rel_ring[SDI1_TX_SLOT_REL_RING_SIZE];
     volatile sdi1_cfm_msg_t       cfm_msg_ring[SDI1_CFM_MSG_RING_SIZE];
 } n22_sdio_ctrl_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(n22_sdio_ctrl_t) <= (SDI1_DLM_RX_SCRATCH_ADDR - SDI1_DLM_CTRL_ADDR),
+              "n22_sdio_ctrl_t must fit before SDI1_DLM_RX_SCRATCH_ADDR");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(n22_sdio_ctrl_t) <= (SDI1_DLM_RX_SCRATCH_ADDR - SDI1_DLM_CTRL_ADDR),
+               "n22_sdio_ctrl_t must fit before SDI1_DLM_RX_SCRATCH_ADDR");
+#endif
 
 #ifdef __cplusplus
 }

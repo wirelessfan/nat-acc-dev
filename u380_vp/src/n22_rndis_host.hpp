@@ -150,7 +150,7 @@ static RndisScenario load_rndis_scenario(const std::string& path, SimpleMemTlm& 
             srules[si].proto      = uint8_t(r.value("proto", uint32_t(NAT_PROTO_TCP)));
             srules[si].client_idx = uint8_t(r.value("client_idx", 0U));
             srules[si].flags      = uint8_t(r.value("flags", 1U));
-            srules[si].rsvd       = 0U;
+            srules[si].client_gen = 0U;
             ++si;
         }
     }
