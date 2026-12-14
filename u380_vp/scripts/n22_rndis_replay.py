@@ -749,49 +749,78 @@ def build_tier_scenario(
             "remote_port": 443 + (fidx % 16),
         })
 
-    def _interleave_data_ack(n_data: int, n_ack: int) -> list[int]:
-        out: list[int] = []
-        tot = n_data + n_ack
-        if tot == 0:
-            return out
-        d_emitted = 0
-        a_emitted = 0
-        for step in range(1, tot + 1):
-            if a_emitted < n_ack and (d_emitted >= n_data or (a_emitted + 1) * tot <= step * n_ack):
-                out.append(40)
-                a_emitted += 1
-            else:
-                out.append(1460)
-                d_emitted += 1
-        return out
-
+    # Build unified chronological schedule: (ts_us, prio, is_dl, fidx, plen, seq_idx)
+    # prio=0 for data, prio=1 for ACK so causal ordering holds even on equal timestamps.
+    sched: list[tuple[float, int, bool, int, int, int]] = []
     if tier in ("T1", "T1_ack1"):
         ack_every = 2 if tier == "T1" else 1
-        # Solve exact DL:UL data-packet ratio so DL_bytes/UL_bytes == dl_mbps/ul_mbps (common time window)
         rate_ratio = dl_mbps / ul_mbps
         ack_term = 40.0 / ack_every
         data_ratio = (rate_ratio * 1460.0 - ack_term) / (1460.0 - rate_ratio * ack_term)
-        # total_frames = (1 + 1/ack_every) * (n_dl_data + n_ul_data)
         total_data = int(round(total_frames / (1.0 + 1.0 / ack_every)))
         n_ul_data = max(ack_every, int(round(total_data / (1.0 + data_ratio) / ack_every)) * ack_every)
         n_dl_data = max(ack_every, int(round((total_data - n_ul_data) / ack_every)) * ack_every)
-        n_ul_ack = n_dl_data // ack_every
-        n_dl_ack = n_ul_data // ack_every
-        dl_lens = _interleave_data_ack(n_dl_data, n_dl_ack)
-        ul_lens = _interleave_data_ack(n_ul_data, n_ul_ack)
+
+        # Compute exact common time window for target DL & UL rates
+        dl_est_bytes = n_dl_data * 1460 + (n_ul_data // ack_every) * 40
+        ul_est_bytes = n_ul_data * 1460 + (n_dl_data // ack_every) * 40
+        t_dl_win = (dl_est_bytes * 8.0) / dl_mbps
+        t_ul_win = (ul_est_bytes * 8.0) / ul_mbps
+        dl_data_gap = t_dl_win / max(1, n_dl_data)
+        ul_data_gap = t_ul_win / max(1, n_ul_data)
+
+        dl_flow_cnt = [0] * total_flows
+        ul_flow_cnt = [0] * total_flows
+        seq_i = 0
+        for i in range(n_dl_data):
+            fidx = i % total_flows
+            ts = 10.0 + i * dl_data_gap
+            sched.append((ts, 0, True, fidx, 1460, seq_i))
+            seq_i += 1
+            dl_flow_cnt[fidx] += 1
+            if (dl_flow_cnt[fidx] % ack_every) == 0:
+                # Reverse UL ACK on the exact same flow after DL data arrives
+                sched.append((ts + 1.0, 1, False, fidx, 40, seq_i))
+                seq_i += 1
+        for i in range(n_ul_data):
+            fidx = i % total_flows
+            ts = 10.0 + i * ul_data_gap
+            sched.append((ts, 0, False, fidx, 1460, seq_i))
+            seq_i += 1
+            ul_flow_cnt[fidx] += 1
+            if (ul_flow_cnt[fidx] % ack_every) == 0:
+                # Reverse DL ACK on the exact same flow after UL data arrives
+                sched.append((ts + 1.0, 1, True, fidx, 40, seq_i))
+                seq_i += 1
     elif tier in ("T2", "T3"):
         mix = [40, 220, 820, 1460, 1460]
         n_dl = int(round(total_frames * dl_mbps / (dl_mbps + ul_mbps)))
         n_ul = total_frames - n_dl
-        dl_lens = [mix[i % len(mix)] for i in range(n_dl)]
-        ul_lens = [mix[i % len(mix)] for i in range(n_ul)]
+        t_ul = 10.0
+        for i in range(n_ul):
+            plen = mix[i % len(mix)]
+            sched.append((t_ul, 0, False, i % total_flows, plen, i))
+            t_ul += (plen * 8.0) / ul_mbps
+        t_dl = 10.0
+        for i in range(n_dl):
+            plen = mix[i % len(mix)]
+            sched.append((t_dl, 0, True, i % total_flows, plen, n_ul + i))
+            t_dl += (plen * 8.0) / dl_mbps
     else:
         n_dl = (total_frames * 2) // 3
         n_ul = total_frames - n_dl
-        dl_lens = [297] * n_dl
-        ul_lens = [297] * n_ul
+        t_ul = 10.0
+        for i in range(n_ul):
+            sched.append((t_ul, 0, False, i % total_flows, 297, i))
+            t_ul += (297 * 8.0) / ul_mbps
+        t_dl = 10.0
+        for i in range(n_dl):
+            sched.append((t_dl, 0, True, i % total_flows, 297, n_ul + i))
+            t_dl += (297 * 8.0) / dl_mbps
 
-    # Independent per-flow TCP seq/ack state
+    # Sort both directions onto a single unified timeline before advancing per-flow TCP seq/ack
+    sched.sort(key=lambda x: (x[0], x[1], x[5]))
+
     flow_ul_seq = [100000 + fidx * 10000 for fidx in range(total_flows)]
     flow_dl_seq = [500000 + fidx * 10000 for fidx in range(total_flows)]
 
@@ -800,45 +829,42 @@ def build_tier_scenario(
     exp_ul_l3: dict[int, bytes] = {}
     exp_dl_eth: dict[int, bytes] = {}
 
-    fid = 0
-    t_ul = 10.0
-    for i, plen in enumerate(ul_lens):
-        f = flows[i % total_flows]
-        fidx = f["idx"]
+    ul_items_raw: list[tuple[float, int, bytes, bytes]] = []
+    dl_items_raw: list[tuple[float, int, bytes, bytes]] = []
+    for idx_e, (ts, _prio, is_dl, fidx, plen, _seqi) in enumerate(sched):
+        f = flows[fidx]
         lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
         rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
-        pay_len = max(0, plen - 40)
-        payload = bytes([(i + j) & 0xFF for j in range(pay_len)])
-        l3 = tcp_packet(
-            lan_ip_s, f["lan_port"], rem_ip_s, f["remote_port"], payload, ttl=64,
-            seq=flow_ul_seq[fidx], ack=flow_dl_seq[fidx],
-        )
-        flow_ul_seq[fidx] = (flow_ul_seq[fidx] + pay_len) & 0xFFFFFFFF
         wport = encode_wan_port(fidx, f["port_gen"])
-        exp_ul_l3[fid] = expected_snat(l3, WAN_IP, wport)
-        ul_events.append((t_ul, fid, eth_frame(l3)))
-        t_ul += (plen * 8.0) / ul_mbps
-        fid += 1
+        pay_len = max(0, plen - 40)
+        if not is_dl:
+            payload = bytes([(idx_e + j) & 0xFF for j in range(pay_len)])
+            l3 = tcp_packet(
+                lan_ip_s, f["lan_port"], rem_ip_s, f["remote_port"], payload, ttl=64,
+                seq=flow_ul_seq[fidx], ack=flow_dl_seq[fidx],
+            )
+            flow_ul_seq[fidx] = (flow_ul_seq[fidx] + pay_len) & 0xFFFFFFFF
+            ul_items_raw.append((ts, fidx, eth_frame(l3), expected_snat(l3, WAN_IP, wport)))
+        else:
+            payload = bytes([(0x80 + idx_e + j) & 0xFF for j in range(pay_len)])
+            l3 = tcp_packet(
+                rem_ip_s, f["remote_port"], WAN_IP, wport, payload, ttl=64,
+                seq=flow_dl_seq[fidx], ack=flow_ul_seq[fidx],
+            )
+            flow_dl_seq[fidx] = (flow_dl_seq[fidx] + pay_len) & 0xFFFFFFFF
+            exp_l3 = expected_dnat(l3, lan_ip_s, f["lan_port"])
+            cl_mac = bytes.fromhex(clients[f["client_idx"]]["lan_mac"])
+            dl_items_raw.append((ts, fidx, l3, cl_mac + GW_MAC + b"\x08\x00" + exp_l3))
 
-    t_dl = 10.0
-    for i, plen in enumerate(dl_lens):
-        f = flows[i % total_flows]
-        fidx = f["idx"]
-        lan_ip_s = str(ipaddress.IPv4Address(f["lan_ip"]))
-        rem_ip_s = str(ipaddress.IPv4Address(f["remote_ip"]))
-        wport = encode_wan_port(fidx, f["port_gen"])
-        pay_len = max(0, plen - 40)
-        payload = bytes([(0x80 + i + j) & 0xFF for j in range(pay_len)])
-        l3 = tcp_packet(
-            rem_ip_s, f["remote_port"], WAN_IP, wport, payload, ttl=64,
-            seq=flow_dl_seq[fidx], ack=flow_ul_seq[fidx],
-        )
-        flow_dl_seq[fidx] = (flow_dl_seq[fidx] + pay_len) & 0xFFFFFFFF
-        exp_l3 = expected_dnat(l3, lan_ip_s, f["lan_port"])
-        cl_mac = bytes.fromhex(clients[f["client_idx"]]["lan_mac"])
-        exp_dl_eth[fid] = cl_mac + GW_MAC + b"\x08\x00" + exp_l3
-        dl_events.append((t_dl, fid, l3))
-        t_dl += (plen * 8.0) / dl_mbps
+    # Assign contiguous frame IDs per direction (ul_aggs first, then dl_batches)
+    fid = 0
+    for ts, _fidx, eth_b, exp_snat_b in ul_items_raw:
+        exp_ul_l3[fid] = exp_snat_b
+        ul_events.append((ts, fid, eth_b))
+        fid += 1
+    for ts, _fidx, l3_b, exp_dl_b in dl_items_raw:
+        exp_dl_eth[fid] = exp_dl_b
+        dl_events.append((ts, fid, l3_b))
         fid += 1
 
     fixed_b = 16 if tier == "T4" else 0
@@ -905,11 +931,64 @@ def run_tiers_mode(vp_bin: Path, elf: Path, run_dir: Path, opt: str, packets: in
         f"{'Tier':8s} {'DL/UL Mbps':>13s} {'USB MB/s':>8s} {'kpps':>7s} {'Cyc/Frm':>8s} {'Headrm':>7s} "
         f"{'UL E2E':>7s} {'DL E2E':>7s} {'AggW':>6s} {'SW Hit':>7s} {'DMA1/f':>6s}"
     )
+    def _verify_tcp_ack_causality(sc_obj: dict, tier_name: str) -> None:
+        import struct as _st
+        wport_to_fidx = {encode_wan_port(f["idx"], f["port_gen"]): f["idx"] for f in sc_obj["flows"]}
+        lport_to_fidx = {(f["lan_ip"], f["lan_port"], f["remote_ip"], f["remote_port"]): f["idx"] for f in sc_obj["flows"]}
+        events_chk = []
+        for agg in sc_obj["ul_aggregates"]:
+            dec = decode_rndis_rx_aggregate(bytes.fromhex(agg["wire_hex"]), usb_term_policy=True)
+            assert dec.error_offset is None
+            for ts, frm in zip(agg["frame_arrivals_us"], dec.frames):
+                l3 = frm.eth_bytes[14:]
+                sip, dip = _st.unpack("!II", l3[12:20])
+                sp, dp, seq_v, ack_v = _st.unpack("!HHII", l3[20:32])
+                pay_l = len(l3) - 40
+                fidx = lport_to_fidx[(sip, sp, dip, dp)]
+                events_chk.append((ts, 0 if pay_l > 0 else 1, False, fidx, pay_l, seq_v, ack_v))
+        for b in sc_obj["dl_batches"]:
+            for ts, h in zip(b["frame_arrivals_us"], b["l3_hex"]):
+                l3 = bytes.fromhex(h)
+                sp, dp, seq_v, ack_v = _st.unpack("!HHII", l3[20:32])
+                pay_l = len(l3) - 40
+                fidx = wport_to_fidx[dp]
+                events_chk.append((ts, 0 if pay_l > 0 else 1, True, fidx, pay_l, seq_v, ack_v))
+        events_chk.sort(key=lambda x: (x[0], x[1]))
+        n_f = len(sc_obj["flows"])
+        init_ul = [100000 + i * 10000 for i in range(n_f)]
+        init_dl = [500000 + i * 10000 for i in range(n_f)]
+        cur_ul = list(init_ul)
+        cur_dl = list(init_dl)
+        ul_stuck = dl_stuck = ul_future = dl_future = 0
+        for _ts, _p, is_dl, fidx, pay_l, seq_v, ack_v in events_chk:
+            if not is_dl:
+                if pay_l == 0:
+                    if ack_v == init_dl[fidx]:
+                        ul_stuck += 1
+                    if ack_v > cur_dl[fidx]:
+                        ul_future += 1
+                else:
+                    cur_ul[fidx] = (seq_v + pay_l) & 0xFFFFFFFF
+            else:
+                if pay_l == 0:
+                    if ack_v == init_ul[fidx]:
+                        dl_stuck += 1
+                    if ack_v > cur_ul[fidx]:
+                        dl_future += 1
+                else:
+                    cur_dl[fidx] = (seq_v + pay_l) & 0xFFFFFFFF
+        assert (ul_stuck, dl_stuck, ul_future, dl_future) == (0, 0, 0, 0), (
+            f"{tier_name}: TCP ACK causality violation: ul_stuck={ul_stuck}, dl_stuck={dl_stuck}, "
+            f"ul_future={ul_future}, dl_future={dl_future}"
+        )
+
     for tier, dl_m, ul_m, users, fpu, tout, tick_u, bg_c in specs:
         sc, exp_ul, exp_dl, mean_agg_w = build_tier_scenario(
             tier, dl_mbps=dl_m, ul_mbps=ul_m, users=users, flows_per_user=fpu,
             total_frames=packets, timeout_us=tout,
         )
+        if tier in ("T1", "T1_ack1"):
+            _verify_tcp_ack_causality(sc, tier)
         res = run_vp_rndis(
             vp_bin, elf, sc, run_dir, f"tier_{tier}",
             irq_mode="irq", tick_us=tick_u, bg_cycles=bg_c, sim_us=300000.0,
