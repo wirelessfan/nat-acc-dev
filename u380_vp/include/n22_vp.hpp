@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <systemc>
 
@@ -16,6 +17,9 @@ struct N22Boot {
     bool target = false;
     bool trace_insns = false;
     int inject_dma2_err = -1;
+    std::string irq_mode = "poll"; /* poll | wfi | irq */
+    double tick_us = 0.0;          /* periodic timer IRQ interval in us (0 = disabled) */
+    uint32_t bg_cycles = 0;        /* simulated RTOS background work cycles per timer tick */
 };
 
 int run_n22_elf(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,

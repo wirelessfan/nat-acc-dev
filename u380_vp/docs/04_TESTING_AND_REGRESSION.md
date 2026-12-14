@@ -77,3 +77,14 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
 ```
 
 所有运行均在 `u380_vp/build/` 下生成独立输出目录，包含 `report.json`、`packets.tsv` 与 `u380_trace.json`。将 `u380_trace.json` 拖入 `https://ui.perfetto.dev` 即可查看多泳道纳秒级时序与总线争用详情。
+
+## V0.9.4 新增回归套件（11/13 ~ 13/13）
+
+- **11/13 Real PCAP & IMIX + Micro-Burst + 256-bit 静态规则全碰撞边界**：
+  - `n22_bidi_fw_replay.py --mode pcap`：纯 Python `.pcap` / `.pcapng` 解析器（支持 `DLT_EN10MB` / `DLT_RAW` / `DLT_LINUX_SLL` / `DLT_LINUX_SLL2`）+ 模块化 `IngressFraming`（为 V0.9.5 RNDIS/SDIO 聚合封装预留接口）+ 自动 LAN/WAN 方向识别与速率重缩放，端到端逐字节校验。
+  - `n22_bidi_fw_replay.py --mode imix`：40% 64 B / 30% 576 B / 30% 1460 B 混合包长 + 周期性 16 包微突发，并包含 `--static-rules-collision` 256-bit 位图全碰撞压力边界用例。
+- **12/13 大并发流表（16..1024 Flows）与中断 / WFI / 后台任务开销**：
+  - `n22_bidi_fw_replay.py --mode flow_scale`：在 Zipf(s=1.2) 与 Uniform 随机分布下扫描 16/64/256/512/1024 并发流，统计 SW Cache 命中率、DMA1 取表密度与余量拐点。
+  - `n22_bidi_fw_replay.py --mode irq_eval`：在同一 297 B / 330 Mbps / 16 静态规则场景下对比 `poll`、`wfi`、`irq`（RV32E 机器模式真实上下文保存/恢复）、1 ms RTOS tick 与后台任务注入（`--bg-cycles 2000/10000`），并断言时间守恒 `|sum_pkt_busy_us + scheduler_us + isr_us - cpu_busy_us| <= 0.05`。
+- **13/13 N22 实板 `mcycle`/`minstret` 对照校准套件**：
+  - `n22_board_cal.py --opt O2 --emit-board-elf` 与 `--opt Os`：独立裸机固件 `n22_board_cal.c` 运行 8 项确定性微基准（每项 64 次迭代），输出 VP++ 基线 JSON 与可直接烧录实板的 UART 校准 ELF，支持 `--compare-board <uart.log|json>` 自动输出实板 vs. VP++ CPI 偏差。

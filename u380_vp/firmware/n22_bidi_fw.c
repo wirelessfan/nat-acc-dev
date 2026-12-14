@@ -53,7 +53,8 @@ void *memset(void *dst, int v, size_t n) {
 #define N22_SW_CACHE_ADDR       (N22_DLM_BASE + 0x0200U)
 #define N22_FW_ACTIVE_FLAG_ADDR (N22_DLM_BASE + 0x15F0U) /* 1=active, 0=idle (monitored by N22LocalBus) */
 #define N22_FW_PKT_START_ADDR   (N22_DLM_BASE + 0x15F4U) /* pkt_idx stamped on dequeue */
-#define N22_FW_PHASE_HOOK_ADDR  (N22_DLM_BASE + 0x15F8U) /* 0x80000000|id=reap, 0x40000000|id=pkt, 0xFFFFFFFF=sched */
+#define N22_FW_PHASE_HOOK_ADDR  (N22_DLM_BASE + 0x15F8U) /* 0x80000000|id=reap, 0x40000000|id=pkt, 0x20000000/1=isr, 0xFFFFFFFF=sched */
+#define N22_FW_IRQ_ACK_ADDR     (N22_DLM_BASE + 0x15FCU) /* bit0=clear MEIP, bit1=clear MTIP */
 #define N22_STATIC_CACHE_ADDR   (N22_DLM_BASE + 0x1600U) /* DLM static rule fast-reject cache (144 B) */
 #define N22_USB_PING_ADDR       (N22_DLM_BASE + 0x2000U) /* UL RX Ring: 8 x 2 KB slots (16 KB) */
 #define N22_USB_PONG_ADDR       (N22_DLM_BASE + 0x6000U) /* DL RX Ring: 8 x 2 KB slots (16 KB) */
@@ -146,7 +147,13 @@ typedef struct {
     volatile uint32_t fw_static_mask_hits;   /* 0x50 */
     volatile uint32_t fw_dma_err_count;      /* 0x54 */
     volatile uint32_t ul_pool_base;          /* 0x58: UL HyperRAM pool base (0x40100000) */
-    volatile uint32_t rsvd[9];               /* 0x5C..0x7F (pad header to 128 B) */
+    volatile uint32_t irq_ctrl_flags;        /* 0x5C: bit0=USE_WFI, bit1=USE_TRAP_ISR */
+    volatile uint32_t bg_work_cycles;        /* 0x60: simulated RTOS housekeeping cycles per timer tick */
+    volatile uint32_t fw_wfi_count;          /* 0x64: number of WFI idle sleeps */
+    volatile uint32_t fw_ext_irq_count;      /* 0x68: number of MEI trap invocations */
+    volatile uint32_t fw_timer_irq_count;    /* 0x6C: number of MTI trap invocations */
+    volatile uint32_t fw_isr_cycles;         /* 0x70: cumulative mcycle inside n22_irq_handler */
+    volatile uint32_t rsvd[3];               /* 0x74..0x7F (pad header to 128 B) */
 
     volatile n22_rx_desc_t   ul_ring[RX_RING_SIZE];
     volatile n22_rx_desc_t   dl_ring[RX_RING_SIZE];
@@ -185,6 +192,56 @@ static inline uint32_t read_mcycle(void) {
     uint32_t v;
     __asm__ volatile("csrr %0, mcycle" : "=r"(v));
     return v;
+}
+
+extern void _n22_trap_entry(void);
+
+static inline void csr_write_mtvec(uint32_t v) {
+    __asm__ volatile("csrw mtvec, %0" :: "r"(v));
+}
+
+static inline void csr_write_mie(uint32_t v) {
+    __asm__ volatile("csrw mie, %0" :: "r"(v));
+}
+
+static inline void csr_set_mstatus_mie(void) {
+    __asm__ volatile("csrsi mstatus, 8");
+}
+
+static inline void csr_clear_mstatus_mie(void) {
+    __asm__ volatile("csrci mstatus, 8");
+}
+
+/* RV32E Machine-Mode Interrupt Handler (called from _n22_trap_entry in n22_ul_start.S) */
+void n22_irq_handler(uint32_t mcause) {
+    volatile uint32_t *phase_hook = (volatile uint32_t *)N22_FW_PHASE_HOOK_ADDR;
+    volatile uint32_t *irq_ack    = (volatile uint32_t *)N22_FW_IRQ_ACK_ADDR;
+    n22_v093_ring_ctrl_t *ctrl    = (n22_v093_ring_ctrl_t *)DLM_RING_CTRL_ADDR;
+
+    *phase_hook = 0x20000000U;
+    uint32_t c0 = read_mcycle();
+
+    if (mcause == 0x80000007U) {
+        /* Machine Timer Interrupt (MTI): RTOS tick + configurable background work */
+        *irq_ack = 2U;
+        ctrl->fw_timer_irq_count = ctrl->fw_timer_irq_count + 1U;
+        uint32_t target = ctrl->bg_work_cycles;
+        if (target > 0U) {
+            uint32_t bg0 = read_mcycle();
+            while ((read_mcycle() - bg0) < target) {
+                __asm__ volatile("nop");
+            }
+        }
+    } else if (mcause == 0x8000000BU) {
+        /* Machine External Interrupt (MEI): RX doorbell / DTD credit return */
+        *irq_ack = 1U;
+        ctrl->fw_ext_irq_count = ctrl->fw_ext_irq_count + 1U;
+    } else {
+        *irq_ack = 3U;
+    }
+
+    ctrl->fw_isr_cycles = ctrl->fw_isr_cycles + (read_mcycle() - c0);
+    *phase_hook = 0x20000001U;
 }
 
 static inline uint16_t be16(const uint8_t *p) {
@@ -776,6 +833,19 @@ int main(void) {
     pending_dma2_t pend;
     memset(&pend, 0, sizeof(pend));
 
+    volatile uint32_t *irq_ack = (volatile uint32_t *)N22_FW_IRQ_ACK_ADDR;
+    uint32_t irq_flags    = ctrl->irq_ctrl_flags;
+    uint32_t use_wfi      = (irq_flags & 1U) ? 1U : 0U;
+    uint32_t use_trap_isr = (irq_flags & 2U) ? 1U : 0U;
+    if (use_wfi || use_trap_isr) {
+        csr_write_mtvec((uint32_t)(uintptr_t)&_n22_trap_entry);
+        /* Enable MEIE (bit 11) and MTIE (bit 7) */
+        csr_write_mie((1U << 11) | (1U << 7));
+        if (use_trap_isr) {
+            csr_set_mstatus_mie();
+        }
+    }
+
     /* Handshake FW_BIDI_READY_MAGIC ('BID3') after boot & DLM cache init */
     *active_flag = 0U;
     ctrl->fw_ready = FW_BIDI_READY_MAGIC;
@@ -804,6 +874,28 @@ int main(void) {
             }
             if (ctrl->shutdown && !ul_pending && !dl_pending) {
                 break;
+            }
+            if (use_wfi) {
+                if (use_trap_isr) {
+                    csr_clear_mstatus_mie();
+                } else {
+                    *irq_ack = 1U;
+                }
+                ul_p = ctrl->ul_prod;
+                dl_p = ctrl->dl_prod;
+                ul_pending = (ul_p != ul_read_idx);
+                dl_pending = (dl_p != dl_read_idx);
+                ul_has_credit = ((ul_submitted - ctrl->dtd_retired_cnt) < dtd_depth);
+                if (!(ul_pending && ul_has_credit) && !dl_pending &&
+                    !(ctrl->shutdown && !ul_pending && !dl_pending)) {
+                    ctrl->fw_wfi_count = ctrl->fw_wfi_count + 1U;
+                    __asm__ volatile("wfi");
+                }
+                if (use_trap_isr) {
+                    csr_set_mstatus_mie();
+                } else {
+                    *irq_ack = 1U;
+                }
             }
             continue;
         }
