@@ -9,7 +9,7 @@
 | 蜂窝下行 | DTD 侧 L3 | DNAT，查客户端构造 L2 | USB bulk IN 或 SDIO TX |
 | USB ↔ Wi-Fi | LAN 入口 | FDB 桥接，绕过 NAT | 另一 LAN 端口 |
 
-下列格式来自《Packet Parser 格式详解》2026-11-08 修订、《AIC WiFi-SDIO 数据通路》《802.11 → 802.3 帧格式转换》与《MIFI 路由器包格式转化全景图》。采用修订后的 TX SG 和 Wi-Fi 线上格式。标为“模型”的约定用于构造可复现向量。SDIO 型号、TX 描述符和安全头仍需用目标固件的总线样本逐字节核对。缓冲所有权与仿真验收见 [uni_netbuf 与数据流建模](07_UNI_NETBUF_AND_REPLAY.md)。
+下列格式来自《Packet Parser 格式详解》2026-11-08 修订、《AIC WiFi-SDIO 数据通路》《802.11 → 802.3 帧格式转换》、《MIFI 路由器包格式转化全景图》及 SDK v1.2.0 (`aic_lib_reco_updt` / ADMA Scatter-Gather) 实测复核。缓冲所有权与仿真验收见 [uni_netbuf 与数据流建模](07_UNI_NETBUF_AND_REPLAY.md)。
 
 ## 1. USB RNDIS
 
@@ -60,7 +60,7 @@ TX SG 为每条消息单独提供 44 B 头、Ethernet 数据和可选帧间 pad�
 | 相对块首 B | 大小 | 字段及用途 |
 |---|---:|---|
 | 0x00 | 2 | LE16 frmlen，记为 n，排除前导和 pad。0 表示结束 |
-| 0x02 | 1 | 0x00 数据，0x11 控制响应，0x12 TX 完成，0x13 日志。bit4 标识消息族 |
+| 0x02 | 1 | 低 7 位（`raw & 0x7F`）有效：`0x00` 数据，`0x11` 控制响应，`0x12` TX 完成，`0x13` 日志；bit7 为固件/硬件状态标志（例如 `0x92` 需按 `0x12` 解析），bit4 标识消息族 |
 | 0x03 | 1 | 数据块低 6 位 MPDU 计数，高 2 位 AMPDU 计数 |
 | 0x04–0x23 | 32 | 数据块 TSF 和接收向量，普通 NAT 可跳过 |
 | 0x24 | 4 | LE32 status，解密状态 [4:2]，PHY/FCS 错误 bit7/8，地址不匹配 bit9 |
@@ -107,22 +107,34 @@ TX SG 为每条消息单独提供 44 B 头、Ethernet 数据和可选帧间 pad�
 
 有效传输共 576 B，或在 512 B 块模式下补至 1024 B。预期两个帧视图、一次完成通知、合计 361 B L3。另测剩余 64 B 而数据 n=32，此时所需 92 B，应停止且无该块提交。
 
-## 3. AIC SDIO TX 聚合
+## 3. AIC SDIO TX 聚合（SDK v1.2.0 ADMA Scatter-Gather 修订）
 
-普通以太网发送先保存 DA、SA、EtherType，令 `P=E+14`。逐帧为 `SDIO 4 B | hostdesc D B | payload (L−14) | pad4`。嵌入式参考路径 D=28，补齐前合计 `L+18`。连续拼接时描述符在 `[P−28,P)`，信封在 `[P−32,P−28)`。原 L2 会被覆盖，仍有读者时用单独头区。Wi-Fi 芯片负责生成空口 MAC 头。
+对照恢复源码 (`aic_lib_reco_updt`) 与当前 SDK v1.2.0 驱动，平台已启用 **SDIO ADMA Scatter-Gather**，每帧线上封装在 4 B SDIO 信封与 28 B `hostdesc` 之间固定存在 **4 B 零字段**：
+
+`SDIO 4 B (+0) | Zero 4 B (+4) | hostdesc 28 B (+8) | L3 Data (+36, L−14) | pad4`
+
+- 单帧成员总长：`member_len = align4(36 + l3_len)`（不含 4 B 信封的信封内长度为 `env_len = member_len - 4 = align4(32 + l3_len)`）。
+- `hostdesc` 28 B 布局（偏移相对 `+8`）：
 
 | 距 hostdesc 首字节 | 字段 | 长度 B |
 |---|---|---:|
-| 0 / 2 / 4 | packet_len=L−14 / flags_ext / hostid | 2 / 2 / 4 |
+| 0 / 2 / 4 | `packet_len = l3_len` / `flags_ext` / `hostid` | 2 / 2 / 4 |
 | 8 / 14 / 20 | DA / SA / EtherType 原始两字节 | 6 / 6 / 2 |
-| 22 / 23 / 24 / 25 | ac / tid / vif_idx / staid | 各 1 |
-| 26 | flags | 2 |
+| 22 / 23 / 24 / 25 | `ac` / `tid` / `vif_idx` / `staid` | 各 1 |
+| 26 | `flags` | 2 |
 
-表中偏移来自 DW FullMAC、关闭 MU-MIMO 的 28 B 参考布局。嵌入式路径确认了序列化长度，内部字段对应关系需单独对拍。首版可用此表做命名的模拟配置，模型整数按小端编码，hostid 用于关联完成事件。
-
-- DC/DW 信封的低 12 位为长度，byte2 为 1，byte3 为 0，逐帧 pad 计入长度。模型按 `align4(D+L−14)` 填低 12 位，超出表示范围即拒绝。D80/D80X2 的 byte3 使用 CRC8，长度回写规则另行核实。
-- 例 L=311，D=28，数据体 297 B，信封后 325 B 补 3 B 至 328 B，模型信封 `48 01 01 00`，整块 332 B。总线尾部补齐另计。管理帧和 raw TX 走独立路径。
-- 模型按 last、容量、超时或剩余 credit 触发发送，参考驱动保留两个 credit。预留不足时等待，避免无符号下溢。区分 SDIO DMA 完成和芯片 0x12 确认，记录两者之间的在途帧。
+- **两种芯片 Profile 与信封编码**：
+  - **`aic_dw_adma`**（8800DW / 8800DC，50 MHz 4-bit = **25 MB/s** 理论线速）：`env[0..1] = LE16(env_len)`，`env[2] = 0x01`，`env[3] = 0x00`。
+  - **`aic_d40l_adma`**（8800D40L / 8800D80，100 MHz 4-bit = **50 MB/s** 理论线速）：`env[0..1] = LE16(env_len)`，`env[2] = 0x01`，`env[3] = CRC-8(env[0..2], poly=0x07, init=0x00)`。
+- **ADMA 黄金样例**：
+  - `l3_len = 297 B`：`member_len = align4(36 + 297) = 336 B`，`env_len = 332 = 0x014C`；DW 信封为 `4C 01 01 00`，D40L 信封为 `4C 01 01 6E`。
+  - `l3_len = 64 B`：`member_len = align4(36 + 64) = 100 B`，`env_len = 96 = 0x0060`。
+  - 两帧拼接总有效字节 **`436 B`**，CMD53 按 512 B 块模式尾部补齐至 **`512 B`**。
+- **ADMA 约束、信用预留与三阶段回收**：
+  - 单次 CMD53 ADMA 链上限 **136 个描述符**（每帧按 header + payload + 可选 pad 拆段，达上限即自动切分下一批），与独立帧数上限并行生效。
+  - 参考驱动强制**预留 2 个 TX credit**（固件按 `usable = init + returned - spent - reserved` 严格切分批次，超限前提前分批并等待 `0x12` 回收，绝不依赖宿主 clamp 掩盖超发）。
+  - USB 与 SDIO 共享 TX HyperRAM 槽位池采用**独占所有权 + Host→FW 释放环**机制：总线线程读出完整线上字节流并完成传输后才将槽位号归还固件，杜绝环形覆写；任一阶段 DMA2 异常均立即中止本批并本地归还槽位。
+  - `uni_netbuf` Type-B 显式跟踪三阶段完成：**Stage 1 DMA2 写毕** → **Stage 2 CMD53 总线发送完成** → **Stage 3 芯片 `0x12` TX confirm 回收**，并在两者之间统计在途帧数与零泄漏检查。
 
 ## 4. 黄金向量复现与 SHA-256
 
@@ -130,8 +142,10 @@ TX SG 为每条消息单独提供 44 B 头、Ethernet 数据和可选帧间 pad�
 
 SDIO 按 §2.3 排列，A1 填零，A2 取 SA，A3 取 DA。安全头占位、模拟完成消息体和未列明字段全置零。校验范围从首字节到长度列指定的末尾，在任何原位转换之前计算。
 
-| 传输 | 长度 B | SHA-256 |
+| 传输 | 长度 B | SHA-256 / 关键校验特征 |
 |---|---:|---|
 | RNDIS RX | 478 | `11addd4680c236a2d6e38db8ee99c34fddf5d50969d1e53bdf3b4811605d64e3` |
 | RNDIS TX SG 序列化 | 482 | `d84665f9df78e70d5fd3682132866ead0d336ea76d26e4f6005fe319c5e88839` |
 | SDIO RX | 576 | `24e49778e2288308e58574812b196c910816452f5f5942f0bf4ec964479c2b50` |
+| SDIO ADMA TX (`aic_dw_adma`) | 436 / 512 | 首帧信封 `4C 01 01 00`（`member=336 B`），次帧 `60 00 01 00`（`member=100 B`），CMD53 块对齐 512 B |
+| SDIO ADMA TX (`aic_d40l_adma`) | 436 / 512 | 首帧信封 `4C 01 01 6E`（CRC-8 `0x07`），次帧 `60 00 01 <crc8>`，CMD53 块对齐 512 B |

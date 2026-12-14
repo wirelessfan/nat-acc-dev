@@ -41,6 +41,8 @@ int sc_main(int argc, char* argv[]) {
     std::string bidi_replay_path;
     std::string rndis_replay_path;
     std::string rndis_out_path;
+    std::string sdio_replay_path;
+    std::string sdio_out_path;
     std::string program_path;
     N22Boot boot;
     std::string results_path   = "packets.tsv";
@@ -73,6 +75,8 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--bidi-replay" && i + 1 < argc) bidi_replay_path = argv[++i];
         else if (arg == "--rndis-replay" && i + 1 < argc) rndis_replay_path = argv[++i];
         else if (arg == "--rndis-out" && i + 1 < argc) rndis_out_path = argv[++i];
+        else if (arg == "--sdio-replay" && i + 1 < argc) sdio_replay_path = argv[++i];
+        else if (arg == "--sdio-out" && i + 1 < argc) sdio_out_path = argv[++i];
 #ifdef U380_VPPP
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
@@ -184,6 +188,10 @@ int sc_main(int argc, char* argv[]) {
     if (!boot.elf.empty()) {
         usb.enabled = false;
         try {
+            if (!sdio_replay_path.empty()) {
+                return run_n22_elf_sdio_replay(boot, trace_out, sdio_replay_path, sdio_out_path,
+                                               n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram, dtd);
+            }
             if (!rndis_replay_path.empty()) {
                 return run_n22_elf_rndis_replay(boot, trace_out, rndis_replay_path, rndis_out_path,
                                                 n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram, dtd);
