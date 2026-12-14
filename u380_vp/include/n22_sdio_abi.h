@@ -41,10 +41,15 @@ extern "C" {
 #define SDI1_AGG_OWNER_MASK        (SDI1_AGG_OWNER_COUNT - 1U)
 #define SDI1_RX_AGG_POOL_BASE      0x40140000U /* 8 x 16 KiB = 128 KiB */
 #define SDI1_TX_AGG_POOL_BASE      0x40160000U /* 8 x 16 KiB = 128 KiB */
-#define SDI1_DL_RX_POOL_BASE       0x40180000U /* 64 x 2 KiB = 128 KiB */
+#define SDI1_DL_RX_POOL_BASE       0x40180000U /* 128 x 2 KiB = 256 KiB */
 #define SDI1_DL_SLOT_COUNT         128U
 #define SDI1_DL_SLOT_MASK          (SDI1_DL_SLOT_COUNT - 1U)
 #define SDI1_DL_SLOT_BYTES         2048U
+
+/* V0.9.6: Dedicated bounded slow-path PUNT buffer pool in HyperRAM (decouples N45 from fast-path slots) */
+#define SDI1_PUNT_POOL_BASE        0x401C0000U /* 32 x 2 KiB = 64 KiB */
+#define SDI1_PUNT_SLOT_COUNT       32U
+#define SDI1_PUNT_SLOT_BYTES       2048U
 
 /* UL DTD L3 destination pool (matches V0.9.3/V0.9.5.1) */
 #define SDI1_UL_DTD_POOL_BASE      0x40100000U
@@ -217,10 +222,10 @@ typedef struct {
     uint32_t is_dl;
     uint32_t action_code;
     uint32_t pkt_len;
-    uint32_t ddr_addr;
-    uint32_t owner_id;       /* UL: 0..7; DL: 0xFFFFFFFF */
-    uint32_t slot_id;        /* DL: 0..127; UL: 0xFFFFFFFF */
-    uint32_t generation;     /* UL: owners[oid].generation; DL: dl_slot_gen[slot] */
+    uint32_t ddr_addr;       /* Dedicated PUNT pool addr: SDI1_PUNT_POOL_BASE + slot_id * 2048 */
+    uint32_t owner_id;       /* Source diagnostic: UL 0..7; DL 0xFFFFFFFF */
+    uint32_t slot_id;        /* Dedicated slow-path PUNT pool slot (0..31) */
+    uint32_t generation;     /* Monotonic punt_slot_gen[slot_id] */
 } sdi1_punt_desc_t;
 
 typedef struct {
@@ -300,7 +305,8 @@ typedef struct {
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile uint32_t             dl_slot_gen[SDI1_DL_SLOT_COUNT];
-    volatile uint8_t              dl_slot_punt_held[SDI1_DL_SLOT_COUNT];
+    volatile uint32_t             punt_slot_gen[SDI1_PUNT_RING_SIZE];
+    volatile uint8_t              punt_slot_held[SDI1_PUNT_RING_SIZE];
     volatile sdi1_agg_owner_t     owners[SDI1_AGG_OWNER_COUNT];
     volatile sdi1_ul_agg_desc_t   ul_agg_ring[SDI1_AGG_OWNER_COUNT];
     volatile sdi1_dl_batch_desc_t dl_batch_ring[SDI1_DL_BATCH_RING_SIZE];

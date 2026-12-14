@@ -985,33 +985,20 @@ public:
                 const uint32_t sid    = uint32_t(ctrl->punt_ring[pidx].slot_id);
                 const uint32_t gen    = uint32_t(ctrl->punt_ring[pidx].generation);
 
-                /* Hold source buffer across the entire N45 slow-path service latency before reading */
+                /* Hold dedicated slow-path PUNT slot across full N45 service latency (fast-path slots remain free) */
                 if (sc.punt_n45_service_us > 0.0) {
                     wait(sc.punt_n45_service_us, sc_core::SC_US);
                     n45_punt_busy_us += sc.punt_n45_service_us;
                 }
 
-                bool valid_desc = (plen > 0U);
-                if (is_dl) {
-                    if (sid >= SDI1_DL_SLOT_COUNT || ctrl->dl_slot_punt_held[sid] == 0U ||
-                        ctrl->dl_slot_gen[sid] != gen) {
+                bool valid_desc = (plen > 0U && plen <= SDI1_PUNT_SLOT_BYTES &&
+                                   sid == pidx && sid < SDI1_PUNT_SLOT_COUNT &&
+                                   ctrl->punt_slot_held[sid] != 0U &&
+                                   ctrl->punt_slot_gen[sid] == gen);
+                if (valid_desc) {
+                    const uint32_t pbase = SDI1_PUNT_POOL_BASE + sid * SDI1_PUNT_SLOT_BYTES;
+                    if (daddr != pbase) {
                         valid_desc = false;
-                    } else {
-                        const uint32_t sbase = SDI1_DL_RX_POOL_BASE + sid * SDI1_DL_SLOT_BYTES;
-                        if (daddr < sbase || plen > SDI1_DL_SLOT_BYTES ||
-                            (daddr - sbase) + plen > SDI1_DL_SLOT_BYTES) {
-                            valid_desc = false;
-                        }
-                    }
-                } else {
-                    if (oid >= SDI1_AGG_OWNER_COUNT || !owner_in_use[oid] || owner_gen[oid] != gen) {
-                        valid_desc = false;
-                    } else {
-                        const uint32_t obase = SDI1_RX_AGG_POOL_BASE + oid * SDI1_AGG_SLOT_BYTES;
-                        if (daddr < obase || plen > SDI1_AGG_SLOT_BYTES ||
-                            (daddr - obase) + plen > SDI1_AGG_SLOT_BYTES) {
-                            valid_desc = false;
-                        }
                     }
                 }
 
@@ -1036,15 +1023,9 @@ public:
                     {"pkt_hex",     phex}
                 });
 
-                /* Release source buffer ownership ONLY after N45 finishes reading the original packet */
-                if (is_dl) {
-                    if (sid < SDI1_DL_SLOT_COUNT) {
-                        ctrl->dl_slot_punt_held[sid] = 0U;
-                    }
-                } else {
-                    if (oid < SDI1_AGG_OWNER_COUNT) {
-                        ctrl->owners[oid].punt_rel_cnt = ctrl->owners[oid].punt_rel_cnt + 1U;
-                    }
+                /* Release dedicated slow-path PUNT slot ONLY after N45 finishes reading the original packet */
+                if (sid < SDI1_PUNT_SLOT_COUNT) {
+                    ctrl->punt_slot_held[sid] = 0U;
                 }
                 ctrl->punt_cons = ctrl->punt_cons + 1U;
                 ++n45_punt_consumed;
@@ -1344,15 +1325,8 @@ public:
             }
             bool waited_dl = false;
             const sc_core::sc_time dl_w_start = sc_core::sc_time_stamp();
-            auto dl_slots_punt_busy = [&]() -> bool {
-                for (uint32_t k = 0U; k < need_slots; ++k) {
-                    if (ctrl->dl_slot_punt_held[(slot_cursor + k) & SDI1_DL_SLOT_MASK] != 0U) return true;
-                }
-                return false;
-            };
             while ((uint32_t)(ctrl->dl_batch_prod - ctrl->dl_batch_cons) >= SDI1_DL_BATCH_RING_SIZE ||
-                   ((uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed) + need_slots) > SDI1_DL_SLOT_COUNT ||
-                   dl_slots_punt_busy()) {
+                   ((uint32_t)(slot_cursor - ctrl->fw_dl_frames_consumed) + need_slots) > SDI1_DL_SLOT_COUNT) {
                 if (!waited_dl) { ++dl_backpressure_count; waited_dl = true; }
                 wait(0.2, sc_core::SC_US);
             }
@@ -1941,8 +1915,7 @@ public:
                 progress = true;
             }
             for (uint32_t oid_chk = 0U; oid_chk < SDI1_AGG_OWNER_COUNT; ++oid_chk) {
-                if (owner_in_use[oid_chk] && owner_parse_done[oid_chk] &&
-                    ctrl->owners[oid_chk].punt_enq_cnt == ctrl->owners[oid_chk].punt_rel_cnt) {
+                if (owner_in_use[oid_chk] && owner_parse_done[oid_chk]) {
                     owner_in_use[oid_chk] = false;
                     owner_parse_done[oid_chk] = false;
                     ctrl->owners[oid_chk].state = SDI1_OWNER_FREE;
@@ -2120,14 +2093,14 @@ public:
                                       sdio_cfm_queue.empty() && ready_cfm_hostids.empty() && (sdio_inflight_frames == 0U) &&
                                       all_tx_slots_free &&
                                       (stage1_sdio_dma2_batches == stage3_tx_cfm_done_batches);
-            bool all_dl_punt_slots_free = true;
-            for (uint32_t s_chk = 0U; s_chk < SDI1_DL_SLOT_COUNT; ++s_chk) {
-                if (ctrl->dl_slot_punt_held[s_chk] != 0U) { all_dl_punt_slots_free = false; break; }
+            bool all_punt_slots_free = true;
+            for (uint32_t s_chk = 0U; s_chk < SDI1_PUNT_SLOT_COUNT; ++s_chk) {
+                if (ctrl->punt_slot_held[s_chk] != 0U) { all_punt_slots_free = false; break; }
             }
             const bool ctrl_all_done = (ctrl_events_applied == sc.ctrl_events.size()) &&
                                        (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod);
             if (ul_all_done && dl_all_done && bus_all_done && ctrl_all_done &&
-                all_dl_punt_slots_free &&
+                all_punt_slots_free &&
                 ctrl->comp_cons == ctrl->comp_prod &&
                 ctrl->owner_rel_cons == ctrl->owner_rel_prod &&
                 ctrl->tx_comp_cons == ctrl->tx_comp_prod &&
@@ -2316,8 +2289,8 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod) &&
         (ctrl->punt_cons == ctrl->punt_prod) &&
         (uint32_t(ctrl->fw_ref_underflows) == 0U);
-    for (uint32_t s_chk = 0U; s_chk < SDI1_DL_SLOT_COUNT; ++s_chk) {
-        if (ctrl->dl_slot_punt_held[s_chk] != 0U) { lifecycle_ok = false; break; }
+    for (uint32_t s_chk = 0U; s_chk < SDI1_PUNT_SLOT_COUNT; ++s_chk) {
+        if (ctrl->punt_slot_held[s_chk] != 0U) { lifecycle_ok = false; break; }
     }
 
     nlohmann::json dtd_map = nlohmann::json::object();

@@ -187,6 +187,7 @@ typedef u380_dma2_mmio_t    sdi1_dma2_ext_regs_t;
 #define DMA2_TAG_SDIO_TX U380_DMA2_TAG_SDIO_TX
 #define DMA2_TAG_L3_TX   U380_DMA2_TAG_L3_TX
 #define DMA2_TAG_UL      U380_DMA2_TAG_UL
+#define DMA2_TAG_PUNT    U380_DMA2_TAG_PUNT
 #define DMA2_TAG_PF_BASE U380_DMA2_TAG_PF_BASE
 
 static uint32_t g_dma2_call_cnt = 0U;
@@ -561,35 +562,57 @@ static inline int sdi1_is_punt_action(uint32_t act) {
             act == SDI1_ACT_PUNT_PROTO_EXT);
 }
 
+static inline int dma2_copy_punt(n22_sdio_ctrl_t *ctrl, uint32_t src_addr, uint32_t dst_addr, uint32_t len) {
+    if (len == 0U) return -1;
+    sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
+    while (dma2->queue_depth >= 24U) { }
+    __asm__ volatile("" ::: "memory");
+    dma2->src_addr   = src_addr;
+    dma2->dst_addr   = dst_addr;
+    dma2->length     = len;
+    dma2->client_idx = DMA2_TAG_PUNT;
+    __asm__ volatile("" ::: "memory");
+    dma2->ctrl       = 0x9U; /* START | ASYNC_EN: safe across sync/async/hw_sg modes */
+    g_dma2_submitted++;
+    uint32_t seq = g_dma2_submitted;
+    ctrl->fw_dma2_kicks++;
+    while ((int32_t)(dma2->completed_cnt - seq) < 0) { }
+    __asm__ volatile("" ::: "memory");
+    return dma2_consume_tag_err(DMA2_TAG_PUNT);
+}
+
 static inline uint32_t sdi1_push_punt(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t is_dl,
-                                      uint32_t act, uint32_t pkt_len, uint32_t ddr_addr,
-                                      uint32_t owner_id, uint32_t slot_id, uint32_t generation) {
+                                      uint32_t act, uint32_t pkt_len, uint32_t src_ddr_addr,
+                                      uint32_t owner_id, uint32_t src_slot_id, uint32_t src_gen) {
+    (void)src_slot_id;
+    (void)src_gen;
     uint32_t cap = ctrl->punt_ring_cap;
     if (cap == 0U || cap > SDI1_PUNT_RING_SIZE) cap = SDI1_PUNT_RING_SIZE;
-    if ((uint32_t)(ctrl->punt_prod - ctrl->punt_cons) >= cap) {
-        /* Non-blocking tail-drop under N45 slow-path congestion so N22 fast-path never stalls */
+    uint32_t pidx = ctrl->punt_prod & SDI1_PUNT_RING_MASK;
+    if ((uint32_t)(ctrl->punt_prod - ctrl->punt_cons) >= cap ||
+        ctrl->punt_slot_held[pidx] != 0U ||
+        pkt_len == 0U || pkt_len > SDI1_PUNT_SLOT_BYTES) {
+        /* Non-blocking tail-drop under N45 slow-path congestion or oversize so fast-path never stalls */
         ctrl->fw_punt_ring_drops++;
         return 0U;
     }
-    /* Acquire source-buffer ownership BEFORE publishing punt_prod or releasing fast-path slot */
-    if (is_dl) {
-        if (slot_id < SDI1_DL_SLOT_COUNT) {
-            ctrl->dl_slot_punt_held[slot_id] = 1U;
-        }
-    } else {
-        if (owner_id < SDI1_AGG_OWNER_COUNT) {
-            ctrl->owners[owner_id].punt_enq_cnt = ctrl->owners[owner_id].punt_enq_cnt + 1U;
-        }
+    /* Copy original packet into dedicated bounded slow-path PUNT buffer pool BEFORE releasing fast-path slot */
+    uint32_t punt_ddr = SDI1_PUNT_POOL_BASE + pidx * SDI1_PUNT_SLOT_BYTES;
+    if (dma2_copy_punt(ctrl, src_ddr_addr, punt_ddr, pkt_len) != 0) {
+        ctrl->fw_punt_ring_drops++;
+        return 0U;
     }
-    uint32_t pidx = ctrl->punt_prod & SDI1_PUNT_RING_MASK;
+    uint32_t pgen = ctrl->punt_slot_gen[pidx] + 1U;
+    ctrl->punt_slot_gen[pidx]  = pgen;
+    ctrl->punt_slot_held[pidx] = 1U;
     ctrl->punt_ring[pidx].frame_id    = fid;
     ctrl->punt_ring[pidx].is_dl       = is_dl;
     ctrl->punt_ring[pidx].action_code = act;
     ctrl->punt_ring[pidx].pkt_len     = pkt_len;
-    ctrl->punt_ring[pidx].ddr_addr    = ddr_addr;
+    ctrl->punt_ring[pidx].ddr_addr    = punt_ddr;
     ctrl->punt_ring[pidx].owner_id    = owner_id;
-    ctrl->punt_ring[pidx].slot_id     = slot_id;
-    ctrl->punt_ring[pidx].generation  = generation;
+    ctrl->punt_ring[pidx].slot_id     = pidx;
+    ctrl->punt_ring[pidx].generation  = pgen;
     __asm__ volatile("" ::: "memory");
     ctrl->punt_prod = ctrl->punt_prod + 1U;
     ctrl->fw_punt_enqueued++;

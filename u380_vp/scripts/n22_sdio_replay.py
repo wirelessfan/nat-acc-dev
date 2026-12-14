@@ -2744,6 +2744,83 @@ def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
     assert r_17f["abi_ok"] is False, f"17F expected abi_ok=False for legacy SDI1 ELF, got {r_17f}"
     print("[V0.9.6 17F] Legacy 'SDI1' ABI Handshake Rejected Immediately (abi_ok=False) PASS")
 
+    # 17G: Bounded Slow-Path PUNT Pool Isolation Guard (20ms Mixed USB+SDIO, 1ms N45 service, cap=1/4/32, -O2 & -Os)
+    clients_g, flows_g = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=4)
+    common_g = dict(common_p, clients=clients_g, flows=flows_g)
+    def _mk_dl_g(k: int, ttl: int = 64, sz: int = 900) -> bytes:
+        fl_k = flows_g[k % 4]
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl_k["remote_ip"])), fl_k["remote_port"],
+            WAN_IP_STR, encode_wan_port(fl_k["idx"], fl_k["port_gen"]),
+            bytes([(0x40 + k) & 0xFF]) * sz, ttl=ttl,
+        )
+    def _mk_ul_g(k: int, ttl: int = 64, sz: int = 400) -> bytes:
+        fl_k = flows_g[k % 4]
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl_k["lan_ip"])), fl_k["lan_port"],
+            str(ipaddress.IPv4Address(fl_k["remote_ip"])), fl_k["remote_port"],
+            bytes([(0x80 + k) & 0xFF]) * sz, ttl=ttl,
+        )
+    dl_17g = []
+    ul_17g = []
+    exp_17g_by_fid = {}
+    fid_g = 30000
+    ufid_g = 40000
+    for tick in range(160):  # 160 * 125us = 20ms, 640 DL frames (5x wrap of 128-slot DL ring)
+        t_us = 20.0 + tick * 125.0
+        dl_pkts = [
+            _mk_dl_g(tick * 3 + 0, ttl=64, sz=900).hex(),  # USB fast-path
+            _mk_dl_g(tick * 3 + 1, ttl=64, sz=900).hex(),  # SDIO fast-path
+            _mk_dl_g(tick * 3 + 2, ttl=64, sz=900).hex(),  # USB/SDIO alternating
+            _mk_dl_g(tick, ttl=1, sz=96).hex(),            # DL PUNT (160 total)
+        ]
+        for pi, ph in enumerate(dl_pkts):
+            exp_17g_by_fid[fid_g + pi] = ph
+        dl_17g.append({"batch_id": tick, "arrival_us": t_us, "first_frame_id": fid_g, "now_tick": 1, "l3_hex": dl_pkts})
+        fid_g += len(dl_pkts)
+        if tick % 4 == 0:
+            up0 = _mk_ul_g(tick, ttl=64, sz=400)
+            up1 = _mk_ul_g(tick + 1, ttl=1, sz=80)
+            exp_17g_by_fid[ufid_g] = up0.hex()
+            exp_17g_by_fid[ufid_g + 1] = up1.hex()
+            ul_17g.append({
+                "batch_id": tick // 4, "arrival_us": t_us + 30.0, "first_frame_id": ufid_g,
+                "expected_frames": 2, "now_tick": 1, "src_port": DP_PORT_WIFI_SDIO,
+                "wire_hex": _pack_sdio_rx_l3_list([up0, up1]).hex(),
+            })
+            ufid_g += 2
+    g_summary = []
+    for opt_lbl, opt_elf in (("O2", elf_o2), ("Os", elf_os)):
+        for cap_g in (1, 4, 32):
+            sc_17g = dict(
+                common_g,
+                punt_ring_cap=cap_g,
+                punt_n45_service_us=1000.0,  # 1 ms/pkt slow N45
+                dl_batches=dl_17g,
+                ul_aggregates=ul_17g,
+            )
+            r_17g = run_vp_sdio(vp_bin, opt_elf, sc_17g, out_dir, f"v096_17g_hol_{opt_lbl}_cap{cap_g}", irq_mode="irq", sim_us=120000.0)
+            assert r_17g["abi_ok"] and r_17g["sim_done"] and r_17g["lifecycle_ok"] and not r_17g["punt_err"], (
+                f"17G ({opt_lbl}, cap={cap_g}) failed lifecycle/punt_err: {r_17g['fw_counters']}"
+            )
+            assert r_17g["end_sdio_free_credits"] == 32
+            assert r_17g["dl_fwd_frames"] == 160 * 3 and r_17g["ul_fwd_frames"] == 40
+            fw_g = r_17g["fw_counters"]
+            assert fw_g["fw_punt_enqueued"] + fw_g["fw_punt_ring_drops"] == 160 + 40, fw_g
+            assert fw_g["n45_punt_consumed"] == fw_g["fw_punt_enqueued"] and fw_g["n45_punt_consumed"] > 0
+            for rec in r_17g["punt_packets"]:
+                expected_addr = 0x401C0000 + rec["slot_id"] * 2048
+                assert rec["ddr_addr"] == expected_addr, f"17G PUNT not in dedicated pool: {rec}"
+                assert rec["pkt_hex"] == exp_17g_by_fid[rec["frame_id"]], f"17G PUNT byte mismatch fid={rec['frame_id']}"
+            assert r_17g["dl_slot_wait_us"] < 50.0, (
+                f"17G ({opt_lbl}, cap={cap_g}) fast-path DL source-slot HOL blocking: dl_slot_wait_us={r_17g['dl_slot_wait_us']}"
+            )
+            assert r_17g["dl_e2e_p99_us"] < 800.0, (
+                f"17G ({opt_lbl}, cap={cap_g}) fast-path DL P99 regressed: {r_17g['dl_e2e_p99_us']}"
+            )
+            g_summary.append(f"{opt_lbl}/c{cap_g}:p99={r_17g['dl_e2e_p99_us']:.0f}us,wait={r_17g['dl_slot_wait_us']:.1f}us,enq={fw_g['fw_punt_enqueued']}")
+    print(f"[V0.9.6 17G] Bounded PUNT Pool Fast/Slow Isolation (20ms Mixed USB+SDIO, 1ms N45, cap=1/4/32, -O2/-Os) PASS: {' | '.join(g_summary)}")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()

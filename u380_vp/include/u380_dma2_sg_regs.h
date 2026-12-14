@@ -57,6 +57,7 @@ extern "C" {
 #define U380_DMA2_TAG_SDIO_TX       2U
 #define U380_DMA2_TAG_L3_TX         3U
 #define U380_DMA2_TAG_UL            4U
+#define U380_DMA2_TAG_PUNT          5U /* Slow-path PUNT pool copy */
 #define U380_DMA2_TAG_PF_BASE       8U /* 8..15: DL header prefetch slots */
 
 /* ---- 16-Byte Hardware Scatter-Gather Descriptor ---- */
