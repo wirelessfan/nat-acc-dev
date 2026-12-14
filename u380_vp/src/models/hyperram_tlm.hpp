@@ -97,6 +97,10 @@ public:
     HyperRamTlm(sc_core::sc_module_name name, uint32_t size_bytes, HyperRamTiming timing)
         : SimpleMemTlm(name, size_bytes, 0, timing.stream_mb_s), timing_(timing) {}
 
+    double   total_busy_ns() const { return total_busy_ns_; }
+    uint64_t total_bytes()   const { return total_bytes_; }
+    void     reset_stats()         { total_busy_ns_ = 0.0; total_bytes_ = 0; }
+
 private:
     void access_delay(const tlm::tlm_generic_payload& trans, sc_core::sc_time& delay) override {
         // One reservation per contiguous request. Queueing is external to
@@ -114,6 +118,8 @@ private:
         const sc_core::sc_time duration(service_ns, sc_core::SC_NS);
         next_free_ = start + duration;
         delay += next_free_ - arrival;
+        total_busy_ns_ += service_ns;
+        total_bytes_ += bytes;
         PerfettoTracer::instance().add_span(
             TraceLane::HYPERRAM, trans.is_read() ? "HyperRAM_Read" : "HyperRAM_Write",
             "hyperram", start.to_seconds() * 1e9, duration.to_seconds() * 1e9,
@@ -124,6 +130,8 @@ private:
 
     const HyperRamTiming timing_;
     sc_core::sc_time next_free_{sc_core::SC_ZERO_TIME};
+    double total_busy_ns_ = 0.0;
+    uint64_t total_bytes_ = 0;
 };
 
 }  // namespace u380

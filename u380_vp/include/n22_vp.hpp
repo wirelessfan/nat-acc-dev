@@ -38,4 +38,10 @@ int run_n22_elf_rndis_replay(const N22Boot& boot, const std::string& trace,
                              double mhz, double sim_us,
                              AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
                              HyperRamTlm& hyperram, CellularDtdTlm& dtd);
+
+int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
+                            const std::string& scenario_path, const std::string& out_json_path,
+                            double mhz, double sim_us,
+                            AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                            HyperRamTlm& hyperram, CellularDtdTlm& dtd);
 }

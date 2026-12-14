@@ -1,4 +1,4 @@
-"""Cross-platform (Windows & Linux) unified regression suite for U380 Virtual Platform (V0.9.5.1)."""
+"""Cross-platform (Windows & Linux) unified regression suite for U380 Virtual Platform (V0.9.5.2)."""
 import argparse
 import os
 from pathlib import Path
@@ -35,23 +35,23 @@ def main() -> int:
         out_bin = ROOT / "build" / f"test_ssot_{sets}{'.exe' if os.name == 'nt' else ''}"
         out_bin.parent.mkdir(parents=True, exist_ok=True)
         run_step(
-            f"1/14 SSOT C11 Verification (SETS={sets})",
+            f"1/15 SSOT C11 Verification (SETS={sets})",
             [gcc, "-std=c11", "-Wall", "-Wextra", "-Werror",
              f"-DNAT_SW_ELEPHANT_SETS={sets}U", f"-I{ROOT / 'include'}",
              str(ROOT / "test" / "test_ssot.c"), "-o", str(out_bin)],
         )
-        run_step(f"1/14 Run SSOT C11 (SETS={sets})", [str(out_bin)])
+        run_step(f"1/15 Run SSOT C11 (SETS={sets})", [str(out_bin)])
 
-    run_step("2/14 UL Packet Replay Smoke (V0.8.1)",
+    run_step("2/15 UL Packet Replay Smoke (V0.8.1)",
              [py, str(ROOT / "scripts" / "replay.py")])
 
-    run_step("3/14 Bidi UL+DL+Overflow+StaticRule+ProtoGuard Smoke (V0.9.1)",
+    run_step("3/15 Bidi UL+DL+Overflow+StaticRule+ProtoGuard Smoke (V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "smoke"])
 
-    run_step("4/14 Bidi DTD/N45 Backpressure & DL Preemption Contention (V0.9.1)",
+    run_step("4/15 Bidi DTD/N45 Backpressure & DL Preemption Contention (V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "contention"])
 
-    run_step("5/14 Bidi 5G NR RedCap 330 Mbps Peak (3000 pkts, V0.9.1)",
+    run_step("5/15 Bidi 5G NR RedCap 330 Mbps Peak (3000 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "bidi_replay.py"), "--mode", "redcap330", "--packets", "3000"])
 
     if not rv32_compiler():
@@ -63,56 +63,61 @@ def main() -> int:
         print(f"\n[FAIL] {msg}\nUse --allow-skip-fw only if intentionally running behavioral-only checks.", file=sys.stderr)
         return 2
 
-    run_step("6/14 VP++ RV32EMAC Boot & Trap Regression (V0.8.1)",
+    run_step("6/15 VP++ RV32EMAC Boot & Trap Regression (V0.8.1)",
              [py, str(ROOT / "scripts" / "n22_elf.py")])
 
-    run_step("7/14 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative + DMA2 Err, V0.9.1)",
+    run_step("7/15 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative + DMA2 Err, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "smoke", "--opt", "O2", "--check-negative", "--check-dma-err"])
 
-    run_step("8/14 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-O2 & -Os, 160 pkts, V0.9.1)",
+    run_step("8/15 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-O2 & -Os, 160 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "O2"])
-    run_step("8/14 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-Os check, 160 pkts, V0.9.1)",
+    run_step("8/15 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-Os check, 160 pkts, V0.9.1)",
              [py, str(ROOT / "scripts" / "n22_fw_replay.py"), "--demo", "interleaved", "--packets", "160", "--opt", "Os"])
 
-    run_step("9/14 VP++ Real RV32EMAC Full Bidi FW Smoke (-O2 + DMA2 Err & -Os) + Contention (V0.9.3)",
+    run_step("9/15 VP++ Real RV32EMAC Full Bidi FW Smoke (-O2 + DMA2 Err & -Os) + Contention (V0.9.3)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "O2", "--check-dma-err", "--check-negative"])
-    run_step("9/14 VP++ Real RV32EMAC Full Bidi FW Smoke (-Os check, V0.9.3)",
+    run_step("9/15 VP++ Real RV32EMAC Full Bidi FW Smoke (-Os check, V0.9.3)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "smoke", "--opt", "Os"])
-    run_step("9/14 VP++ Real RV32EMAC Full Bidi FW Native Scheduling & DL Preemption Contention (V0.9.3)",
+    run_step("9/15 VP++ Real RV32EMAC Full Bidi FW Native Scheduling & DL Preemption Contention (V0.9.3)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "contention", "--opt", "O2"])
 
-    run_step("10/14 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-O2, V0.9.3)",
+    run_step("10/15 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-O2, V0.9.3)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "redcap330", "--pkt-bytes", "297", "--packets", "480", "--n22-mhz", "200", "--static-rules", "16", "--opt", "O2"])
-    run_step("10/14 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-Os, V0.9.3)",
+    run_step("10/15 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-Os, V0.9.3)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "redcap330", "--pkt-bytes", "297", "--packets", "480", "--n22-mhz", "200", "--static-rules", "16", "--opt", "Os"])
 
-    run_step("11/14 V0.9.4 Real PCAP Round-Trip & IMIX Micro-Burst + 256-bit Collision Boundary (-O2)",
+    run_step("11/15 V0.9.4 Real PCAP Round-Trip & IMIX Micro-Burst + 256-bit Collision Boundary (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "pcap", "--packets", "480", "--static-rules", "16", "--opt", "O2"])
-    run_step("11/14 V0.9.4 IMIX Mixed-Size + 16-Pkt Micro-Burst (-O2)",
+    run_step("11/15 V0.9.4 IMIX Mixed-Size + 16-Pkt Micro-Burst (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "imix", "--packets", "600", "--static-rules", "16", "--opt", "O2"])
-    run_step("11/14 V0.9.4 IMIX + 256-bit Static-Rule All-Collision Boundary (-O2)",
+    run_step("11/15 V0.9.4 IMIX + 256-bit Static-Rule All-Collision Boundary (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "imix", "--packets", "600", "--static-rules", "16", "--static-rules-collision", "--opt", "O2"])
 
-    run_step("12/14 V0.9.4 Large Concurrent Flow Scale (16..1024 Zipf/Uniform) & WFI/IRQ/Tick Eval (-O2)",
+    run_step("12/15 V0.9.4 Large Concurrent Flow Scale (16..1024 Zipf/Uniform) & WFI/IRQ/Tick Eval (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "flow_scale", "--warmup-packets", "256", "--packets", "600", "--pkt-bytes", "297", "--static-rules", "16", "--opt", "O2"])
-    run_step("12/14 V0.9.4 WFI Idle Yield, Doorbell IRQ & 1 ms Tick Overhead Eval (-O2)",
+    run_step("12/15 V0.9.4 WFI Idle Yield, Doorbell IRQ & 1 ms Tick Overhead Eval (-O2)",
              [py, str(ROOT / "scripts" / "n22_bidi_fw_replay.py"), "--mode", "irq_eval", "--packets", "480", "--pkt-bytes", "297", "--static-rules", "16", "--opt", "O2"])
 
-    run_step("13/14 V0.9.4 N22 Real-Board vs. VP++ mcycle/minstret Calibration Suite (-O2 + Board ELF & -Os)",
+    run_step("13/15 V0.9.4 N22 Real-Board vs. VP++ mcycle/minstret Calibration Suite (-O2 + Board ELF & -Os)",
              [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "O2", "--emit-board-elf"])
-    run_step("13/14 V0.9.4 N22 Real-Board vs. VP++ Calibration Suite (-Os)",
+    run_step("13/15 V0.9.4 N22 Real-Board vs. VP++ Calibration Suite (-Os)",
              [py, str(ROOT / "scripts" / "n22_board_cal.py"), "--opt", "Os", "--emit-board-elf"])
 
-    run_step("14/14 V0.9.5.1 Patch 2 RNDIS Golden, Backpressure, P0/P1 Guards, T1-T4 Tiers & Batch/IRQ (-O2)",
+    run_step("14/15 V0.9.5.1 Patch 2 RNDIS Golden, Backpressure, P0/P1 Guards, T1-T4 Tiers & Batch/IRQ (-O2)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "all", "--opt", "O2", "--packets", "480"])
-    run_step("14/14 V0.9.5.1 Patch 2 RNDIS Golden, P0/P1 Guards & T1-T4 Tiers (-Os check)",
+    run_step("14/15 V0.9.5.1 Patch 2 RNDIS Golden, P0/P1 Guards & T1-T4 Tiers (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "golden", "--opt", "Os"])
-    run_step("14/14 V0.9.5.1 Patch 2 RNDIS P0/P1 Guards (-Os check)",
+    run_step("14/15 V0.9.5.1 Patch 2 RNDIS P0/P1 Guards (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "p0_p1_guard", "--opt", "Os"])
-    run_step("14/14 V0.9.5.1 Patch 2 RNDIS T1-T4 Graded Tiers (-Os check)",
+    run_step("14/15 V0.9.5.1 Patch 2 RNDIS T1-T4 Graded Tiers (-Os check)",
              [py, str(ROOT / "scripts" / "n22_rndis_replay.py"), "--mode", "tiers", "--opt", "Os", "--packets", "480"])
 
-    print("\nALL 14 REGRESSION SUITES PASSED!")
+    run_step("15/15 V0.9.5.2 SDIO Python Models & ADMA Golden/Negative Self-Tests",
+             [py, str(ROOT / "scripts" / "sdio_models.py")])
+    run_step("15/15 V0.9.5.2 SDIO Wi-Fi ADMA (DW & D40L), 3-Stage Lifecycle, Credit BP & Multi-Port Golden (-O2 & -Os)",
+             [py, str(ROOT / "scripts" / "n22_sdio_replay.py"), "--mode", "golden"])
+
+    print("\nALL 15 REGRESSION SUITES PASSED!")
     return 0
 
 
