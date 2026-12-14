@@ -66,6 +66,8 @@ extern "C" {
 #define SDI1_CFM_MSG_RING_MASK     (SDI1_CFM_MSG_RING_SIZE - 1U)
 #define SDI1_CTRL_INV_RING_SIZE    32U
 #define SDI1_CTRL_INV_RING_MASK    (SDI1_CTRL_INV_RING_SIZE - 1U)
+#define SDI1_PUNT_RING_SIZE        32U
+#define SDI1_PUNT_RING_MASK        (SDI1_PUNT_RING_SIZE - 1U)
 
 /* V0.9.6 Core0 -> Core2 live control-plane invalidation opcodes */
 #define SDI1_INV_OP_FLOW_ENTRY     1U /* arg0 = nat_idx */
@@ -209,6 +211,14 @@ typedef struct {
 } sdi1_ctrl_inv_t;
 
 typedef struct {
+    uint32_t frame_id;
+    uint32_t is_dl;
+    uint32_t action_code;
+    uint32_t pkt_len;
+    uint32_t ddr_addr;
+} sdi1_punt_desc_t;
+
+typedef struct {
     volatile uint32_t fw_ready;
     volatile uint32_t shutdown;
     volatile uint32_t wan_ip;
@@ -226,6 +236,7 @@ typedef struct {
     volatile uint32_t sdio_credits_returned;  /* monotonic credits returned via Stage-3 0x12 confirm */
     volatile uint32_t inject_dma2_err_nth;    /* 0=disabled; N=force AXI_ERR (0x90000000) on N-th dma2_xfer */
     volatile uint32_t dma2_mode;              /* 0=sync, 1=async_pipe, 2=hw_sg */
+    volatile uint32_t punt_ring_cap;          /* V0.9.6: effective N22->N45 PUNT ring depth (1..32, 0=32) */
 
     /* Ring pointers */
     volatile uint32_t ul_agg_prod;
@@ -244,6 +255,8 @@ typedef struct {
     volatile uint32_t cfm_msg_cons;
     volatile uint32_t ctrl_inv_prod;          /* V0.9.6 Core0 -> Core2 live invalidation ring */
     volatile uint32_t ctrl_inv_cons;
+    volatile uint32_t punt_prod;              /* V0.9.6 N22 -> N45 PUNT slow-path ring */
+    volatile uint32_t punt_cons;
 
     /* DTD doorbell & retire counter */
     volatile uint32_t dtd_doorbell_pkt_idx;
@@ -276,6 +289,8 @@ typedef struct {
     volatile uint32_t fw_ctrl_inv_processed;
     volatile uint32_t fw_sw_cache_evictions;
     volatile uint32_t fw_static_rule_reloads;
+    volatile uint32_t fw_punt_enqueued;
+    volatile uint32_t fw_punt_ring_drops;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile sdi1_agg_owner_t     owners[SDI1_AGG_OWNER_COUNT];
@@ -287,6 +302,7 @@ typedef struct {
     volatile uint32_t             tx_slot_rel_ring[SDI1_TX_SLOT_REL_RING_SIZE];
     volatile sdi1_cfm_msg_t       cfm_msg_ring[SDI1_CFM_MSG_RING_SIZE];
     volatile sdi1_ctrl_inv_t      ctrl_inv_ring[SDI1_CTRL_INV_RING_SIZE];
+    volatile sdi1_punt_desc_t     punt_ring[SDI1_PUNT_RING_SIZE];
 } n22_sdio_ctrl_t;
 
 #ifdef __cplusplus

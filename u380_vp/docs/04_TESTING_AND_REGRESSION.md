@@ -153,3 +153,10 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
     - `P2-P1-1`：`HalfDuplexBus` 精确统计 Piggyback 触发的额外 512 B 块及对应线缆与块间隙开销（`sdio_cfm_piggyback_extra_blocks / data_us / gap_us / us`），并纳入 `sdio_cfm_bus_pct`（同时拆分导出 `sdio_cfm_standalone_bus_pct` 与 `sdio_cfm_piggyback_bus_pct`）；守卫验证 `508 B -> 520 B` 精确计入 `+1` 块与 `10.54 µs`。
     - `P2-P1-2`：纯 `piggyback` 策略在 `sdio_cfm_timeout_us > 0` 时与 `piggyback_hybrid` 一致启用有界确认超时；守卫验证 `150 µs` 超时对比 `2000 µs` 上行到达时均触发 `sdio_cfm_timeout_flushes >= 1`。
     - 新增三组产品边界扫描入口：`--mode sustain_sweep`（固定 `DL:UL=2:1`，`240–290 Mbps` 稳态可持续吞吐扫描）、`--mode hybrid_sweep`（`timeout_us ∈ {150,300,500,750,1000}` × `low_credit ∈ {2,4,6,8}` 20 点联合参数扫描）与 `--mode dual_cap_sweep`（USB + D40L `0%–50%` 16 客户端分流扫描，定量定位 330 Mbps 无积压最小 USB 分流占比）。
+
+## V0.9.6 Batch 1 新增回归套件（17/17：DMA2 寄存器 SSOT、在线控制面变更与 PUNT 慢路径背压隔离）
+
+- **17/17 V0.9.6 专项守卫（`scripts/n22_sdio_replay.py --mode v096_guard`，`-O2` & `-Os`）**：
+  - **C1 DMA2 HW-SG 寄存器 SSOT & 实板 SDIO JSON 校准**：抽离 VP++/固件/RTL 共用的 `include/u380_dma2_sg_regs.h`（含 16 B SG 描述符、`0x00–0x30` 寄存器偏移与 `_Static_assert` 布局守卫）；`n22_sdio_replay.py` 新增 `--sdio-profile-json` 实板时序覆盖入口与模板 `tools/sdio_d40l_typical_profile.json`。
+  - **C2 Core0 ↔ Core2 在线动态变更与 SW Cache 精准失效**：新增 `ctrl_inv_ring[32]` 控制面失效环（`FLOW_ENTRY / CLIENT_LEASE / STATIC_RULES / FULL_CACHE`）与宿主 `ctrl_plane_thread`，在跑流期间验证在线删流、增流、客户端 `client_gen` 租约切换与静态规则热更新逐帧动作码精确命中且零缓存陈旧误转。
+  - **C3 N22 → N45 PUNT 慢路径环路背压与抗洪泛隔离（17B / 17C）**：新增 `punt_ring[32]`（可配 `punt_ring_cap` 与 N45 消费时延 `punt_n45_service_us`），满环时非阻塞尾丢（`fw_punt_ring_drops`）保证 N22 快路径零阻塞；在紧环（4 槽 + 250 µs 慢 N45）与 12 ms D40L 125 µs 洪泛叠加场景下，验证快路径 100% 转发、信用 32/32 与 DL P99 `< 800 µs`。

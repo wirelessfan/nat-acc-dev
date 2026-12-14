@@ -82,6 +82,8 @@ struct SdioScenario {
     double   sdio_cfm_timeout_us = 150.0;      /* coalesced / piggyback_hybrid: max confirm hold time */
     uint32_t sdio_cfm_low_credit_thresh = 8U;  /* piggyback_hybrid: emergency flush when usable <= thresh */
     uint32_t dma2_mode = SDI1_DMA2_MODE_SYNC; /* V0.9.5.3: 0=sync, 1=async, 2=hw_sg */
+    uint32_t punt_ring_cap = SDI1_PUNT_RING_SIZE; /* V0.9.6: N22->N45 PUNT ring depth (1..32) */
+    double   punt_n45_service_us = 0.0;           /* V0.9.6: N45 slow-path service time per PUNT (us) */
 
     /* USB bus parameters */
     double   usb_rate_mb_s = 48.0;
@@ -134,6 +136,8 @@ static SdioScenario load_sdio_scenario(const std::string& path, SimpleMemTlm& sr
     sc.sdio_cfm_timeout_us        = j.value("sdio_cfm_timeout_us", 150.0);
     sc.sdio_cfm_low_credit_thresh = j.value("sdio_cfm_low_credit_thresh", 8U);
     sc.dma2_mode                  = j.value("dma2_mode", uint32_t(SDI1_DMA2_MODE_SYNC));
+    sc.punt_ring_cap              = j.value("punt_ring_cap", uint32_t(SDI1_PUNT_RING_SIZE));
+    sc.punt_n45_service_us        = j.value("punt_n45_service_us", 0.0);
     sc.usb_rate_mb_s         = j.value("usb_rate_mb_s", 48.0);
     sc.usb_setup_us          = j.value("usb_setup_us", 2.0);
 
@@ -453,6 +457,9 @@ public:
     SimpleMemTlm& sram;
     HyperRamTlm&  hyperram;
     uint32_t      ctrl_events_applied = 0U;
+    uint32_t      n45_punt_consumed = 0U;
+    uint32_t      n45_punt_peak_depth = 0U;
+    double        n45_punt_busy_us = 0.0;
     SdioScenario& sc;
     N22TimingCounters& stats;
     const double period_ns;
@@ -646,6 +653,7 @@ public:
         SC_THREAD(usb_tx_bus_thread);
         SC_THREAD(sdio_tx_bus_thread);
         SC_THREAD(sdio_cfm_thread);
+        SC_THREAD(n45_punt_consumer_thread);
         if (!sc.ctrl_events.empty()) {
             SC_THREAD(ctrl_plane_thread);
         }
@@ -921,6 +929,25 @@ public:
         }
     }
 
+    void n45_punt_consumer_thread() {
+        wait(fw_booted_ev);
+        auto* ctrl = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
+        while (!sim_done || ctrl->punt_cons != ctrl->punt_prod) {
+            const uint32_t depth = ctrl->punt_prod - ctrl->punt_cons;
+            if (depth > 0U) {
+                if (depth > n45_punt_peak_depth) n45_punt_peak_depth = depth;
+                if (sc.punt_n45_service_us > 0.0) {
+                    wait(sc.punt_n45_service_us, sc_core::SC_US);
+                    n45_punt_busy_us += sc.punt_n45_service_us;
+                }
+                ctrl->punt_cons = ctrl->punt_cons + 1U;
+                ++n45_punt_consumed;
+            } else {
+                wait(1.0, sc_core::SC_US);
+            }
+        }
+    }
+
     void boot_thread() {
         auto* ctrl = reinterpret_cast<volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);
         std::memset(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET, 0, sizeof(n22_sdio_ctrl_t));
@@ -939,6 +966,7 @@ public:
         ctrl->sdio_credits_returned = 0U;
         ctrl->inject_dma2_err_nth   = sc.inject_dma2_err_nth;
         ctrl->dma2_mode             = sc.dma2_mode;
+        ctrl->punt_ring_cap         = sc.punt_ring_cap;
 
         for (uint32_t i = 0; i < SDI1_AGG_OWNER_COUNT; ++i) {
             ctrl->owners[i].owner_id   = i;
@@ -1957,7 +1985,8 @@ public:
                 ctrl->comp_cons == ctrl->comp_prod &&
                 ctrl->owner_rel_cons == ctrl->owner_rel_prod &&
                 ctrl->tx_comp_cons == ctrl->tx_comp_prod &&
-                ctrl->cfm_msg_cons == ctrl->cfm_msg_prod) {
+                ctrl->cfm_msg_cons == ctrl->cfm_msg_prod &&
+                ctrl->punt_cons == ctrl->punt_prod) {
                 sim_done = true;
                 usb_tx_ev.notify(sc_core::SC_ZERO_TIME);
                 sdio_tx_ev.notify(sc_core::SC_ZERO_TIME);
@@ -2304,7 +2333,14 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"fw_ctrl_inv_processed", uint32_t(ctrl->fw_ctrl_inv_processed)},
             {"fw_sw_cache_evictions", uint32_t(ctrl->fw_sw_cache_evictions)},
             {"fw_static_rule_reloads",uint32_t(ctrl->fw_static_rule_reloads)},
-            {"ctrl_events_applied",   host.ctrl_events_applied}
+            {"ctrl_events_applied",   host.ctrl_events_applied},
+            {"punt_ring_cap",         sc.punt_ring_cap},
+            {"punt_n45_service_us",   sc.punt_n45_service_us},
+            {"fw_punt_enqueued",      uint32_t(ctrl->fw_punt_enqueued)},
+            {"fw_punt_ring_drops",    uint32_t(ctrl->fw_punt_ring_drops)},
+            {"n45_punt_consumed",     host.n45_punt_consumed},
+            {"n45_punt_peak_depth",   host.n45_punt_peak_depth},
+            {"n45_punt_busy_us",      host.n45_punt_busy_us}
         }},
         {"dtd_l3_hex",        dtd_map},
         {"frame_completions", host.frame_completions},

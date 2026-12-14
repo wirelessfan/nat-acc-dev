@@ -2345,9 +2345,123 @@ def run_dual_cap_sweep_mode(
     return rows
 
 
+
+
+def run_v096_guard(vp_bin: Path, out_dir: Path) -> None:
+    """Suite 17/17 (V0.9.6 Batch 1): DMA2 SSOT, Live Ctrl-Plane Churn & N22->N45 PUNT Backpressure Isolation."""
+    elf_o2 = build_sdio_fw(out_dir, opt="O2")
+    elf_os = build_sdio_fw(out_dir, opt="Os")
+
+    # 17A: Real-board SDIO Profile JSON loader & schema guard
+    prof_path = ROOT / "tools" / "sdio_d40l_typical_profile.json"
+    prof_ov = load_sdio_profile_json(str(prof_path))
+    assert prof_ov["sdio_cmd53_us"] == 5.0 and prof_ov["sdio_cfm_timeout_us"] == 300.0 and prof_ov["sdio_cfm_low_credit_thresh"] == 6
+    print("[V0.9.6 17A] DMA2 HW-SG SSOT & Real-Board SDIO Profile JSON Loader PASS")
+
+    clients_p, flows_p = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO], n_flows=4)
+    common_p = {
+        "wan_ip": WAN_IP, "dtd_depth": 4, "dtd_us": 3.0,
+        "sdio_chip_profile": 1, "sdio_rate_mb_s": 50.0, "sdio_cmd53_us": 5.0,
+        "sdio_block_gap_us": 0.3, "sdio_turnaround_us": 3.0, "sdio_chip_sched_us": 4.0,
+        "sdio_cfm_us": 15.0, "sdio_init_credits": 32, "sdio_reserved_credits": 2,
+        "sdio_max_frames": 28, "sdio_adma_max_descs": 136,
+        "sdio_cfm_mode": "rx_0x12", "sdio_rx_0x12_inject": True,
+        "sdio_cfm_policy": "piggyback_hybrid", "sdio_cfm_timeout_us": 300.0,
+        "sdio_cfm_low_credit_thresh": 6, "dma2_mode": 1,
+        "clients": clients_p, "static_rules": [], "flows": flows_p,
+    }
+    def _mk_dl(k: int, ttl: int = 64, sz: int = 200) -> bytes:
+        fl_k = flows_p[k % 4]
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl_k["remote_ip"])), fl_k["remote_port"],
+            WAN_IP_STR, encode_wan_port(fl_k["idx"], fl_k["port_gen"]),
+            bytes([(0x20 + k) & 0xFF]) * sz, ttl=ttl,
+        )
+    def _mk_ul(k: int, ttl: int = 64, sz: int = 120) -> bytes:
+        fl_k = flows_p[k % 4]
+        return tcp_packet(
+            str(ipaddress.IPv4Address(fl_k["lan_ip"])), fl_k["lan_port"],
+            str(ipaddress.IPv4Address(fl_k["remote_ip"])), fl_k["remote_port"],
+            bytes([(0x60 + k) & 0xFF]) * sz, ttl=ttl,
+        )
+
+    # 17B: PUNT Ring Backpressure & Non-Blocking Tail-Drop Guard (-O2 & -Os)
+    # 24 PUNT frames (TTL=1) interleaved with 24 established fast-path frames; tight punt_ring_cap=4, slow N45=250us
+    dl_mix_batches = []
+    for b in range(6):
+        pkts = []
+        for j in range(4):
+            pkts.append(_mk_dl(b * 4 + j, ttl=64).hex())  # fast-path
+            pkts.append(_mk_dl(b * 4 + j, ttl=1).hex())   # PUNT_TTL
+        dl_mix_batches.append({
+            "batch_id": b, "arrival_us": 10.0 + b * 40.0, "first_frame_id": 11000 + b * 8,
+            "now_tick": 1, "l3_hex": pkts,
+        })
+    for opt_lbl, elf_cur in (("O2", elf_o2), ("Os", elf_os)):
+        sc_17b = dict(
+            common_p,
+            punt_ring_cap=4,
+            punt_n45_service_us=250.0,
+            ul_aggregates=[],
+            dl_batches=dl_mix_batches,
+        )
+        r_17b = run_vp_sdio(vp_bin, elf_cur, sc_17b, out_dir, f"v096_17b_punt_bp_{opt_lbl}", irq_mode="irq", sim_us=30000.0)
+        assert r_17b["abi_ok"] and r_17b["sim_done"] and r_17b["lifecycle_ok"] and r_17b["end_sdio_free_credits"] == 32
+        fw_b = r_17b["fw_counters"]
+        assert fw_b["fw_punt_enqueued"] + fw_b["fw_punt_ring_drops"] == 24, fw_b
+        assert fw_b["fw_punt_ring_drops"] > 0, f"17B ({opt_lbl}) expected tail drops under slow N45, got {fw_b}"
+        assert fw_b["n45_punt_consumed"] == fw_b["fw_punt_enqueued"], fw_b
+        assert fw_b["n45_punt_peak_depth"] <= 4, fw_b
+        assert r_17b["dl_fwd_frames"] == 24, f"17B ({opt_lbl}) fast-path frames lost: {r_17b['dl_fwd_frames']}"
+    print(
+        f"[V0.9.6 17B] N22->N45 PUNT Ring Backpressure & Tail-Drop (-O2 & -Os) PASS: "
+        f"enq={fw_b['fw_punt_enqueued']} drop={fw_b['fw_punt_ring_drops']} peak={fw_b['n45_punt_peak_depth']}/4 fast_fwd=24/24"
+    )
+
+    # 17C: Sustained 20% PUNT Flood Isolation on D40L 125us Typical Real (12ms)
+    # Established fast-path (~200 Mbps) + 20% TTL=1 flood with slow N45 (200us/pkt, ring cap 8)
+    dl_flood = []
+    ul_flood = []
+    fid = 12000
+    ufid = 15000
+    for tick in range(96):  # 96 * 125us = 12ms
+        t_us = 20.0 + tick * 125.0
+        dl_pkts = [_mk_dl(tick * 3 + j, ttl=64, sz=1000).hex() for j in range(2)]
+        dl_pkts.append(_mk_dl(tick, ttl=1, sz=64).hex())  # 1 PUNT per 2 fast-path (~33% pkt flood)
+        dl_flood.append({"batch_id": tick, "arrival_us": t_us, "first_frame_id": fid, "now_tick": 1, "l3_hex": dl_pkts})
+        fid += len(dl_pkts)
+        if tick % 2 == 0:
+            ul_pkts = [_mk_ul(tick, ttl=64, sz=800), _mk_ul(tick + 1, ttl=1, sz=64)]
+            ul_flood.append({
+                "batch_id": tick // 2, "arrival_us": t_us + 25.0, "first_frame_id": ufid,
+                "expected_frames": len(ul_pkts), "now_tick": 1, "src_port": DP_PORT_WIFI_SDIO,
+                "wire_hex": _pack_sdio_rx_l3_list(ul_pkts).hex(),
+            })
+            ufid += len(ul_pkts)
+    sc_17c = dict(
+        common_p,
+        punt_ring_cap=8,
+        punt_n45_service_us=200.0,
+        dl_batches=dl_flood,
+        ul_aggregates=ul_flood,
+    )
+    r_17c = run_vp_sdio(vp_bin, elf_o2, sc_17c, out_dir, "v096_17c_punt_flood", irq_mode="irq", sim_us=50000.0)
+    assert r_17c["abi_ok"] and r_17c["sim_done"] and r_17c["lifecycle_ok"] and r_17c["end_sdio_free_credits"] == 32
+    fw_c = r_17c["fw_counters"]
+    assert r_17c["dl_fwd_frames"] == 96 * 2 and r_17c["ul_fwd_frames"] == 48
+    assert fw_c["fw_punt_enqueued"] + fw_c["fw_punt_ring_drops"] == 96 + 48, fw_c
+    assert fw_c["fw_punt_ring_drops"] > 0 and fw_c["n45_punt_consumed"] == fw_c["fw_punt_enqueued"], fw_c
+    assert r_17c["dl_e2e_p99_us"] < 800.0, f"17C fast-path DL P99 degraded under PUNT flood: {r_17c['dl_e2e_p99_us']}"
+    print(
+        f"[V0.9.6 17C] PUNT Flood Isolation (12ms D40L 125us Typical) PASS: "
+        f"fast_dl=192/192 fast_ul=48/48 punt_enq={fw_c['fw_punt_enqueued']} punt_drop={fw_c['fw_punt_ring_drops']} "
+        f"dl_p99={r_17c['dl_e2e_p99_us']:.1f}us min_cr={r_17c['min_sdio_free_credits']}"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("golden", "paths", "split_sweep", "timer_sweep", "v0953_guard", "sdio_cal", "dma2_compare", "cfm_sweep", "sustain_sweep", "hybrid_sweep", "dual_cap_sweep", "all"), default="golden")
+    ap.add_argument("--mode", choices=("golden", "paths", "split_sweep", "timer_sweep", "v0953_guard", "sdio_cal", "dma2_compare", "cfm_sweep", "sustain_sweep", "hybrid_sweep", "dual_cap_sweep", "v096_guard", "all"), default="golden")
     ap.add_argument("--duration-ms", type=float, default=12.0)
     ap.add_argument("--irq-mode", choices=("poll", "wfi", "irq"), default="irq")
     ap.add_argument("--tick-us", type=float, default=1000.0)
@@ -2387,6 +2501,9 @@ def main() -> int:
         if args.mode in ("v0953_guard", "all"):
             run_v0953_guard(vp_bin, out_dir)
             summary["v0953_guard"] = "PASS"
+        if args.mode in ("v096_guard", "all"):
+            run_v096_guard(vp_bin, out_dir)
+            summary["v096_guard"] = "PASS"
         if args.mode == "sdio_cal":
             summary["sdio_cal"] = run_sdio_cal_mode(
                 vp_bin, out_dir, duration_ms=args.duration_ms,

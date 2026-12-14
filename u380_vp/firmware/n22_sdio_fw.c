@@ -553,9 +553,40 @@ static inline void sw_cache_insert(nat_sw_elephant_cache_t *c, uint16_t idx, uin
     c->data[set][victim]    = *e;
 }
 
+static inline int sdi1_is_punt_action(uint32_t act) {
+    return (act == SDI1_ACT_PUNT_TTL || act == SDI1_ACT_PUNT_TCP_CTRL ||
+            act == SDI1_ACT_PUNT_INDEX || act == SDI1_ACT_PUNT_PORT_RANGE ||
+            act == SDI1_ACT_PUNT_PORT_GEN || act == SDI1_ACT_PUNT_HEADER ||
+            act == SDI1_ACT_PUNT_ENTRY || act == SDI1_ACT_PUNT_CLIENT_GEN ||
+            act == SDI1_ACT_PUNT_PROTO_EXT);
+}
+
+static inline void sdi1_push_punt(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t is_dl,
+                                  uint32_t act, uint32_t pkt_len, uint32_t ddr_addr) {
+    uint32_t cap = ctrl->punt_ring_cap;
+    if (cap == 0U || cap > SDI1_PUNT_RING_SIZE) cap = SDI1_PUNT_RING_SIZE;
+    if ((uint32_t)(ctrl->punt_prod - ctrl->punt_cons) >= cap) {
+        /* Non-blocking tail-drop under N45 slow-path congestion so N22 fast-path never stalls */
+        ctrl->fw_punt_ring_drops++;
+        return;
+    }
+    uint32_t pidx = ctrl->punt_prod & SDI1_PUNT_RING_MASK;
+    ctrl->punt_ring[pidx].frame_id    = fid;
+    ctrl->punt_ring[pidx].is_dl       = is_dl;
+    ctrl->punt_ring[pidx].action_code = act;
+    ctrl->punt_ring[pidx].pkt_len     = pkt_len;
+    ctrl->punt_ring[pidx].ddr_addr    = ddr_addr;
+    __asm__ volatile("" ::: "memory");
+    ctrl->punt_prod = ctrl->punt_prod + 1U;
+    ctrl->fw_punt_enqueued++;
+}
+
 static inline void post_comp(n22_sdio_ctrl_t *ctrl, uint32_t fid, uint32_t oid, uint32_t gen,
                              uint32_t is_dl, uint32_t act, uint32_t out_len, uint32_t ddr_addr,
                              uint32_t dma1_kicks, uint32_t tx_req_id, uint32_t egress_port) {
+    if (sdi1_is_punt_action(act)) {
+        sdi1_push_punt(ctrl, fid, is_dl, act, out_len, ddr_addr);
+    }
     while ((uint32_t)(ctrl->comp_prod - ctrl->comp_cons) >= SDI1_COMP_RING_SIZE) { }
     uint32_t idx = ctrl->comp_prod & SDI1_COMP_RING_MASK;
     ctrl->comp_ring[idx].frame_id    = fid;
