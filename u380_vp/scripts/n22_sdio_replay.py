@@ -2934,6 +2934,112 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
         assert r_a2["dtd_l3_hex"].get("6005") == expected_snat(data_b3, WAN_IP_STR, encode_wan_port(10, 0)).hex()
     print("[V0.9.6 18A] Event-Driven PUNT->N45 Flow-Install Cutover, Dedup, Tail-Drop Retry & Evict/Re-Establish (-O2 & -Os) PASS")
 
+    # 18B: SDIO Lost-0x12 Watchdog Credit Reclamation & Mixed 0x11/0x13/Malformed RX Resilience (-O2 & -Os)
+    clients_b, flows_b = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO], n_flows=2)
+    fl_b0 = flows_b[0]
+    lan_b0 = str(ipaddress.IPv4Address(fl_b0["lan_ip"]))
+    rem_b0 = str(ipaddress.IPv4Address(fl_b0["remote_ip"]))
+
+    def _mk_sdio_msg_member(mtype: int, body: bytes) -> bytes:
+        hdr = struct.pack("<HBB", len(body), mtype & 0xFF, 0)
+        raw = hdr + body
+        return raw + bytes((-len(raw)) & 3)
+
+    def _mk_sdio_data_member(l3: bytes) -> bytes:
+        hdr80211 = bytearray(26 + 8 + 8)
+        hdr80211[0] = 0x88
+        hdr80211[1] = 0x41
+        hdr80211[34:42] = bytes([0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x08, 0x00])
+        frame80211 = bytes(hdr80211) + l3
+        meta = bytearray(60)
+        struct.pack_into("<H", meta, 0, len(frame80211))
+        meta[2] = 0x00
+        struct.pack_into("<I", meta, 0x30, 0x40)
+        raw = bytes(meta) + frame80211
+        return raw + bytes((-len(raw)) & 3)
+
+    for opt_lbl, opt_elf in (("O2", elf_o2), ("Os", elf_os)):
+        # 18B-1: Drop ALL 4 usable credits' 0x12 confirms (init=6, reserved=2) -> watchdog reclaims -> remaining 8 frames complete + late dup 0x12 ignored
+        dl_b1 = [
+            tcp_packet(rem_b0, fl_b0["remote_port"], WAN_IP_STR, encode_wan_port(fl_b0["idx"], fl_b0["port_gen"]),
+                       bytes([(0x30 + i) & 0xFF]) * 180, ttl=64)
+            for i in range(12)
+        ]
+        # Inject a late duplicate 0x12 for hostid=1 at t=800us (after watchdog at ~260us already reclaimed it)
+        late_dup_wire = bytearray(_mk_sdio_msg_member(0x12, struct.pack("<I", 1)))
+        late_dup_wire.extend(b"\x00\x00\x00\x00")
+        late_dup_wire.extend(bytes((-len(late_dup_wire)) & 511))
+        sc_b1 = dict(
+            base_a,
+            clients=clients_b, flows=flows_b, punt_auto_install=False,
+            sdio_init_credits=6, sdio_reserved_credits=2, sdio_max_frames=4,
+            sdio_cfm_policy="per_batch", sdio_cfm_us=20.0,
+            sdio_drop_cfm_hostids=[1, 2, 3, 4],
+            sdio_cfm_watchdog_us=250.0,
+            dl_batches=[
+                {"batch_id": b, "arrival_us": 20.0 + b * 40.0, "first_frame_id": 7000 + b * 4, "now_tick": 1,
+                 "l3_hex": [p.hex() for p in dl_b1[b * 4:(b + 1) * 4]]}
+                for b in range(3)
+            ],
+            ul_aggregates=[
+                {"batch_id": 0, "arrival_us": 900.0, "first_frame_id": 7100, "expected_frames": 0, "now_tick": 2,
+                 "src_port": DP_PORT_WIFI_SDIO, "wire_hex": bytes(late_dup_wire).hex()},
+            ],
+        )
+        r_b1 = run_vp_sdio(vp_bin, opt_elf, sc_b1, out_dir, f"v096_18b1_watchdog_{opt_lbl}", irq_mode="irq", sim_us=30000.0)
+        assert r_b1["abi_ok"] and r_b1["sim_done"] and r_b1["lifecycle_ok"], f"18B-1 ({opt_lbl}) failed: {r_b1}"
+        assert r_b1["sdio_cfm_dropped_hostids"] == 4 and r_b1["sdio_cfm_watchdog_reclaims"] == 4, (
+            f"18B-1 ({opt_lbl}) watchdog mismatch: drop={r_b1['sdio_cfm_dropped_hostids']} rec={r_b1['sdio_cfm_watchdog_reclaims']}"
+        )
+        assert r_b1["sdio_cfm_dup_hostids"] >= 1, f"18B-1 ({opt_lbl}) late dup 0x12 not rejected: {r_b1['sdio_cfm_dup_hostids']}"
+        assert r_b1["dl_fwd_frames"] == 12 and r_b1["end_sdio_free_credits"] == 6, (
+            f"18B-1 ({opt_lbl}) recovery incomplete: dl={r_b1['dl_fwd_frames']} cr={r_b1['end_sdio_free_credits']}"
+        )
+
+        # 18B-2: Mixed 0x11/0x13 (incl. 200B oversized log > 160B scratch) + valid UL data + truncated/malformed RX agg -> zero owner leak
+        ul_good_0 = tcp_packet(lan_b0, fl_b0["lan_port"], rem_b0, fl_b0["remote_port"], b"MIXED_CTRL_GOOD_0", ttl=64)
+        ul_good_1 = tcp_packet(lan_b0, fl_b0["lan_port"], rem_b0, fl_b0["remote_port"], b"POST_MALFORMED_GOOD_1", ttl=64)
+        mixed_wire = bytearray()
+        mixed_wire.extend(_mk_sdio_msg_member(0x11, b"CTRL_RESP_OK" * 2))        # 24B 0x11
+        mixed_wire.extend(_mk_sdio_msg_member(0x13, b"L" * 200))                  # 200B 0x13 (> 160B scratch!)
+        mixed_wire.extend(_mk_sdio_data_member(ul_good_0))                        # valid UL data
+        mixed_wire.extend(_mk_sdio_msg_member(0x91, b"CTRL_HIGHBIT"))             # 0x91 -> 0x11 via 7-bit mask
+        mixed_wire.extend(b"\x00\x00\x00\x00")
+        mixed_wire.extend(bytes((-len(mixed_wire)) & 511))
+
+        # Truncated/malformed RX aggregate: claims 400B data member inside 128B buffer -> must abort safely & release owner
+        malformed_wire = bytearray(128)
+        struct.pack_into("<HBB", malformed_wire, 0, 400, 0x00, 0)
+
+        # Follow-up valid RX aggregate proving pipeline & owners are 100% healthy after malformed aggregate
+        followup_wire = _pack_sdio_rx_l3_list([ul_good_1])
+
+        sc_b2 = dict(
+            base_a,
+            clients=clients_b, flows=flows_b, punt_auto_install=False,
+            dl_batches=[],
+            ul_aggregates=[
+                {"batch_id": 0, "arrival_us": 20.0,  "first_frame_id": 8000, "expected_frames": 1, "now_tick": 1,
+                 "src_port": DP_PORT_WIFI_SDIO, "wire_hex": bytes(mixed_wire).hex()},
+                {"batch_id": 1, "arrival_us": 120.0, "first_frame_id": 8010, "expected_frames": 0, "now_tick": 1,
+                 "src_port": DP_PORT_WIFI_SDIO, "wire_hex": bytes(malformed_wire).hex()},
+                {"batch_id": 2, "arrival_us": 220.0, "first_frame_id": 8020, "expected_frames": 1, "now_tick": 2,
+                 "src_port": DP_PORT_WIFI_SDIO, "wire_hex": followup_wire.hex()},
+            ],
+        )
+        r_b2 = run_vp_sdio(vp_bin, opt_elf, sc_b2, out_dir, f"v096_18b2_mixed_ctrl_{opt_lbl}", irq_mode="irq", sim_us=20000.0)
+        assert r_b2["abi_ok"] and r_b2["sim_done"] and r_b2["lifecycle_ok"] and len(r_b2["owner_releases"]) == 3, (
+            f"18B-2 ({opt_lbl}) owner leak or lifecycle failure: {r_b2}"
+        )
+        assert r_b2["sdio_rx_0x11_msgs"] == 2 and r_b2["sdio_rx_0x13_msgs"] == 1, (
+            f"18B-2 ({opt_lbl}) expected 2x0x11 + 1x0x13, got {r_b2['sdio_rx_0x11_msgs']}/{r_b2['sdio_rx_0x13_msgs']}"
+        )
+        assert r_b2["fw_counters"]["fw_ul_agg_errors"] == 1, f"18B-2 ({opt_lbl}) malformed agg not caught: {r_b2['fw_counters']}"
+        assert r_b2["ul_fwd_frames"] == 2
+        assert r_b2["dtd_l3_hex"].get("8000") == expected_snat(ul_good_0, WAN_IP_STR, encode_wan_port(fl_b0["idx"], fl_b0["port_gen"])).hex()
+        assert r_b2["dtd_l3_hex"].get("8020") == expected_snat(ul_good_1, WAN_IP_STR, encode_wan_port(fl_b0["idx"], fl_b0["port_gen"])).hex()
+    print("[V0.9.6 18B] SDIO Lost-0x12 Watchdog Credit Recovery, Late Dup Reject & Mixed 0x11/0x13/Malformed RX Isolation (-O2 & -Os) PASS")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()

@@ -685,7 +685,11 @@ static inline void post_tx_comp(n22_sdio_ctrl_t *ctrl, uint32_t req_id, uint32_t
 }
 
 static inline void post_cfm_msg(n22_sdio_ctrl_t *ctrl, uint32_t oid, uint32_t gen,
-                                uint32_t msg_type, uint32_t body_len, const uint8_t *body) {
+                                uint32_t msg_type, uint32_t body_len, uint32_t body_avail, const uint8_t *body) {
+    if (msg_type == 0x12U) {
+        /* Never silently drop critical 0x12 TX credit confirms under 0x11/0x13 log bursts */
+        while ((uint32_t)(ctrl->cfm_msg_prod - ctrl->cfm_msg_cons) >= SDI1_CFM_MSG_RING_SIZE) { }
+    }
     if ((uint32_t)(ctrl->cfm_msg_prod - ctrl->cfm_msg_cons) < SDI1_CFM_MSG_RING_SIZE) {
         uint32_t idx = ctrl->cfm_msg_prod & SDI1_CFM_MSG_RING_MASK;
         volatile sdi1_cfm_msg_t *m = &ctrl->cfm_msg_ring[idx];
@@ -696,7 +700,8 @@ static inline void post_cfm_msg(n22_sdio_ctrl_t *ctrl, uint32_t oid, uint32_t ge
         uint32_t hcnt = 0U;
         uint32_t flg  = 0U;
         if (msg_type == 0x12U) {
-            if (body_len < 4U || (body_len & 3U) != 0U || (body_len >> 2) > SDI1_CFM_MSG_MAX_HOSTIDS) {
+            if (body_len < 4U || (body_len & 3U) != 0U ||
+                body_len > body_avail || (body_len >> 2) > SDI1_CFM_MSG_MAX_HOSTIDS) {
                 flg |= SDI1_CFM_MSG_FLAG_MALFORMED;
             } else {
                 hcnt = body_len >> 2;
@@ -1964,7 +1969,7 @@ static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
 
         if (btype != 0x00U) {
             st->msg_count++;
-            post_cfm_msg(ctrl, st->owner_id, st->generation, btype, n, rx_scratch + 4U);
+            post_cfm_msg(ctrl, st->owner_id, st->generation, btype, n, (fetch > 4U) ? (fetch - 4U) : 0U, rx_scratch + 4U);
             return;
         }
 
