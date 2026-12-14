@@ -160,3 +160,11 @@ python3 u380_vp/scripts/n22_fw_replay.py --demo interleaved --packets 16000 --op
   - **C1 DMA2 HW-SG 寄存器 SSOT & 实板 SDIO JSON 校准**：抽离 VP++/固件/RTL 共用的 `include/u380_dma2_sg_regs.h`（含 16 B SG 描述符、`0x00–0x30` 寄存器偏移与 `_Static_assert` 布局守卫）；`n22_sdio_replay.py` 新增 `--sdio-profile-json` 实板时序覆盖入口与模板 `tools/sdio_d40l_typical_profile.json`。
   - **C2 Core0 ↔ Core2 在线动态变更与 SW Cache 精准失效**：新增 `ctrl_inv_ring[32]` 控制面失效环（`FLOW_ENTRY / CLIENT_LEASE / STATIC_RULES / FULL_CACHE`）与宿主 `ctrl_plane_thread`，在跑流期间验证在线删流、增流、客户端 `client_gen` 租约切换与静态规则热更新逐帧动作码精确命中且零缓存陈旧误转。
   - **C3 N22 → N45 PUNT 慢路径环路背压与抗洪泛隔离（17B / 17C）**：新增 `punt_ring[32]`（可配 `punt_ring_cap` 与 N45 消费时延 `punt_n45_service_us`），满环时非阻塞尾丢（`fw_punt_ring_drops`）保证 N22 快路径零阻塞；在紧环（4 槽 + 250 µs 慢 N45）与 12 ms D40L 125 µs 洪泛叠加场景下，验证快路径 100% 转发、信用 32/32 与 DL P99 `< 800 µs`。
+
+## V0.9.6 Batch 2 新增回归套件（18/18：事件驱动首包建流、SDIO 容错看门狗、实板抓包校准与 Gate G7 门禁）
+
+- **Batch 1 收口补丁（`17G` 独立有界慢路径 PUNT 缓冲池）**：在 HyperRAM 划分 `SDI1_PUNT_POOL_BASE = 0x401C0000`（32 槽 × 2 KiB = 64 KiB），`sdi1_push_punt` 通过 `dma2_copy_punt`（`U380_DMA2_TAG_PUNT=5`）拷贝完成后立即释放快路径 DL 源槽与 UL owner；`17G` 在 20 ms 混合 USB+SDIO、N45 1 ms/包、`punt_ring_cap ∈ {1, 4, 32}`、`-O2/-Os` 组合下验证快路径零源槽队头阻塞（`dl_slot_wait_us == 0.0`）与 N45 原包逐字节一致。
+- **18/18 V0.9.6 Batch 2 专项守卫（`scripts/n22_sdio_replay.py --mode v096_b2_guard`，`-O2` & `-Os`）**：
+  - **18A 事件驱动首包 PUNT → N45 建流 → 快路径切入闭环**：`FwSdioReplayHost` 支持 `punt_auto_install`，N45 消费 UL 首包 PUNT 后自动提取五元组、执行幂等 `install_flow_entry` 并推送 `ctrl_inv_ring`，覆盖并发首包去重（`n45_flows_dedup`）、双向上下行切快路径逐字节校验、`cap=1` 尾丢重试建流及 `flow_evict` 后再建流全生命周期。
+  - **18B SDIO 丢失 `0x12` 确认看门狗回收与混合控制帧/畸形 RX 容错**：新增 `sdio_drop_cfm_hostids` 故障注入与 `sdio_cfm_watchdog_us` 看门狗信用/hostid 回收（拦截晚到重复 `0x12` 防双倍返还信用）；固件加固 `post_cfm_msg` 防 `0x11`/`0x13` 日志洪泛挤丢 `0x12` 并检查 `body_avail` 边界；验证 `0x11`、`200 B 0x13`、正常数据帧与截断畸形 RX 聚合混排下零 owner 泄漏且后续聚合无损恢复。
+  - **18C 实板 CMD53 抓包校准工具 & Gate G7 ELF 预算门禁**：新增跨平台纯 Python 工具 `tools/sdio_capture_cal.py`（支持实板 RX/TX CMD53 二进制审计、实测时序最小二乘拟合输出 `--sdio-profile-json` 及 ELF32 节区扫描），自动校核 `-O2`/`-Os` 固件 ILM（≤ 64 KiB）、DLM 固定区零重叠与 ≥ 4 KiB 栈裕量。

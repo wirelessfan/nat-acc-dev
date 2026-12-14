@@ -3040,6 +3040,24 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
         assert r_b2["dtd_l3_hex"].get("8020") == expected_snat(ul_good_1, WAN_IP_STR, encode_wan_port(fl_b0["idx"], fl_b0["port_gen"])).hex()
     print("[V0.9.6 18B] SDIO Lost-0x12 Watchdog Credit Recovery, Late Dup Reject & Mixed 0x11/0x13/Malformed RX Isolation (-O2 & -Os) PASS")
 
+    # 18C: Real-Board CMD53 Capture Calibration Tool + Gate G7 ELF ILM/DLM/Stack Budget Gate (-O2 & -Os)
+    tools_dir = str(ROOT / "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from sdio_capture_cal import audit_elf_gate_g7, run_self_test as run_capture_cal_self_test
+
+    cal_res = run_capture_cal_self_test()
+    assert cal_res["rx"]["ok"] and cal_res["tx_dw"]["ok"] and cal_res["tx_d40l"]["ok"], cal_res
+    g7_o2 = audit_elf_gate_g7(elf_o2)
+    g7_os = audit_elf_gate_g7(elf_os)
+    assert g7_o2["gate_g7_ok"], f"18C Gate G7 failed for -O2: {g7_o2}"
+    assert g7_os["gate_g7_ok"], f"18C Gate G7 failed for -Os: {g7_os}"
+    print(
+        f"[V0.9.6 18C] Real-Board CMD53 Capture Calibrator & Gate G7 ELF Budget PASS: "
+        f"-O2 ILM={g7_o2['ilm_span']}B/{g7_o2['ilm_limit']}B ({g7_o2['ilm_util_pct']}%) stack_hdrm={g7_o2['stack_headroom_bytes']}B | "
+        f"-Os ILM={g7_os['ilm_span']}B/{g7_os['ilm_limit']}B ({g7_os['ilm_util_pct']}%) stack_hdrm={g7_os['stack_headroom_bytes']}B"
+    )
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
