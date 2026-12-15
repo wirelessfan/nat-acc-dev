@@ -1382,3 +1382,4 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
 #include "n22_rndis_host.hpp"
 #include "n22_sdio_host.hpp"
 #include "n22_sched_host.hpp"
+#include "n22_cmdq_host.hpp"
