@@ -115,32 +115,87 @@ def _decode_all_dl_l3(res: dict) -> list[tuple[int, bytes]]:
     return out
 
 
-def _assert_q1_overlap(trace_path: Path, label: str) -> tuple[float, float, float]:
-    """Prove from hardware trace that Batch 1 hits B (USB) & C (SDIO) hit egress strictly BEFORE A's RSP_READY."""
-    tr = json.loads(trace_path.read_text(encoding="utf-8"))
-    evs = tr.get("traceEvents", [])
-    cmdq_evs = [e for e in evs if e.get("cat") == "cmdq" and e.get("dur", 0.0) >= 39.0]
-    assert len(cmdq_evs) == 3, f"{label}: expected 3 slow CMDQ_COPY events (2 warm + 1 miss A), got {cmdq_evs}"
-    t_submit_a = cmdq_evs[-1]["ts"]
-    t_rsp_ready_a = t_submit_a + cmdq_evs[-1]["dur"]
-    usb_b1 = [e["ts"] for e in evs if e.get("cat") == "usb_tx" and e.get("ts", 0.0) >= t_submit_a]
-    sdio_b1 = [e["ts"] for e in evs if e.get("cat") == "sdio_tx" and e.get("ts", 0.0) >= t_submit_a]
-    assert len(usb_b1) >= 1 and len(sdio_b1) >= 2, (
-        f"{label}: expected >=1 usb_tx and >=2 sdio_tx in Batch 1, got usb={usb_b1} sdio={sdio_b1}"
+def _assert_q1_exact_timing(
+    res: dict, label: str, *, require_sdio_wire_before_rsp: bool = False
+) -> dict:
+    """Verify exact Q1 timestamps correlated by CMDQ cookie, frame_id, and tx req_id.
+
+    Separates two distinct contracts:
+    1. CPU / interface activity overlap: N22 completion, TX submit, and bus DMA start
+       for both hits B (103, USB) and C (104, SDIO) occur strictly before A's true
+       t_rsp_ready_us, while Miss A (102) is reaped and egressed strictly after t_rsp_ready_us.
+    2. Actual wire egress completion (t_egress_done_us after USB / SDIO CMD53 bus transfer):
+       USB B always completes on the wire before A's t_rsp_ready_us; SDIO C wire completion
+       before t_rsp_ready_us is strictly asserted when require_sdio_wire_before_rsp=True
+       (e.g. 80 us fetch window) and explicitly measured/reported on the 40 us boundary case.
+    """
+    traces = res.get("cmdq_traces") or []
+    assert len(traces) == 3, f"{label}: expected 3 CMDQ traces (2 warm + 1 miss A), got {len(traces)}"
+    tr_a = traces[-1]
+    t_rsp_a = float(tr_a["t_rsp_ready_us"])
+    t_eng_done_a = float(tr_a["t_engine_done_us"])
+    assert t_eng_done_a <= t_rsp_a + 1e-6, (
+        f"{label}: invalid CMDQ timestamps engine_done={t_eng_done_a:.3f} > rsp_ready={t_rsp_a:.3f}"
     )
-    t_usb_b = min(usb_b1)
-    t_sdio_c = min(sdio_b1)
-    t_sdio_a = max(sdio_b1)
-    assert t_usb_b < t_rsp_ready_a, (
-        f"{label}: USB hit B did not overlap A wait (t_usb_b={t_usb_b:.3f} >= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+
+    f_comp = {c["frame_id"]: float(c["t_comp_us"]) for c in res["frame_completions"]}
+    f_sub: dict[int, float] = {}
+    f_bs: dict[int, float] = {}
+    f_done: dict[int, float] = {}
+    for tx in res["tx_completions"]:
+        for fid in tx.get("frame_ids", []):
+            f_sub[fid] = float(tx["t_submit_us"])
+            f_bs[fid] = float(tx["t_bus_start_us"])
+            f_done[fid] = float(tx["t_egress_done_us"])
+
+    for fid in (102, 103, 104):
+        assert fid in f_comp and fid in f_sub and fid in f_bs and fid in f_done, (
+            f"{label}: missing exact telemetry for fid={fid}"
+        )
+        assert f_sub[fid] <= f_bs[fid] + 1e-6 < f_done[fid], (
+            f"{label}: non-monotonic TX timestamps for fid={fid}: "
+            f"sub={f_sub[fid]:.3f}, bs={f_bs[fid]:.3f}, done={f_done[fid]:.3f}"
+        )
+
+    # Contract 1: CPU / interface activity overlap before A's true RSP_READY
+    assert f_comp[103] < t_rsp_a and f_sub[103] < t_rsp_a and f_bs[103] < t_rsp_a, (
+        f"{label}: USB B CPU/bus activity did not precede A RSP_READY "
+        f"(comp={f_comp[103]:.3f}, sub={f_sub[103]:.3f}, bs={f_bs[103]:.3f}, rsp_a={t_rsp_a:.3f})"
     )
-    assert t_sdio_c < t_rsp_ready_a, (
-        f"{label}: SDIO hit C did not overlap A wait (t_sdio_c={t_sdio_c:.3f} >= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+    assert f_comp[104] < t_rsp_a and f_sub[104] < t_rsp_a and f_bs[104] < t_rsp_a, (
+        f"{label}: SDIO C CPU/bus activity did not precede A RSP_READY "
+        f"(comp={f_comp[104]:.3f}, sub={f_sub[104]:.3f}, bs={f_bs[104]:.3f}, rsp_a={t_rsp_a:.3f})"
     )
-    assert t_sdio_a > t_rsp_ready_a, (
-        f"{label}: Miss A egress did not follow RSP_READY (t_sdio_a={t_sdio_a:.3f} <= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+    assert f_comp[102] > t_rsp_a and f_done[102] > t_rsp_a, (
+        f"{label}: Miss A reap/egress did not follow RSP_READY "
+        f"(comp_a={f_comp[102]:.3f}, done_a={f_done[102]:.3f}, rsp_a={t_rsp_a:.3f})"
     )
-    return t_usb_b, t_sdio_c, t_rsp_ready_a
+
+    # Contract 2: Actual wire egress completion before A's true RSP_READY
+    assert f_done[103] < t_rsp_a, (
+        f"{label}: USB B actual wire egress did not precede A RSP_READY "
+        f"(done_b={f_done[103]:.3f} >= rsp_a={t_rsp_a:.3f})"
+    )
+    sdio_wire_before_rsp = f_done[104] < t_rsp_a
+    if require_sdio_wire_before_rsp:
+        assert sdio_wire_before_rsp, (
+            f"{label}: SDIO C actual wire egress did not precede A RSP_READY "
+            f"(done_c={f_done[104]:.3f} >= rsp_a={t_rsp_a:.3f})"
+        )
+
+    return {
+        "cookie_a": tr_a["cookie"],
+        "t_engine_done_a": t_eng_done_a,
+        "t_rsp_ready_a": t_rsp_a,
+        "t_comp_a": f_comp[102],
+        "t_egress_done_a": f_done[102],
+        "t_bus_start_b": f_bs[103],
+        "t_egress_done_b": f_done[103],
+        "t_bus_start_c": f_bs[104],
+        "t_egress_done_c": f_done[104],
+        "sdio_c_wire_before_rsp": sdio_wire_before_rsp,
+        "sdio_c_margin_us": t_rsp_a - f_done[104],
+    }
 
 
 def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -> dict:
@@ -198,7 +253,7 @@ def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, o
         f"T1 ({opt}) expected tick=0 WFI wakeup, got wfi={fw['fw_wfi_count']} timer={fw['fw_timer_irq_count']}"
     )
     assert hw is not None and hw["irq_wakeup_cnt"] >= 1, f"T1 ({opt}) expected DMA1 IRQ wakeup, hw={hw}"
-    t_usb_b, t_sdio_c, t_rsp_a = _assert_q1_overlap(out_dir / f"cmdq_t1_q1_bypass_{opt}_trace.json", f"T1-{opt}")
+    qt = _assert_q1_exact_timing(res, f"T1-40us-{opt}", require_sdio_wire_before_rsp=False)
     expected_l3 = Counter([
         (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, warm_b)),
         (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, warm_c)),
@@ -209,12 +264,110 @@ def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, o
     seen_l3 = Counter(_decode_all_dl_l3(res))
     assert seen_l3 == expected_l3, f"T1 ({opt}) exact-byte L3 mismatch!"
     print(
-        f"[CMDQ Stage1 T1-{opt}] Q1 Mixed USB+SDIO Bypass + tick=0 WFI PASS "
+        f"[CMDQ Stage1 T1-{opt}] Q1 40us Boundary + tick=0 WFI PASS "
         f"(order={comp_order[2:]}, bypass={fw['fw_cmdq_bypass_hits']}, wfi={fw['fw_wfi_count']}, "
-        f"dma1_irq_wake={hw['irq_wakeup_cnt']}, t_usb_b={t_usb_b:.1f}<t_rsp_a={t_rsp_a:.1f}, "
-        f"t_sdio_c={t_sdio_c:.1f}<t_rsp_a={t_rsp_a:.1f})"
+        f"dma1_irq_wake={hw['irq_wakeup_cnt']}, "
+        f"usb_b_wire={qt['t_egress_done_b']:.1f}<rsp_a={qt['t_rsp_ready_a']:.1f}, "
+        f"sdio_c_bus_start={qt['t_bus_start_c']:.1f}<rsp_a, "
+        f"sdio_c_wire={qt['t_egress_done_c']:.1f} [margin={qt['sdio_c_margin_us']:+.1f}us])"
     )
     return res
+
+
+def test_q1_full_wire_overlap_80us(
+    vp_bin: Path, elf: Path, out_dir: Path, opt: str, profile: str = "natacc_cmdq"
+) -> dict:
+    """Independently named 80 us fetch-window boundary: BOTH USB B and SDIO C complete on wire < A RSP_READY."""
+    clients, flows = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=6)
+    f_b_usb, f_c_sdio, f_a_miss = flows[0], flows[1], flows[3]
+    warm_b = _make_dl_tcp(f_b_usb, b"WARM_USB_B" * 8)
+    warm_c = _make_dl_tcp(f_c_sdio, b"WARM_SDIO_C" * 8)
+    pkt_a = _make_dl_tcp(f_a_miss, b"MISS_A_80US_ENTRY" * 8)
+    pkt_b = _make_dl_tcp(f_b_usb, b"HIT_B_USB_80US___" * 8)
+    pkt_c = _make_dl_tcp(f_c_sdio, b"HIT_C_SDIO_80US__" * 8)
+    sc = _base_scenario(
+        clients,
+        flows,
+        dl_batches=[
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1,
+             "l3_hex": [warm_b.hex(), warm_c.hex()]},
+            {"batch_id": 1, "arrival_us": 200.0, "first_frame_id": 102, "now_tick": 2,
+             "l3_hex": [pkt_a.hex(), pkt_b.hex(), pkt_c.hex()]},
+        ],
+    )
+    res = run_vp_sdio(
+        vp_bin, elf, sc, out_dir, f"q1_80us_{profile}_{opt}",
+        irq_mode="irq", tick_us=0.0, sim_us=10000.0,
+        profile=profile, cmdq_copy_delay_us=80.0, cmdq_max_inflight=4,
+    )
+    assert res["abi_ok"] and res["sim_done"] and res["lifecycle_ok"], f"Q1-80us ({profile}/{opt}) failed"
+    qt = _assert_q1_exact_timing(res, f"Q1-80us-{profile}-{opt}", require_sdio_wire_before_rsp=True)
+    expected_l3 = Counter([
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, warm_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, warm_c)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_a_miss, pkt_a)),
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, pkt_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, pkt_c)),
+    ])
+    assert Counter(_decode_all_dl_l3(res)) == expected_l3, f"Q1-80us ({profile}/{opt}) exact-byte L3 mismatch!"
+    print(
+        f"[Q1 80us Full-Wire-{profile}-{opt}] PASS "
+        f"(usb_b_wire={qt['t_egress_done_b']:.1f}<rsp_a={qt['t_rsp_ready_a']:.1f}, "
+        f"sdio_c_wire={qt['t_egress_done_c']:.1f}<rsp_a [margin={qt['sdio_c_margin_us']:+.1f}us], "
+        f"miss_a_comp={qt['t_comp_a']:.1f}>rsp_a)"
+    )
+    return qt
+
+
+def test_mid_drain_ctrl_inv_same_flow_order(
+    vp_bin: Path, elf: Path, out_dir: Path, opt: str, profile: str = "natacc_cmdq"
+) -> None:
+    """Guard against Pass0/Pass1 same-flow SDIO reordering when full_cache_inv hits mid-drain."""
+    inv_times = (130, 136, 142, 150, 160, 170)
+    checked = 0
+    for dmode in (0, 1, 2):
+        for at_us in inv_times:
+            sc = generate_traffic_scenario("T2", [DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], 50.0, n_flows=2, duration_ms=1.0)
+            sc.update(
+                ul_aggregates=[], dl_batches=[], static_rules=[],
+                sdio_init_credits=3, sdio_reserved_credits=2, sdio_cfm_us=1000.0, dma2_mode=dmode,
+            )
+            pkts = []
+            for i, fi in enumerate((0, 0, 0, 0, 0, 0, 1)):
+                pkts.append(_make_dl_tcp(sc["flows"][fi], bytes([40 + i]) * 257).hex())
+            sc["dl_batches"] = [{
+                "batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1, "l3_hex": pkts,
+            }]
+            sc["ctrl_events"] = [{"time_us": at_us, "type": "full_cache_inv"}]
+            res = run_vp_sdio(
+                vp_bin, elf, sc, out_dir, f"mid_inv_order_{profile}_{opt}_m{dmode}_{at_us}",
+                irq_mode="irq", tick_us=0.0, sim_us=30000.0,
+                profile=profile, cmdq_copy_delay_us=100.0,
+            )
+            assert res["abi_ok"] and res["sim_done"] and res["lifecycle_ok"], (
+                f"Mid-drain inv order ({profile}/{opt}/m{dmode}@{at_us}us): lifecycle failed"
+            )
+            sdio_seq = [
+                f.l3_bytes[-1]
+                for tx in res["tx_completions"]
+                if tx["egress_port"] == DP_PORT_WIFI_SDIO
+                for f in decode_sdio_tx_adma_aggregate(bytes.fromhex(tx["wire_hex"])).frames
+            ]
+            usb_seq = [
+                f.l3_bytes[-1]
+                for tx in res["tx_completions"]
+                if tx["egress_port"] == DP_PORT_USB_RNDIS
+                for f in decode_rndis_rx_aggregate(bytes.fromhex(tx["wire_hex"])[: tx["valid_bytes"]]).frames
+            ]
+            assert sdio_seq == [40, 41, 42, 43, 44, 45], (
+                f"Mid-drain inv order ({profile}/{opt}/m{dmode}@{at_us}us): "
+                f"same-flow SDIO reordered! got {sdio_seq}, expected [40..45]"
+            )
+            assert usb_seq == [46], (
+                f"Mid-drain inv order ({profile}/{opt}/m{dmode}@{at_us}us): USB payload mismatch {usb_seq}"
+            )
+            checked += 1
+    print(f"[Mid-Drain Inv Same-Flow Order-{profile}-{opt}] PASS ({checked}/{checked} exact wire-order)")
 
 
 def test_dedup_and_backpressure(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -> dict:
@@ -552,9 +705,11 @@ def main() -> int:
         for opt in opts:
             elf = build_sdio_fw(out_dir, opt=opt)
             test_q1_mixed_bypass_and_tick0_wfi(vp_bin, elf, out_dir, opt)
+            test_q1_full_wire_overlap_80us(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
             test_dedup_and_backpressure(vp_bin, elf, out_dir, opt)
             test_dedup_full_context_pressure(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
             test_mixed_usb_isolation_latency(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
+            test_mid_drain_ctrl_inv_same_flow_order(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
             test_midflight_invalidation(vp_bin, elf, out_dir, opt)
             test_mixed_credit_exhaustion(vp_bin, elf, out_dir, opt)
             summary[opt] = test_ab_parity_t2_t4(vp_bin, elf, out_dir, opt)

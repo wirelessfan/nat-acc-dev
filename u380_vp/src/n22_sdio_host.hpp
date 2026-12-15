@@ -1596,6 +1596,9 @@ public:
 
             const uint32_t tbase = SDI1_TX_AGG_POOL_BASE + (job.tx_slot & SDI1_AGG_OWNER_MASK) * SDI1_AGG_SLOT_BYTES;
             const uint32_t safe_bytes = std::min<uint32_t>(job.bus_bytes, SDI1_AGG_SLOT_BYTES);
+            if (job.tx_comp_idx < tx_completions.size()) {
+                tx_completions[job.tx_comp_idx]["t_bus_start_us"] = sc_core::sc_time_stamp().to_seconds() * 1e6;
+            }
             wait(hyperram.access_dma(true, tbase - HYPERRAM_BASE, safe_bytes, "usb_tx"));
 
             const double dur_us = sc.usb_setup_us + double(job.bus_bytes) / sc.usb_rate_mb_s;
@@ -1605,6 +1608,7 @@ public:
             const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
             if (job.tx_comp_idx < tx_completions.size()) {
                 tx_completions[job.tx_comp_idx]["wire_hex"] = bytes_to_hex(ptr, safe_bytes);
+                tx_completions[job.tx_comp_idx]["t_egress_done_us"] = sc_core::sc_time_stamp().to_seconds() * 1e6;
             }
             release_tx_slot_to_fw(job.tx_slot);
 
@@ -1668,6 +1672,9 @@ public:
             /* Stage 2: HyperRAM read + Half-duplex SDIO CMD53 block transfer */
             const uint32_t tbase = SDI1_TX_AGG_POOL_BASE + (job.tx_slot & SDI1_AGG_OWNER_MASK) * SDI1_AGG_SLOT_BYTES;
             const uint32_t safe_bytes = std::min<uint32_t>(job.bus_bytes, SDI1_AGG_SLOT_BYTES);
+            if (job.tx_comp_idx < tx_completions.size()) {
+                tx_completions[job.tx_comp_idx]["t_bus_start_us"] = sc_core::sc_time_stamp().to_seconds() * 1e6;
+            }
             wait(hyperram.access_dma(true, tbase - HYPERRAM_BASE, safe_bytes, "sdio_tx"));
 
             const uint32_t n_blk = std::max<uint32_t>(1U, job.bus_bytes / 512U);
@@ -1708,6 +1715,7 @@ public:
             if (job.tx_comp_idx < tx_completions.size()) {
                 tx_completions[job.tx_comp_idx]["wire_hex"] = bytes_to_hex(ptr, safe_bytes);
                 tx_completions[job.tx_comp_idx]["hostids"]  = batch_hostids;
+                tx_completions[job.tx_comp_idx]["t_egress_done_us"] = sc_core::sc_time_stamp().to_seconds() * 1e6;
             }
             release_tx_slot_to_fw(job.tx_slot);
 
@@ -2129,6 +2137,7 @@ public:
                     owner_comp_count[{c_oid, c_gen}] += 1U;
                 }
 
+                const double comp_abs_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
                 frame_completions.push_back({
                     {"frame_id",    c_fid},
                     {"owner_id",    c_oid},
@@ -2139,9 +2148,10 @@ public:
                     {"ddr_addr",    c_ddr},
                     {"dma1_kicks",  c_dma1},
                     {"tx_req_id",   c_req},
-                    {"egress_port", c_port}
+                    {"egress_port", c_port},
+                    {"t_comp_us",   comp_abs_us}
                 });
-                last_comp_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
+                last_comp_us = comp_abs_us;
                 ctrl->comp_cons = ctrl->comp_cons + 1U;
                 progress = true;
             }
@@ -2271,19 +2281,24 @@ public:
                 }
                 dl_fwd_frames += info.fwd_frames;
 
+                const double submit_abs_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
                 const size_t tx_comp_idx = tx_completions.size();
                 tx_completions.push_back({
-                    {"req_id",       req_id},
-                    {"tx_slot",      tslot},
-                    {"batch_id",     bid},
-                    {"egress_port",  eport},
-                    {"frame_count",  fcnt},
-                    {"valid_bytes",  vbytes},
-                    {"bus_bytes",    bbytes},
-                    {"adma_descs",   adescs},
-                    {"pad_bytes",    pbytes},
-                    {"first_hostid", fhid},
-                    {"wire_hex",     ""}
+                    {"req_id",           req_id},
+                    {"tx_slot",          tslot},
+                    {"batch_id",         bid},
+                    {"egress_port",      eport},
+                    {"frame_count",      fcnt},
+                    {"valid_bytes",      vbytes},
+                    {"bus_bytes",        bbytes},
+                    {"adma_descs",       adescs},
+                    {"pad_bytes",        pbytes},
+                    {"first_hostid",     fhid},
+                    {"frame_ids",        info.frame_ids},
+                    {"t_submit_us",      submit_abs_us},
+                    {"t_bus_start_us",   0.0},
+                    {"t_egress_done_us", 0.0},
+                    {"wire_hex",         ""}
                 });
 
                 if (eport == DP_PORT_SDIO_WIFI) {
@@ -2321,11 +2336,13 @@ public:
                     const uint32_t safe_bytes = std::min<uint32_t>(bbytes, SDI1_AGG_SLOT_BYTES);
                     const uint32_t tbase = SDI1_TX_AGG_POOL_BASE + (tslot & SDI1_AGG_OWNER_MASK) * SDI1_AGG_SLOT_BYTES;
                     const uint8_t* ptr = hyperram.raw_ptr() + (tbase - HYPERRAM_BASE);
+                    const double abs_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
                     tx_completions[tx_comp_idx]["wire_hex"] = bytes_to_hex(ptr, safe_bytes);
+                    tx_completions[tx_comp_idx]["t_bus_start_us"] = abs_us;
+                    tx_completions[tx_comp_idx]["t_egress_done_us"] = abs_us;
                     release_tx_slot_to_fw(tslot);
 
                     egress_dl_pure_l3_bytes += info.l3_bytes;
-                    const double abs_us = sc_core::sc_time_stamp().to_seconds() * 1e6;
                     if (abs_us > last_egress_us) last_egress_us = abs_us;
                     const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                     for (uint32_t fid : info.frame_ids) {
@@ -2816,6 +2833,23 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"peak_inflight",     cmdq_dma1->metrics().peak_inflight},
             {"peak_rsp_depth",    cmdq_dma1->metrics().peak_rsp_depth}
         } : nlohmann::json(nullptr)},
+        {"cmdq_traces", (cmdq_dma1 != nullptr) ? [&]() {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& t : cmdq_dma1->metrics().traces) {
+                arr.push_back({
+                    {"cookie",            t.cookie},
+                    {"opcode",            t.opcode},
+                    {"priority",          t.priority},
+                    {"status",            t.status},
+                    {"t_publish_us",      t.t_publish_ns / 1000.0},
+                    {"t_accept_us",       t.t_accept_ns / 1000.0},
+                    {"t_engine_start_us", t.t_engine_start_ns / 1000.0},
+                    {"t_engine_done_us",  t.t_engine_done_ns / 1000.0},
+                    {"t_rsp_ready_us",    t.t_rsp_ready_ns / 1000.0}
+                });
+            }
+            return arr;
+        }() : nlohmann::json(nullptr)},
         {"dw_hw", (dw_dma2 != nullptr) ? [&]() {
             uint32_t xfers = 0U, llis = 0U, errs = 0U, aborts = 0U;
             uint64_t bytes = 0U;

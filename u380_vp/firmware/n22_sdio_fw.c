@@ -2843,7 +2843,6 @@ static __attribute__((noinline)) uint32_t drain_dl_miss_ready(
         nat_hot_entry_t entry;
         const nat_hot_entry_t *ep = (const nat_hot_entry_t *)0;
         int entry_ok = 0;
-        int refetched = 0;
 
         set_phase(SDI1_PHASE_NAT);
         if (c->inv_dirty || em->stale) {
@@ -2852,7 +2851,6 @@ static __attribute__((noinline)) uint32_t drain_dl_miss_ready(
             int rerr = dma1_read_entry(c->entry_idx, (uint32_t)(uintptr_t)&entry);
             set_phase(SDI1_PHASE_NAT);
             dma1_kicks++;
-            refetched = 1;
             if (rerr != 0) {
                 ctrl->fw_dma_err_count++;
                 act = SDI1_ACT_DMA_ERR;
@@ -2889,12 +2887,13 @@ static __attribute__((noinline)) uint32_t drain_dl_miss_ready(
             }
         }
 
-        if (pass == 0U && !refetched && act == SDI1_ACT_DL_DMA_HIT) {
+        if (pass == 0U && act == SDI1_ACT_DL_DMA_HIT) {
             const volatile nat_client_entry_t *cl_pre = &clients[client_idx & 0x0FU];
             if ((uint32_t)cl_pre->dst_port == DP_PORT_WIFI_SDIO) {
                 uint32_t usable_pre = sdio_usable_credits(ctrl, pool);
                 if (deferred_sdio != 0U || g_sdio_wait_head != g_sdio_wait_tail ||
                     usable_pre <= sdio_b.fwd_cnt) {
+                    c->dma1_kicks = dma1_kicks;
                     g_dl_ctx_fifo[new_cnt++] = cid;
                     deferred_sdio++;
                     continue;

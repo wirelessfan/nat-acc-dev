@@ -44,13 +44,15 @@ from n22_sdio_cmdq_verify import (  # noqa: E402
     ACT_DL_DMA_HIT,
     ACT_PUNT_CLIENT_GEN,
     ACT_PUNT_ENTRY,
-    _assert_q1_overlap,
+    _assert_q1_exact_timing,
     _base_scenario,
     _decode_all_dl_l3,
     _expected_dl_l3,
     _make_dl_tcp,
     test_dedup_full_context_pressure,
+    test_mid_drain_ctrl_inv_same_flow_order,
     test_mixed_usb_isolation_latency,
+    test_q1_full_wire_overlap_80us,
 )
 
 DP_PORT_DTD = 0
@@ -123,7 +125,7 @@ def test_dw_t1_q1_bypass_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -
     order = [c["frame_id"] for c in b1]
     assert order == [103, 104, 102], f"DW-T1-{opt}: expected bypass order [103, 104, 102], got {order}"
     assert fw["fw_cmdq_bypass_hits"] >= 2, f"DW-T1-{opt}: expected >=2 bypass hits"
-    t_usb_b, t_sdio_c, t_rsp_a = _assert_q1_overlap(out_dir / f"dw_t1_q1_{opt}_trace.json", f"DW-T1-{opt}")
+    qt = _assert_q1_exact_timing(res_dw, f"DW-T1-40us-{opt}", require_sdio_wire_before_rsp=False)
     expected_l3 = Counter([
         (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, warm_b)),
         (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, warm_c)),
@@ -139,7 +141,9 @@ def test_dw_t1_q1_bypass_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -
         f"[DW Stage2 T1-{opt}] Q1 Mixed USB+SDIO Bypass + tick=0 WFI PASS "
         f"(order={order}, dw_xfers={dw_hw['xfers_done']}, dw_llis={dw_hw['lli_fetched']}, "
         f"dw_bytes={dw_hw['bytes_moved']}, wfi={fw['fw_wfi_count']}, "
-        f"t_usb_b={t_usb_b:.1f}<t_rsp_a={t_rsp_a:.1f}, t_sdio_c={t_sdio_c:.1f}<t_rsp_a={t_rsp_a:.1f})",
+        f"usb_b_wire={qt['t_egress_done_b']:.1f}<rsp_a={qt['t_rsp_ready_a']:.1f}, "
+        f"sdio_c_bus_start={qt['t_bus_start_c']:.1f}<rsp_a, "
+        f"sdio_c_wire={qt['t_egress_done_c']:.1f} [margin={qt['sdio_c_margin_us']:+.1f}us])",
         flush=True,
     )
 
@@ -419,10 +423,12 @@ def main() -> int:
         for opt in opts:
             elf = build_sdio_fw(out_dir, opt=opt)
             test_dw_t1_q1_bypass_wfi(vp_bin, elf, out_dir, opt)
+            test_q1_full_wire_overlap_80us(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_dw_t2_modes_and_unaligned_parity(vp_bin, elf, out_dir, opt)
             test_dw_t3_error_isolation(vp_bin, elf, out_dir, opt)
             test_dedup_full_context_pressure(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_mixed_usb_isolation_latency(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
+            test_mid_drain_ctrl_inv_same_flow_order(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_dw_t4_credit_staging_and_inv(vp_bin, elf, out_dir, opt)
             test_dw_t5_three_way_parity_and_perf(vp_bin, elf, out_dir, opt)
 
