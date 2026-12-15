@@ -15,6 +15,7 @@ Verifies on the REAL RV32EMAC SDIO product firmware (both -O2 and -Os) under --p
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import ipaddress
 import sys
 import tempfile
@@ -43,8 +44,13 @@ from n22_sdio_cmdq_verify import (  # noqa: E402
     ACT_DL_DMA_HIT,
     ACT_PUNT_CLIENT_GEN,
     ACT_PUNT_ENTRY,
+    _assert_q1_overlap,
     _base_scenario,
+    _decode_all_dl_l3,
+    _expected_dl_l3,
     _make_dl_tcp,
+    test_dedup_full_context_pressure,
+    test_mixed_usb_isolation_latency,
 )
 
 DP_PORT_DTD = 0
@@ -95,7 +101,7 @@ def test_dw_t1_q1_bypass_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -
     res_dw = run_vp_sdio(
         vp_bin, elf, sc, out_dir, f"dw_t1_q1_{opt}",
         irq_mode="irq", tick_us=0.0, sim_us=10000.0,
-        profile="natacc_cmdq_dw", cmdq_copy_delay_us=20.0,
+        profile="natacc_cmdq_dw", cmdq_copy_delay_us=40.0,
     )
     res_ref = run_vp_sdio(
         vp_bin, elf, sc, out_dir, f"dw_t1_q1_ref_{opt}",
@@ -117,14 +123,23 @@ def test_dw_t1_q1_bypass_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -
     order = [c["frame_id"] for c in b1]
     assert order == [103, 104, 102], f"DW-T1-{opt}: expected bypass order [103, 104, 102], got {order}"
     assert fw["fw_cmdq_bypass_hits"] >= 2, f"DW-T1-{opt}: expected >=2 bypass hits"
-    assert _egress_signature(res_dw)["tx_bytes"] == _egress_signature(res_ref)["tx_bytes"] or (
-        len(res_dw["frame_completions"]) == len(res_ref["frame_completions"])
-    ), f"DW-T1-{opt}: frame count mismatch vs ref"
+    t_usb_b, t_sdio_c, t_rsp_a = _assert_q1_overlap(out_dir / f"dw_t1_q1_{opt}_trace.json", f"DW-T1-{opt}")
+    expected_l3 = Counter([
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, warm_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, warm_c)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_a_miss, pkt_a)),
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, pkt_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, pkt_c)),
+    ])
+    seen_dw = Counter(_decode_all_dl_l3(res_dw))
+    seen_ref = Counter(_decode_all_dl_l3(res_ref))
+    assert seen_dw == expected_l3 and seen_dw == seen_ref, f"DW-T1-{opt}: exact-byte L3 mismatch vs expected/ref!"
 
     print(
         f"[DW Stage2 T1-{opt}] Q1 Mixed USB+SDIO Bypass + tick=0 WFI PASS "
         f"(order={order}, dw_xfers={dw_hw['xfers_done']}, dw_llis={dw_hw['lli_fetched']}, "
-        f"dw_bytes={dw_hw['bytes_moved']}, wfi={fw['fw_wfi_count']})",
+        f"dw_bytes={dw_hw['bytes_moved']}, wfi={fw['fw_wfi_count']}, "
+        f"t_usb_b={t_usb_b:.1f}<t_rsp_a={t_rsp_a:.1f}, t_sdio_c={t_sdio_c:.1f}<t_rsp_a={t_rsp_a:.1f})",
         flush=True,
     )
 
@@ -207,13 +222,22 @@ def test_dw_t3_error_isolation(vp_bin: Path, elf: Path, out_dir: Path, opt: str)
     """DW-T3: Hardware channel-level AXI error isolation (inject_dma2_err_nth) across SYNC/ASYNC/HW_SG."""
     clients, flows = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=6)
     # Warm up cache first, then send mixed USB + SDIO frames with error injected on a specific DMA2 op
-    warm = [_make_dl_tcp(flows[0], b"W_USB" * 16).hex(), _make_dl_tcp(flows[1], b"W_SDIO" * 16).hex()]
-    b1 = [
-        _make_dl_tcp(flows[0], b"USB_GOOD_0" * 12).hex(),
-        _make_dl_tcp(flows[1], b"SDIO_ERR_1" * 12).hex(),
-        _make_dl_tcp(flows[0], b"USB_GOOD_2" * 12).hex(),
-        _make_dl_tcp(flows[1], b"SDIO_REC_3" * 12).hex(),
+    warm_raw = [_make_dl_tcp(flows[0], b"W_USB" * 16), _make_dl_tcp(flows[1], b"W_SDIO" * 16)]
+    b1_raw = [
+        _make_dl_tcp(flows[0], b"USB_GOOD_0" * 12),
+        _make_dl_tcp(flows[1], b"SDIO_ERR_1" * 12),
+        _make_dl_tcp(flows[0], b"USB_GOOD_2" * 12),
+        _make_dl_tcp(flows[1], b"SDIO_REC_3" * 12),
     ]
+    warm = [p.hex() for p in warm_raw]
+    b1 = [p.hex() for p in b1_raw]
+    expected_pool = Counter([
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(flows[0], warm_raw[0])),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(flows[1], warm_raw[1])),
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(flows[0], warm_raw[0])),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(flows[1], warm_raw[1])),
+        *[(flows[idx % 2]["dst_port"], _expected_dl_l3(flows[idx % 2], p)) for idx, p in enumerate(b1_raw)],
+    ])
 
     for dmode, mname, err_nth in ((0, "SYNC", 7), (1, "ASYNC", 7), (2, "HW_SG", 6)):
         sc = _base_scenario(
@@ -237,6 +261,18 @@ def test_dw_t3_error_isolation(vp_bin: Path, elf: Path, out_dir: Path, opt: str)
         assert fw["fw_dw_errs"] >= 1, f"DW-T3-{mname}-{opt}: expected fw_dw_errs >= 1"
         assert fw["fw_dma_err_count"] >= 1, f"DW-T3-{mname}-{opt}: expected fw_dma_err_count >= 1"
 
+        # Every non-aborted egress frame MUST decode cleanly and belong to the independent expected_dnat multiset
+        seen_l3 = Counter(_decode_all_dl_l3(res))
+        unexpected = seen_l3 - expected_pool
+        assert not unexpected, f"DW-T3-{mname}-{opt}: corrupted/unexpected egress frames emitted: {len(unexpected)}"
+        rec_txs = [tx for tx in res["tx_completions"] if tx.get("batch_id") == 2]
+        rec_l3 = Counter(_decode_all_dl_l3({"tx_completions": rec_txs}))
+        expected_rec = Counter([
+            (DP_PORT_USB_RNDIS, _expected_dl_l3(flows[0], warm_raw[0])),
+            (DP_PORT_WIFI_SDIO, _expected_dl_l3(flows[1], warm_raw[1])),
+        ])
+        assert rec_l3 == expected_rec, f"DW-T3-{mname}-{opt}: recovery batch 2 exact-byte mismatch!"
+
         # Recovery batch 2 (fids 206, 207) MUST complete cleanly with cache/dma hit!
         rec = {c["frame_id"]: c["action_code"] for c in res["frame_completions"] if c["frame_id"] in (206, 207)}
         assert rec.get(206) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT) and rec.get(207) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT), (
@@ -244,7 +280,7 @@ def test_dw_t3_error_isolation(vp_bin: Path, elf: Path, out_dir: Path, opt: str)
         )
         print(
             f"[DW Stage2 T3-{mname}-{opt}] AXI Error Isolation & Recovery PASS "
-            f"(dw_err={dw_hw['err_cnt']}, fw_dma_err={fw['fw_dma_err_count']}, rec={rec})",
+            f"(dw_err={dw_hw['err_cnt']}, fw_dma_err={fw['fw_dma_err_count']}, exact_egress={sum(seen_l3.values())}, rec={rec})",
             flush=True,
         )
 
@@ -385,6 +421,8 @@ def main() -> int:
             test_dw_t1_q1_bypass_wfi(vp_bin, elf, out_dir, opt)
             test_dw_t2_modes_and_unaligned_parity(vp_bin, elf, out_dir, opt)
             test_dw_t3_error_isolation(vp_bin, elf, out_dir, opt)
+            test_dedup_full_context_pressure(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
+            test_mixed_usb_isolation_latency(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_dw_t4_credit_staging_and_inv(vp_bin, elf, out_dir, opt)
             test_dw_t5_three_way_parity_and_perf(vp_bin, elf, out_dir, opt)
 

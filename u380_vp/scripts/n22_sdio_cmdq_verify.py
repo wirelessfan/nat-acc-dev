@@ -17,6 +17,7 @@ Verifies on the REAL RV32EMAC SDIO product firmware (both -O2 and -Os) under --p
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import ipaddress
 import json
 from pathlib import Path
@@ -38,9 +39,12 @@ from n22_sdio_replay import (  # noqa: E402
     build_sdio_fw,
     generate_traffic_scenario,
     encode_wan_port,
+    expected_dnat,
     run_vp_sdio,
     tcp_packet,
 )
+from rndis_models import decode_rndis_rx_aggregate  # noqa: E402
+from sdio_models import decode_sdio_tx_adma_aggregate  # noqa: E402
 
 ACT_DL_DMA_HIT = 6
 ACT_DL_CACHE_HIT = 7
@@ -86,6 +90,59 @@ def _make_dl_tcp(flow: dict, payload: bytes) -> bytes:
     return tcp_packet(rem_ip, flow["remote_port"], WAN_IP_STR, wan_port, payload, ttl=64, flags=0x10)
 
 
+def _expected_dl_l3(flow: dict, raw_l3: bytes) -> bytes:
+    return expected_dnat(raw_l3, str(ipaddress.IPv4Address(flow["lan_ip"])), flow["lan_port"])
+
+
+def _decode_all_dl_l3(res: dict) -> list[tuple[int, bytes]]:
+    """Decode all non-aborted USB RNDIS & SDIO ADMA wire completions into (port, l3_bytes) pairs."""
+    out: list[tuple[int, bytes]] = []
+    for tx in res.get("tx_completions", []):
+        port = tx.get("egress_port", 0)
+        if port & 0x80:
+            continue
+        raw = bytes.fromhex(tx["wire_hex"])
+        if port == DP_PORT_USB_RNDIS:
+            dec = decode_rndis_rx_aggregate(raw[: tx["valid_bytes"]])
+            assert dec.error_offset is None, f"RNDIS decode error at {dec.error_offset} (req={tx.get('req_id')})"
+            for f in dec.frames:
+                out.append((port, f.l3_bytes))
+        elif port == DP_PORT_WIFI_SDIO:
+            dec = decode_sdio_tx_adma_aggregate(raw)
+            assert dec.error_offset is None, f"SDIO decode error at {dec.error_offset} (req={tx.get('req_id')})"
+            for f in dec.frames:
+                out.append((port, f.l3_bytes))
+    return out
+
+
+def _assert_q1_overlap(trace_path: Path, label: str) -> tuple[float, float, float]:
+    """Prove from hardware trace that Batch 1 hits B (USB) & C (SDIO) hit egress strictly BEFORE A's RSP_READY."""
+    tr = json.loads(trace_path.read_text(encoding="utf-8"))
+    evs = tr.get("traceEvents", [])
+    cmdq_evs = [e for e in evs if e.get("cat") == "cmdq" and e.get("dur", 0.0) >= 39.0]
+    assert len(cmdq_evs) == 3, f"{label}: expected 3 slow CMDQ_COPY events (2 warm + 1 miss A), got {cmdq_evs}"
+    t_submit_a = cmdq_evs[-1]["ts"]
+    t_rsp_ready_a = t_submit_a + cmdq_evs[-1]["dur"]
+    usb_b1 = [e["ts"] for e in evs if e.get("cat") == "usb_tx" and e.get("ts", 0.0) >= t_submit_a]
+    sdio_b1 = [e["ts"] for e in evs if e.get("cat") == "sdio_tx" and e.get("ts", 0.0) >= t_submit_a]
+    assert len(usb_b1) >= 1 and len(sdio_b1) >= 2, (
+        f"{label}: expected >=1 usb_tx and >=2 sdio_tx in Batch 1, got usb={usb_b1} sdio={sdio_b1}"
+    )
+    t_usb_b = min(usb_b1)
+    t_sdio_c = min(sdio_b1)
+    t_sdio_a = max(sdio_b1)
+    assert t_usb_b < t_rsp_ready_a, (
+        f"{label}: USB hit B did not overlap A wait (t_usb_b={t_usb_b:.3f} >= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+    )
+    assert t_sdio_c < t_rsp_ready_a, (
+        f"{label}: SDIO hit C did not overlap A wait (t_sdio_c={t_sdio_c:.3f} >= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+    )
+    assert t_sdio_a > t_rsp_ready_a, (
+        f"{label}: Miss A egress did not follow RSP_READY (t_sdio_a={t_sdio_a:.3f} <= t_rsp_ready_a={t_rsp_ready_a:.3f})"
+    )
+    return t_usb_b, t_sdio_c, t_rsp_ready_a
+
+
 def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -> dict:
     """Test 1: Mixed USB+SDIO Q1 non-blocking bypass + tick=0 WFI IRQ_ARM wakeup."""
     # Client 0: USB RNDIS, Client 1: SDIO Wi-Fi
@@ -118,7 +175,7 @@ def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, o
     res = run_vp_sdio(
         vp_bin, elf, sc, out_dir, f"cmdq_t1_q1_bypass_{opt}",
         irq_mode="irq", tick_us=0.0, sim_us=10000.0,
-        profile="natacc_cmdq", cmdq_copy_delay_us=20.0, cmdq_max_inflight=4,
+        profile="natacc_cmdq", cmdq_copy_delay_us=40.0, cmdq_max_inflight=4,
     )
     fw = res["fw_counters"]
     hw = res["cmdq_hw"]
@@ -141,10 +198,21 @@ def test_q1_mixed_bypass_and_tick0_wfi(vp_bin: Path, elf: Path, out_dir: Path, o
         f"T1 ({opt}) expected tick=0 WFI wakeup, got wfi={fw['fw_wfi_count']} timer={fw['fw_timer_irq_count']}"
     )
     assert hw is not None and hw["irq_wakeup_cnt"] >= 1, f"T1 ({opt}) expected DMA1 IRQ wakeup, hw={hw}"
+    t_usb_b, t_sdio_c, t_rsp_a = _assert_q1_overlap(out_dir / f"cmdq_t1_q1_bypass_{opt}_trace.json", f"T1-{opt}")
+    expected_l3 = Counter([
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, warm_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, warm_c)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_a_miss, pkt_a)),
+        (DP_PORT_USB_RNDIS, _expected_dl_l3(f_b_usb, pkt_b)),
+        (DP_PORT_WIFI_SDIO, _expected_dl_l3(f_c_sdio, pkt_c)),
+    ])
+    seen_l3 = Counter(_decode_all_dl_l3(res))
+    assert seen_l3 == expected_l3, f"T1 ({opt}) exact-byte L3 mismatch!"
     print(
         f"[CMDQ Stage1 T1-{opt}] Q1 Mixed USB+SDIO Bypass + tick=0 WFI PASS "
         f"(order={comp_order[2:]}, bypass={fw['fw_cmdq_bypass_hits']}, wfi={fw['fw_wfi_count']}, "
-        f"dma1_irq_wake={hw['irq_wakeup_cnt']})"
+        f"dma1_irq_wake={hw['irq_wakeup_cnt']}, t_usb_b={t_usb_b:.1f}<t_rsp_a={t_rsp_a:.1f}, "
+        f"t_sdio_c={t_sdio_c:.1f}<t_rsp_a={t_rsp_a:.1f})"
     )
     return res
 
@@ -186,11 +254,112 @@ def test_dedup_and_backpressure(vp_bin: Path, elf: Path, out_dir: Path, opt: str
         positions = [pos[fid] for fid in fids]
         assert positions == sorted(positions), f"T2 ({opt}) flow {fi} out-of-order! fids={fids} pos={positions}"
 
+    expected_l3 = Counter((flows[fi]["dst_port"], _expected_dl_l3(flows[fi], l3_list[k])) for k, fi in enumerate(seq_flows))
+    assert Counter(_decode_all_dl_l3(res)) == expected_l3, f"T2 ({opt}) exact-byte L3 mismatch!"
+
     print(
         f"[CMDQ Stage1 T2-{opt}] Same-Entry Dedup & >16-Ctx Backpressure PASS "
         f"(submitted={fw['fw_cmdq_submitted']}, dedup={fw['fw_cmdq_dedup_hits']}, peak_ctx={fw['fw_cmdq_peak_ctx']})"
     )
     return res
+
+
+def test_dedup_full_context_pressure(
+    vp_bin: Path, elf: Path, out_dir: Path, opt: str, profile: str = "natacc_cmdq"
+) -> None:
+    """P0-1 Guard: 16 same-flow dedup misses + 4 new-flow frames across SYNC/ASYNC/HW_SG with exact-byte RNDIS decode
+    and live nested-drain stack watermark check."""
+    for dmode, mname in ((0, "SYNC"), (1, "ASYNC"), (2, "HW_SG")):
+        sc = generate_traffic_scenario("T2", [DP_PORT_USB_RNDIS], 50, n_flows=20, duration_ms=1)
+        sc.update(ul_aggregates=[], dl_batches=[], static_rules=[], dma2_mode=dmode)
+        pkts: list[str] = []
+        expected: list[tuple[int, bytes]] = []
+        for i in range(20):
+            fl = sc["flows"][0 if i < 16 else (i - 15)]
+            pkt = _make_dl_tcp(fl, bytes([i + 30]) * 257)
+            pkts.append(pkt.hex())
+            expected.append((DP_PORT_USB_RNDIS, _expected_dl_l3(fl, pkt)))
+        sc["dl_batches"] = [
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1, "l3_hex": pkts[:12]},
+            {"batch_id": 1, "arrival_us": 100.0, "first_frame_id": 112, "now_tick": 1, "l3_hex": pkts[12:]},
+        ]
+        res = run_vp_sdio(
+            vp_bin, elf, sc, out_dir, f"pressure_dedup_{profile}_{opt}_{mname}",
+            irq_mode="irq", tick_us=0.0, sim_us=60000.0,
+            profile=profile, cmdq_copy_delay_us=1000.0, cmdq_max_inflight=4,
+        )
+        fw = res["fw_counters"]
+        assert res["sim_done"] and res["lifecycle_ok"], f"DedupPressure-{profile}-{opt}-{mname}: lifecycle failed"
+        assert res["dl_fwd_frames"] == 20 and res["dl_frames_done"] == 20, (
+            f"DedupPressure-{profile}-{opt}-{mname}: fwd={res['dl_fwd_frames']} done={res['dl_frames_done']}"
+        )
+        assert fw["fw_cmdq_peak_ctx"] == 16 and fw["fw_cmdq_dedup_hits"] == 15, fw
+        assert fw["fw_dma_err_count"] == 0 and fw["fw_cmdq_errs"] == 0, fw
+        bad_acts = [c for c in res["frame_completions"] if c["action_code"] not in (ACT_DL_DMA_HIT, ACT_DL_CACHE_HIT)]
+        assert not bad_acts, f"DedupPressure-{profile}-{opt}-{mname}: unexpected non-hit actions: {bad_acts}"
+        seen = _decode_all_dl_l3(res)
+        assert Counter(seen) == Counter(expected), (
+            f"DedupPressure-{profile}-{opt}-{mname}: exact-byte mismatch! "
+            f"corrupt={sum((Counter(seen) - Counter(expected)).values())} "
+            f"missing={sum((Counter(expected) - Counter(seen)).values())}"
+        )
+
+    # Live runtime stack watermark check on nested drain path (tick_us=1000 enables housekeeping scan)
+    res_wm = run_vp_sdio(
+        vp_bin, elf, sc, out_dir, f"pressure_dedup_wm_{profile}_{opt}",
+        irq_mode="irq", tick_us=1000.0, sim_us=60000.0,
+        profile=profile, cmdq_copy_delay_us=1000.0, cmdq_max_inflight=4,
+    )
+    wm_used = res_wm["fw_counters"]["fw_sched_stack_used_bytes"]
+    wm_free = res_wm["fw_counters"]["fw_sched_stack_free_bytes"]
+    assert res_wm["lifecycle_ok"] and res_wm["dl_fwd_frames"] == 20, "Nested-drain watermark run failed"
+    assert 0 < wm_used <= 4096 and wm_free >= 4096, (
+        f"Nested-drain stack watermark out of bounds ({profile}-{opt}): used={wm_used}B free={wm_free}B"
+    )
+    print(
+        f"[{profile} {opt}] 16-Ctx Dedup-Full Exact-Byte Pressure (SYNC/ASYNC/HW_SG) PASS "
+        f"(20/20 exact, peak_ctx=16, nested_stack_used={wm_used}B, free={wm_free}B)",
+        flush=True,
+    )
+
+
+def test_mixed_usb_isolation_latency(
+    vp_bin: Path, elf: Path, out_dir: Path, opt: str, profile: str = "natacc_cmdq"
+) -> None:
+    """P1-1 Guard: Original mixed 4-SDIO + 1-USB credit-exhaustion vector MUST keep dl_usb_e2e_p99_us < 100 us
+    across SYNC/ASYNC/HW_SG with 0 slot_wait and exact-byte parity."""
+    p99s: list[float] = []
+    for dmode, mname in ((0, "SYNC"), (1, "ASYNC"), (2, "HW_SG")):
+        sc = generate_traffic_scenario("T2", [DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], 50, n_flows=2, duration_ms=1)
+        sc.update(
+            ul_aggregates=[], dl_batches=[], static_rules=[],
+            sdio_init_credits=3, sdio_reserved_credits=2, sdio_cfm_us=1000.0, dma2_mode=dmode,
+        )
+        pkts: list[str] = []
+        expected: list[tuple[int, bytes]] = []
+        for i, fi in enumerate((0, 0, 0, 0, 1)):
+            fl = sc["flows"][fi]
+            pkt = _make_dl_tcp(fl, bytes([i]) * 257)
+            pkts.append(pkt.hex())
+            expected.append((fl["dst_port"], _expected_dl_l3(fl, pkt)))
+        sc["dl_batches"] = [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 1000, "now_tick": 1, "l3_hex": pkts}]
+        res = run_vp_sdio(
+            vp_bin, elf, sc, out_dir, f"mixed_usb_{profile}_{opt}_{mname}",
+            irq_mode="irq", tick_us=1000.0, sim_us=20000.0, profile=profile,
+        )
+        usb_p99 = res["dl_usb_e2e_p99_us"]
+        p99s.append(usb_p99)
+        assert res["sim_done"] and res["lifecycle_ok"] and res["dl_fwd_frames"] == 5, (
+            f"MixedUSB-{profile}-{opt}-{mname}: lifecycle/fwd failed"
+        )
+        assert res["dl_slot_wait_us"] == 0.0, f"MixedUSB-{profile}-{opt}-{mname}: slot_wait={res['dl_slot_wait_us']}"
+        assert Counter(_decode_all_dl_l3(res)) == Counter(expected), f"MixedUSB-{profile}-{opt}-{mname}: byte mismatch"
+        assert usb_p99 < 100.0, f"MixedUSB-{profile}-{opt}-{mname}: usb_p99={usb_p99:.2f} us >= 100 us gate!"
+    print(
+        f"[{profile} {opt}] Mixed 4-SDIO+1-USB Isolation Latency PASS "
+        f"(usb_p99 SYNC/ASYNC/HW_SG = {p99s[0]:.2f} / {p99s[1]:.2f} / {p99s[2]:.2f} us < 100 us)",
+        flush=True,
+    )
 
 
 def test_midflight_invalidation(vp_bin: Path, elf: Path, out_dir: Path, opt: str) -> None:
@@ -384,6 +553,8 @@ def main() -> int:
             elf = build_sdio_fw(out_dir, opt=opt)
             test_q1_mixed_bypass_and_tick0_wfi(vp_bin, elf, out_dir, opt)
             test_dedup_and_backpressure(vp_bin, elf, out_dir, opt)
+            test_dedup_full_context_pressure(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
+            test_mixed_usb_isolation_latency(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
             test_midflight_invalidation(vp_bin, elf, out_dir, opt)
             test_mixed_credit_exhaustion(vp_bin, elf, out_dir, opt)
             summary[opt] = test_ab_parity_t2_t4(vp_bin, elf, out_dir, opt)
