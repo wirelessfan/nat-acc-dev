@@ -59,6 +59,7 @@ extern "C" {
 #define U380_DMA2_TAG_UL            4U
 #define U380_DMA2_TAG_PUNT          5U /* Slow-path PUNT pool copy */
 #define U380_DMA2_TAG_PF_BASE       8U /* 8..15: DL header prefetch slots */
+#define U380_DMA2_TAG_SDIO_STAGE_BASE 16U /* 16..23: per-slot SDIO WAIT staging tags */
 
 /* ---- 16-Byte Hardware Scatter-Gather Descriptor ---- */
 typedef struct u380_dma2_sg_desc {

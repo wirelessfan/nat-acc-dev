@@ -2360,6 +2360,8 @@ public:
             if (ul_all_done && dl_all_done && bus_all_done && ctrl_all_done &&
                 all_punt_slots_free &&
                 pending_dl_tx_info.empty() &&
+                (uint32_t(ctrl->fw_sdio_wait_depth) == 0U) &&
+                (uint32_t(ctrl->fw_sdio_wait_copying) == 0U) &&
                 ctrl->comp_cons == ctrl->comp_prod &&
                 ctrl->owner_rel_cons == ctrl->owner_rel_prod &&
                 ctrl->tx_comp_cons == ctrl->tx_comp_prod &&
@@ -2547,6 +2549,10 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         !host.punt_err &&
         host.inflight_hostids.empty() &&
         host.pending_dl_tx_info.empty() &&
+        ul_count_ok &&
+        dl_count_ok &&
+        (uint32_t(ctrl->fw_sdio_wait_depth) == 0U) &&
+        (uint32_t(ctrl->fw_sdio_wait_copying) == 0U) &&
         (host.ctrl_events_applied == sc.ctrl_events.size()) &&
         (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod) &&
         (ctrl->punt_cons == ctrl->punt_prod) &&

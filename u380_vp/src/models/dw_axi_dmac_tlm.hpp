@@ -157,7 +157,7 @@ private:
                 case U380_DW_REG_CHSUSP_L:    return dmac_chsusp_;
                 case U380_DW_REG_CHABORT_L:   return dmac_chabort_;
                 case U380_DW_REG_INTSTATUS:   return compute_dmac_intstatus();
-                case U380_DW_REG_RESET:       return 0U; /* self-cleared */
+                case U380_DW_REG_RESET:       return reset_pending_ ? 1U : 0U;
                 default:                      return 0U;
             }
         }
@@ -194,19 +194,26 @@ private:
                     irq_changed_.notify(sc_core::SC_ZERO_TIME);
                     break;
                 case U380_DW_REG_CHEN_L: {
+                    if (reset_pending_) break;
                     /* Write-enable bits live at [15:8] for <=8-channel map */
                     const uint32_t we_mask = (val >> U380_DW_CHEN_WE_SHIFT_8CH) & ((1U << NUM_CHANS) - 1U);
                     for (uint32_t i = 0U; i < NUM_CHANS; ++i) {
                         if (!(we_mask & (1U << i))) continue;
                         const bool en = (val & (1U << i)) != 0U;
                         if (en) {
-                            if ((dmac_cfg_ & U380_DW_CFG_DMAC_EN) && !(dmac_chen_ & (1U << i))) {
+                            if ((dmac_cfg_ & U380_DW_CFG_DMAC_EN) && !(dmac_chen_ & (1U << i)) && !ch_active_[i]) {
+                                ch_disable_req_[i] = false;
+                                ch_abort_req_[i]   = false;
                                 dmac_chen_ |= (1U << i);
                                 ch_start_ev_[i].notify(delay);
                             }
                         } else {
-                            /* Software disabling channel; worker will quiesce if active */
-                            if (!(dmac_chabort_ & (1U << i))) {
+                            /* Request channel disable: keep CHEN=1 until physical bus quiesce! */
+                            if (ch_active_[i]) {
+                                ch_disable_req_[i] = true;
+                            } else {
+                                ch_start_ev_[i].cancel();
+                                ch_disable_req_[i] = false;
                                 dmac_chen_ &= ~(1U << i);
                             }
                         }
@@ -238,7 +245,24 @@ private:
                 }
                 case U380_DW_REG_RESET:
                     if (val & 1U) {
-                        reset_state();
+                        ++reset_gen_;
+                        bool any_active = false;
+                        for (uint32_t i = 0U; i < NUM_CHANS; ++i) {
+                            ch_start_ev_[i].cancel();
+                            if (ch_active_[i]) {
+                                any_active = true;
+                                ch_disable_req_[i] = true;
+                            } else {
+                                dmac_chen_ &= ~(1U << i);
+                            }
+                        }
+                        if (any_active) {
+                            /* Keep RESET=1 and active CHEN bits asserted until physical quiesce */
+                            reset_pending_ = true;
+                        } else {
+                            reset_pending_ = false;
+                            reset_state();
+                        }
                         irq_changed_.notify(sc_core::SC_ZERO_TIME);
                     }
                     break;
@@ -281,8 +305,12 @@ private:
         }
     }
 
+    bool chan_stop_requested(uint32_t ch, uint32_t start_reset_gen) const {
+        return ch_abort_req_[ch] || ch_disable_req_[ch] || reset_pending_ || (reset_gen_ != start_reset_gen);
+    }
+
     /* Execute a single block transfer; returns 0 on OK, or DW IRQ error bit / CH_ABORTED */
-    uint32_t run_block(uint32_t ch, uint32_t sar, uint32_t dar, uint32_t block_ts,
+    uint32_t run_block(uint32_t ch, uint32_t start_reset_gen, uint32_t sar, uint32_t dar, uint32_t block_ts,
                        uint32_t ctl_l, std::vector<uint8_t>& buf, uint64_t& bytes_out) {
         const uint32_t src_w_enc = (ctl_l >> U380_DW_CTL_L_SRC_WIDTH_POS) & 0x7U;
         const bool src_noinc = (((ctl_l >> U380_DW_CTL_L_SRC_INC_POS) & 0x1U) == U380_DW_INC_NOCHANGE);
@@ -292,7 +320,7 @@ private:
         uint32_t off = 0U;
 
         while (off < total_len) {
-            if (ch_abort_req_[ch]) {
+            if (chan_stop_requested(ch, start_reset_gen)) {
                 return U380_DW_IRQ_CH_ABORTED;
             }
             const uint32_t cur = std::min(burst_chunk_bytes_, total_len - off);
@@ -312,7 +340,7 @@ private:
             }
             wait(rd_d);
 
-            if (ch_abort_req_[ch]) {
+            if (chan_stop_requested(ch, start_reset_gen)) {
                 return U380_DW_IRQ_CH_ABORTED;
             }
 
@@ -329,6 +357,10 @@ private:
             }
             wait(wr_d);
 
+            if (reset_pending_ || reset_gen_ != start_reset_gen) {
+                return U380_DW_IRQ_CH_ABORTED;
+            }
+
             off += cur;
             bytes_out += cur;
             ch_[ch].sar_l = src_noinc ? sar : (sar + off);
@@ -341,8 +373,9 @@ private:
         std::vector<uint8_t> buf(burst_chunk_bytes_);
         while (true) {
             wait(ch_start_ev_[ch]);
-            if (!(dmac_chen_ & (1U << ch))) continue;
+            if (reset_pending_ || !(dmac_chen_ & (1U << ch))) continue;
 
+            const uint32_t start_reset_gen = reset_gen_;
             ch_active_[ch] = true;
             const double t_start_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
             uint64_t xfer_bytes = 0U;
@@ -354,16 +387,17 @@ private:
             const bool is_lli = (src_mblk == U380_DW_MBLK_LLI) || (dst_mblk == U380_DW_MBLK_LLI);
 
             if (!is_lli) {
-                err_bit = run_block(ch, ch_[ch].sar_l, ch_[ch].dar_l,
+                err_bit = run_block(ch, start_reset_gen, ch_[ch].sar_l, ch_[ch].dar_l,
                                     ch_[ch].block_ts, ch_[ch].ctl_l, buf, xfer_bytes);
-                if (err_bit == 0U) {
+                if (err_bit == 0U && !chan_stop_requested(ch, start_reset_gen)) {
                     ch_[ch].intstatus |= (U380_DW_IRQ_BLOCK_TRF | U380_DW_IRQ_DMA_TRF);
                 }
             } else {
                 uint32_t cur_llp = ch_[ch].llp_l;
                 constexpr uint32_t MAX_LLI_STEPS = 256U;
+                bool lli_done = false;
                 for (uint32_t step = 0U; step < MAX_LLI_STEPS; ++step) {
-                    if (ch_abort_req_[ch]) {
+                    if (chan_stop_requested(ch, start_reset_gen)) {
                         err_bit = U380_DW_IRQ_CH_ABORTED;
                         break;
                     }
@@ -386,12 +420,16 @@ private:
                         break;
                     }
                     wait(ld);
+                    if (chan_stop_requested(ch, start_reset_gen)) {
+                        err_bit = U380_DW_IRQ_CH_ABORTED;
+                        break;
+                    }
                     ++llis_ran;
                     ++metrics_[ch].lli_fetched;
 
                     if ((lli.ctl_h & U380_DW_CTL_H_LLI_VALID) == 0U) {
-                        /* Stop cleanly on invalid descriptor */
-                        ch_[ch].intstatus |= U380_DW_IRQ_DMA_TRF;
+                        /* Synopsys DW spec: invalid LLI raises SHADOWREG_OR_LLI_INVALID_ERR (never DMA_TRF!) */
+                        err_bit = U380_DW_IRQ_LLI_INVALID_ERR;
                         break;
                     }
 
@@ -402,7 +440,7 @@ private:
                     ch_[ch].ctl_h    = lli.ctl_h;
                     ch_[ch].llp_l    = lli.llp_l;
 
-                    err_bit = run_block(ch, lli.sar_l, lli.dar_l,
+                    err_bit = run_block(ch, start_reset_gen, lli.sar_l, lli.dar_l,
                                         lli.block_ts, lli.ctl_l, buf, xfer_bytes);
                     if (err_bit != 0U) break;
 
@@ -411,31 +449,51 @@ private:
                     }
                     if (lli.ctl_h & U380_DW_CTL_H_LLI_LAST) {
                         ch_[ch].intstatus |= (U380_DW_IRQ_BLOCK_TRF | U380_DW_IRQ_DMA_TRF);
+                        lli_done = true;
                         break;
                     }
                     cur_llp = lli.llp_l;
                 }
+                if (!lli_done && err_bit == 0U) {
+                    err_bit = U380_DW_IRQ_LLI_INVALID_ERR;
+                }
             }
 
             const double t_end_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
-            if (err_bit == U380_DW_IRQ_CH_ABORTED) {
-                ch_[ch].intstatus |= U380_DW_IRQ_CH_ABORTED;
-                ++metrics_[ch].abort_cnt;
-            } else if (err_bit != 0U) {
-                ch_[ch].intstatus |= err_bit;
-                ++metrics_[ch].err_cnt;
-            } else {
-                ++metrics_[ch].xfers_done;
+            const bool aborted_by_reset = reset_pending_ || (reset_gen_ != start_reset_gen);
+            if (!aborted_by_reset) {
+                if (err_bit == U380_DW_IRQ_CH_ABORTED) {
+                    if (ch_abort_req_[ch]) {
+                        ch_[ch].intstatus |= U380_DW_IRQ_CH_ABORTED;
+                    }
+                    ++metrics_[ch].abort_cnt;
+                } else if (err_bit != 0U) {
+                    ch_[ch].intstatus |= err_bit;
+                    ++metrics_[ch].err_cnt;
+                } else {
+                    ++metrics_[ch].xfers_done;
+                }
+                metrics_[ch].bytes_moved += xfer_bytes;
+                metrics_[ch].last_done_ns = t_end_ns;
             }
 
-            metrics_[ch].bytes_moved += xfer_bytes;
-            metrics_[ch].last_done_ns = t_end_ns;
+            /* Physical quiesce complete: clear CHEN, CHABORT, and complete deferred RESET if last active */
+            ch_abort_req_[ch]   = false;
+            ch_disable_req_[ch] = false;
+            ch_active_[ch]      = false;
+            dmac_chen_         &= ~(1U << ch);
+            dmac_chabort_      &= ~(1U << ch);
 
-            /* Physical quiesce complete: clear CHEN and CHABORT bits */
-            ch_abort_req_[ch] = false;
-            ch_active_[ch] = false;
-            dmac_chen_ &= ~(1U << ch);
-            dmac_chabort_ &= ~(1U << ch);
+            if (reset_pending_) {
+                bool any_still_active = false;
+                for (uint32_t i = 0U; i < NUM_CHANS; ++i) {
+                    if (ch_active_[i]) { any_still_active = true; break; }
+                }
+                if (!any_still_active) {
+                    reset_pending_ = false;
+                    reset_state();
+                }
+            }
 
             {
                 std::ostringstream args;
@@ -470,8 +528,11 @@ private:
 
     std::array<ChanRegs, NUM_CHANS>          ch_{};
     std::array<sc_core::sc_event, NUM_CHANS> ch_start_ev_;
+    bool                                     reset_pending_ = false;
+    uint32_t                                 reset_gen_ = 0U;
     std::array<bool, NUM_CHANS>              ch_active_{};
     std::array<bool, NUM_CHANS>              ch_abort_req_{};
+    std::array<bool, NUM_CHANS>              ch_disable_req_{};
     std::array<DwChanMetrics, NUM_CHANS>     metrics_{};
     sc_core::sc_event                        irq_changed_;
 };

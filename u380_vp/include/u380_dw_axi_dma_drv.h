@@ -361,10 +361,11 @@ static inline int u380_dw_dmac_init(u380_dw_dmac_ctx_t *ctx, uintptr_t mmio_base
     ctx->irq_signal_en = irq_signal_en ? 1U : 0U;
     ctx->osr_cfg       = U380_DW_OSR_CFG_NONE;
 
-    /* Reset controller and wait briefly for self-clearing RESET bit */
+    /* Reset controller and wait for self-clearing RESET bit and physical channel quiesce */
     u380_dw_mmio_w32(mmio_base, U380_DW_REG_RESET, 1U);
-    for (uint32_t spin = 0U; spin < 1024U; ++spin) {
-        if ((u380_dw_mmio_r32(mmio_base, U380_DW_REG_RESET) & 1U) == 0U) break;
+    for (uint32_t spin = 0U; spin < 4096U; ++spin) {
+        if ((u380_dw_mmio_r32(mmio_base, U380_DW_REG_RESET) & 1U) == 0U &&
+            u380_dw_mmio_r32(mmio_base, U380_DW_REG_CHEN_L) == 0U) break;
     }
 
     /* Verify DW DMAC ID */
@@ -667,7 +668,8 @@ static inline int u380_dw_reap(u380_dw_dmac_ctx_t *ctx, uint32_t ch, u380_dw_com
 
     uint8_t status = U380_DW_COMP_OK;
     if (istat & (U380_DW_IRQ_LLI_RD_DEC_ERR | U380_DW_IRQ_LLI_WR_DEC_ERR |
-                 U380_DW_IRQ_LLI_RD_SLV_ERR | U380_DW_IRQ_LLI_WR_SLV_ERR)) {
+                 U380_DW_IRQ_LLI_RD_SLV_ERR | U380_DW_IRQ_LLI_WR_SLV_ERR |
+                 U380_DW_IRQ_LLI_INVALID_ERR)) {
         status = U380_DW_COMP_LLI_ERR;
     } else if (istat & (U380_DW_IRQ_SRC_DEC_ERR | U380_DW_IRQ_SRC_SLV_ERR)) {
         status = U380_DW_COMP_SRC_ERR;
@@ -681,7 +683,7 @@ static inline int u380_dw_reap(u380_dw_dmac_ctx_t *ctx, uint32_t ch, u380_dw_com
         out->cookie        = ctx->ch[ch].cookie;
         out->epoch         = ctx->ch[ch].epoch;
         out->owner_tag     = ctx->ch[ch].owner_tag;
-        out->total_bytes   = ctx->ch[ch].total_bytes;
+        out->total_bytes   = (status == U380_DW_COMP_OK) ? ctx->ch[ch].total_bytes : 0U;
         out->raw_intstatus = istat;
         out->lli_count     = ctx->ch[ch].lli_count;
         out->chan_id       = (uint8_t)ch;

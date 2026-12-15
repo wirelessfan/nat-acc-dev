@@ -184,7 +184,8 @@ extern "C" {
 #define U380_DW_IRQ_LLI_WR_DEC_ERR      (1U << 10)
 #define U380_DW_IRQ_LLI_RD_SLV_ERR      (1U << 11)
 #define U380_DW_IRQ_LLI_WR_SLV_ERR      (1U << 12)
-#define U380_DW_IRQ_ALL_ERR             0x00001FE0U
+#define U380_DW_IRQ_LLI_INVALID_ERR     (1U << 14)
+#define U380_DW_IRQ_ALL_ERR             0x00005FE0U
 #define U380_DW_IRQ_CH_ABORTED          (1U << 31)
 #define U380_DW_IRQ_ALL                 (U380_DW_IRQ_BLOCK_TRF | U380_DW_IRQ_DMA_TRF | U380_DW_IRQ_ALL_ERR | U380_DW_IRQ_CH_ABORTED)
 

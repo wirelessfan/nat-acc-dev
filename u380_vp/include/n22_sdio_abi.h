@@ -300,6 +300,8 @@ typedef struct {
     volatile uint32_t fw_tx_aborts;
     volatile uint32_t fw_tx_slot_stalls;
     volatile uint32_t fw_sdio_credit_stalls;
+    volatile uint32_t fw_sdio_wait_depth;
+    volatile uint32_t fw_sdio_wait_copying;
     volatile uint32_t fw_dl_frames_consumed;
     volatile uint32_t fw_dma2_kicks;
     volatile uint32_t fw_dma2_sg_chains;
