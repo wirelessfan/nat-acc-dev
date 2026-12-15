@@ -1,0 +1,13 @@
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.4s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[V0.9.6 18A] Event-Driven PUNT->N45 Flow-Install Cutover, Dedup, Tail-Drop Retry, Lease Refresh & Slot Reuse (-O2 & -Os) PASS
+[V0.9.6 18B] SDIO Lost-0x12 Watchdog Credit Recovery, Late Dup Reject & Mixed 0x11/0x13/Malformed RX Isolation (-O2 & -Os) PASS
+[V0.9.6 18C] Real-Board CMD53 Capture Calibrator (VP replay=19.44us vs 19.44us), Bad-Capture RC!=0 & Gate G7 ELF Budget (+4 OOB/Stack Neg) PASS: -O2 ILM=30480B/65536B (46.51%) stack_hdrm=24108B | -Os ILM=19408B/65536B (29.61%) stack_hdrm=24108B
+
+[V0.9.5.3 SDIO Replay] mode=v096_b2_guard ALL PASS

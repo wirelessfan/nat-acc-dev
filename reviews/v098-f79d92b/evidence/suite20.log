@@ -1,0 +1,24 @@
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.5s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+Built target u380_vp
+[1/5] Host C11 & C++17 CMD/RSP SSOT ABI/Layout/DLM-Budget verification...
+V0.9.8 CMD/RSP SSOT PASS: cmd=32B rsp=32B regs=128B DLM[0x7000..0x8800 <= 0xA000] ABI+CSUM16 OK!
+V0.9.8 CMD/RSP SSOT PASS: cmd=32B rsp=32B regs=128B DLM[0x7000..0x8800 <= 0xA000] ABI+CSUM16 OK!
+[2/5] Compiling RV32EMAC n22_cmdq_test_fw.c (-O2 & -Os) + Gate G7 audit...
+  [G7] -O2 ilm=7160B dlm=20B ok=True max_su=304B | -Os ilm=5320B dlm=20B ok=True max_su=292B
+[3/5] Negative ABI rejection check on legacy --profile natacc_target...
+  [PASS] natacc_target cleanly rejected with abi_check_rc=-2
+[4/5] Full Phases 1..8 CMD/RSP verification (-O2 & -Os, wraparound 0xFFFFFFFC, 20us OOO)...
+  [PASS] -O2: pass_mask=0xff ooo_csum_first=1 prio_ok=1 csum_tests=6/6 credits=33 wrap=10 irqs=3 pub=23cyc reap=8cyc stack_used=368B free=24188B
+  [PASS] -Os: pass_mask=0xff ooo_csum_first=1 prio_ok=1 csum_tests=6/6 credits=33 wrap=10 irqs=3 pub=26cyc reap=8cyc stack_used=356B free=24200B
+[5/5] Sweeping MAX_INFLIGHT = 1, 2, 8 on natacc_cmdq (-O2)...
+  [PASS] MAX_INFLIGHT=1: peak_inflight=1 ooo_csum_first=0 prio_ok=0 pub=23cyc reap=8cyc
+  [PASS] MAX_INFLIGHT=2: peak_inflight=2 ooo_csum_first=1 prio_ok=0 pub=23cyc reap=8cyc
+  [PASS] MAX_INFLIGHT=8: peak_inflight=8 ooo_csum_first=1 prio_ok=1 pub=23cyc reap=8cyc
+
+[PASS] Suite 20 (V0.9.8 Universal DMA1 CMD/RSP Scheduler) verified.

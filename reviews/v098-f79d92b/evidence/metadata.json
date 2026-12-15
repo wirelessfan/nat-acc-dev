@@ -1,0 +1,30 @@
+{
+  "target": "f79d92bb2e0c22bb08d105660c366480d9f7ee3e",
+  "base": "019abd714a016ed7a35b1ed4fed63596c2b65d05",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "run_all_exit": 1,
+  "run_all_suites_completed": 15,
+  "failed_suite": 16,
+  "supplemental_suite_exit": {
+    "17": 0,
+    "18": 0,
+    "19": 0,
+    "20": 0,
+    "21": 0
+  },
+  "new_rsp_race_exit": 1,
+  "new_seed_model_exit": 1,
+  "control_matrix": {
+    "total": 24,
+    "failed": 0
+  },
+  "new_wait_matrix": {
+    "total": 12,
+    "bytes_and_lifecycle_pass": 12,
+    "mixed_batch_usb_latency_gate_failed": 6,
+    "long_queue_source_wait_diagnostic_cases": 6
+  },
+  "acceptance": "hold merge and Step 4 pending fixes",
+  "source_modified": false
+}

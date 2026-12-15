@@ -6,6 +6,8 @@
 
 **当前执行状态：** V0.9.7已于master@a54ce3e合并。下一阶段直接阅读 [V0.9.8开发任务书](11_V098_IMPLEMENTATION_PLAN.md)，从最新master启动一个独立分支。
 
+V0.9.8 Batch1–3的当前复审见 [f79d92b报告与独立复现](../../reviews/v098-f79d92b/README.md)，未通过阶段验收，保留开发分支修复。
+
 该目录包含 `daa4c6a` 的 Windows + Andes GCC 14.2.0 复审、可运行复现脚本、失败门禁证据，以及 `278a26c` 后续修复的待验收范围。报告是历史测量，不能替代后续提交的独立复验。
 
 调度器代码现已合入master；[feat/v097-n22-rtc-sched](https://github.com/wirelessfan/nat-acc-dev/tree/feat/v097-n22-rtc-sched)保留为历史开发记录，不再作为V0.9.8派生基线。

@@ -1,0 +1,18 @@
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.5s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[19A PASS -O2] P1-P5=0x1f | shared_sp(down): low=0x1000ffbc > med=0x1000ff50 > high=0x1000fee4 > isr=0x1000fea4 | used=348B free=23772B | isr_nest=1 preempt_depth(fw/vp)=3/3 preempts=10 irq_max=138cyc | race=64/64 wfi=56 | fsm_other=7 | G7 ILM=5580B
+[19B PASS -O2 T1] 286.75 Mbps dl_p99=671.7us dl_p999=671.7us headroom=40.7% | prio(H/M/L)=195/49/26 nest=1 irq_max=103cyc worst_slice=51089cyc | stack_used=1444B/1788B free=22664B (top_su=[('process_dl_batch', 848), ('main', 300), ('ul_process_l3_and_dtd', 204)])
+[19B PASS -O2 T2] 173.86 Mbps dl_p99=136.2us dl_p999=136.2us headroom=57.0% | prio(H/M/L)=137/29/27 nest=1 irq_max=76cyc worst_slice=10541cyc | stack_used=1384B/1788B free=22724B (top_su=[('process_dl_batch', 848), ('main', 300), ('ul_process_l3_and_dtd', 204)])
+[19B PASS -O2 T3] 131.23 Mbps dl_p99=136.5us dl_p999=136.5us headroom=67.4% | prio(H/M/L)=110/19/26 nest=1 irq_max=63cyc worst_slice=4864cyc | stack_used=1320B/1788B free=22788B (top_su=[('process_dl_batch', 848), ('main', 300), ('ul_process_l3_and_dtd', 204)])
+[19B PASS -O2 GUARDS] MIX phase_err=0.0000 | TAIL-WFI cfm=400us stalls=62 credit_wait=12085.6us cpu_busy=2919.8us headroom=79.4% phase_err=0.0000 | INV-ORDER=12/12+sibling | act_su=32B bound=1788B
+[19A PASS -Os] P1-P5=0x1f | shared_sp(down): low=0x1000ffbc > med=0x1000ff50 > high=0x1000fee4 > isr=0x1000fe98 | used=360B free=23760B | isr_nest=1 preempt_depth(fw/vp)=3/3 preempts=12 irq_max=145cyc | race=64/64 wfi=56 | fsm_other=7 | G7 ILM=4138B
+[19B PASS -Os T1] 286.76 Mbps dl_p99=652.9us dl_p999=652.9us headroom=27.3% | prio(H/M/L)=184/48/24 nest=1 irq_max=145cyc worst_slice=56172cyc | stack_used=1456B/1856B free=22652B (top_su=[('process_dl_batch', 844), ('main', 300), ('ul_process_l3_and_dtd', 216)])
+[19B PASS -Os T2] 173.62 Mbps dl_p99=146.3us dl_p999=146.3us headroom=47.2% | prio(H/M/L)=131/29/27 nest=1 irq_max=111cyc worst_slice=16382cyc | stack_used=1368B/1856B free=22740B (top_su=[('process_dl_batch', 844), ('main', 300), ('ul_process_l3_and_dtd', 216)])
+[19B PASS -Os T3] 131.16 Mbps dl_p99=136.5us dl_p999=136.5us headroom=59.2% | prio(H/M/L)=106/19/26 nest=1 irq_max=88cyc worst_slice=10157cyc | stack_used=1368B/1856B free=22740B (top_su=[('process_dl_batch', 844), ('main', 300), ('ul_process_l3_and_dtd', 216)])
+[19B PASS -Os GUARDS] MIX phase_err=0.0000 | TAIL-WFI cfm=400us stalls=60 credit_wait=11956.9us cpu_busy=3997.4us headroom=72.1% phase_err=0.0000 | INV-ORDER=12/12+sibling | act_su=32B bound=1856B

@@ -1,0 +1,11 @@
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.3s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[Suite 21 -O2] PASS | Q1: B=284.78us C=296.03us < A_rsp=315.94us | Q2: 24pkts dedup=5 bp=6 | Q6: stale_rej=2 sib_hit=OK | Q7: wfi=3 arm=3 | HOL: usb_e2e=22.26us (<100us) | G7: ilm=7480B stack=124B max_su=40B
+[Suite 21 -Os] PASS | Q1: B=310.52us C=322.16us < A_rsp=342.08us | Q2: 24pkts dedup=5 bp=5 | Q6: stale_rej=2 sib_hit=OK | Q7: wfi=3 arm=3 | HOL: usb_e2e=25.76us (<100us) | G7: ilm=5736B stack=124B max_su=52B
+V0.9.8 Step 3 Packet Context Pipeline & HOL Isolation Verification PASSED (-O2 & -Os)

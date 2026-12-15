@@ -1,5 +1,7 @@
 # V0.9.8 开发任务书：CMD/RSP 流水线与 DW DMA2
 
+阶段复审入口：[f79d92b Windows Batch1–3复审](../../reviews/v098-f79d92b/README.md)。该固定提交存在RSP并发发布P0、checksum满宽seed与WAIT隔离问题，Windows全量在T4门禁失败；先闭环再推进步骤4。发布时远端941da02尚未验收。
+
 2026-12-15。执行对象：Gemini 开发、GPT Windows 验收、ASIC 接口协作。本文是已授权方向的分步交付建议；接口语义以 [Spec 09](09_N22_CMD_RSP_DMA_SPEC.md) 为准。候选寄存器和性能预算仍需通过实现/测量确认。
 
 ## 1. 统一基线与启动方式
