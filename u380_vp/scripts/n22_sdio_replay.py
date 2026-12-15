@@ -92,6 +92,9 @@ def run_vp_sdio(
     tick_us: float = 0.0,
     bg_cycles: int = 0,
     allow_fail: bool = False,
+    profile: str = "natacc_target",
+    cmdq_copy_delay_us: float = 0.0,
+    cmdq_max_inflight: int = 4,
 ) -> dict:
     sc_path = out_dir / f"{tag}_scenario.json"
     res_path = out_dir / f"{tag}_result.json"
@@ -101,7 +104,7 @@ def run_vp_sdio(
     cmd = [
         str(vp_bin),
         "--elf", str(elf),
-        "--profile", "natacc_target",
+        "--profile", profile,
         "--n22-mhz", str(mhz),
         "--sim-us", str(sim_us),
         "--irq-mode", irq_mode,
@@ -109,6 +112,10 @@ def run_vp_sdio(
         "--sdio-out", str(res_path),
         "--trace-out", str(tr_path),
     ]
+    if profile in ("natacc_cmdq", "natacc_cmdq_dw"):
+        cmd += ["--cmdq-max-inflight", str(cmdq_max_inflight)]
+        if cmdq_copy_delay_us > 0.0:
+            cmd += ["--cmdq-copy-delay-us", str(cmdq_copy_delay_us)]
     if tick_us > 0.0:
         cmd += ["--tick-us", str(tick_us), "--bg-cycles", str(bg_cycles)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
