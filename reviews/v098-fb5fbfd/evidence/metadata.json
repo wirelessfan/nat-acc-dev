@@ -1,0 +1,38 @@
+{
+  "reviewed_commit": "fb5fbfdcedede2e3703a53ecd2d1b1387e2e58fc",
+  "previous_review": "392f131",
+  "date": "2026-12-15",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 22,
+    "passed": 22,
+    "exit_code": 0
+  },
+  "old_fault_safety": {
+    "cases": 112,
+    "failed": 0,
+    "exit_code": 0
+  },
+  "old_lease_safety": {
+    "cases": 6,
+    "failed": 0,
+    "exit_code": 0
+  },
+  "old_dw_quiesce": {
+    "cases": 4,
+    "failed": 0
+  },
+  "staged_evict": {
+    "cases": 6,
+    "failed": 6,
+    "exit_code": 1
+  },
+  "hashes": {
+    "sdio_O2.elf": "a561747bb82bd7c3a57aeb4ad9fd0ea32ffb1be6b4a3c9476f01b1c5ba0e6f5b",
+    "sdio_Os.elf": "7bf441d29127e641c1fcaeae0d43b876e44c2a36fe67d3389d681daa61789d9f",
+    "u380_vp.exe": "e6479efba12e286aa22da182cc9af16d5d5f5ce07bc40a0820ae85b5179ca094"
+  }
+}
