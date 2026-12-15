@@ -16,6 +16,7 @@
 #include "nat_dataplane_spec_v06_3.h"
 #include "n22_sdio_abi.h"
 #include "u380_dma2_sg_regs.h"
+#include "n22_rtc_sched.h"
 
 /* Bare-metal SoC Memory Map (exact match to u380_mem_map.hpp) */
 #define N22_DLM_BASE            0x10000000U
@@ -343,14 +344,24 @@ static inline void dl_drain_all_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q
 void n22_irq_handler(uint32_t mcause);
 extern void _n22_trap_entry(void);
 
+enum {
+    SDIO_TID_HIGH_REAP = 0,
+    SDIO_TID_HIGH_DL   = 1,
+    SDIO_TID_MED_UL    = 2,
+    SDIO_TID_LOW_DIAG  = 3
+};
+
+static n22_sched_t g_n22_sched;
+
 void n22_irq_handler(uint32_t mcause) {
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
-    uint32_t c0 = read_mcycle();
+    uint32_t c0 = n22_sched_irq_enter(&g_n22_sched);
     uint32_t code = mcause & 0x7FFFFFFFU;
     if ((mcause & 0x80000000U) != 0U) {
         if (code == 11U) {
             ctrl->fw_ext_irq_count++;
             REG32(TRACE_IRQACK_ADDR) = 1U;
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
         } else if (code == 7U) {
             ctrl->fw_timer_irq_count++;
             REG32(TRACE_IRQACK_ADDR) = 2U;
@@ -361,8 +372,11 @@ void n22_irq_handler(uint32_t mcause) {
                     __asm__ volatile("nop");
                 }
             }
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_LOW_DIAG, 1U);
         }
     }
+    n22_sched_on_irq_exit(&g_n22_sched, c0);
     ctrl->fw_isr_cycles += (read_mcycle() - c0);
 }
 
@@ -755,6 +769,7 @@ static uint32_t tx_slot_alloc(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {
             stalled = 1;
         }
         if (ctrl->shutdown) return 0U;
+        g_n22_sched.fsm_yields++;
         fw_wait_tx_slot_release(ctrl);
     }
 }
@@ -1324,6 +1339,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     if (drain_ul_step_if_ready(ctrl, ul_st, cache, dtd_slot_cursor, dtd_submitted)) {
                         continue;
                     }
+                    g_n22_sched.fsm_yields++;
                     fw_wait_sdio_credit(ctrl, pool->sdio_credits_spent);
                 }
                 set_phase(SDI1_PHASE_CREDIT_DONE);
@@ -2191,6 +2207,157 @@ static int drain_ul_step_if_ready(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *ul_s
     return 1;
 }
 
+typedef struct {
+    n22_sdio_ctrl_t         *ctrl;
+    nat_sw_elephant_cache_t *sw_cache;
+    sdi1_static_cache_t     *sc;
+    tx_pool_state_t         *tx_pool;
+    ul_parser_state_t       *ul_st;
+    uint32_t                *dtd_slot_cursor;
+    uint32_t                *dtd_submitted;
+    uint32_t                 is_active;
+} sdi1_sched_ctx_t;
+
+static inline void sdi1_sync_sched_telemetry(n22_sdio_ctrl_t *ctrl, int scan_stack) {
+    ctrl->fw_sched_high_runs         = g_n22_sched.prio_runs[N22_PRIO_HIGH];
+    ctrl->fw_sched_med_runs          = g_n22_sched.prio_runs[N22_PRIO_MED];
+    ctrl->fw_sched_low_runs          = g_n22_sched.prio_runs[N22_PRIO_LOW];
+    ctrl->fw_sched_worst_slice_cyc   = g_n22_sched.worst_slice_cycles;
+    ctrl->fw_sched_irq_max_cyc       = g_n22_sched.irq_max_cycles;
+    ctrl->fw_sched_irq_nest_max      = g_n22_sched.irq_nest_max;
+    ctrl->fw_sched_irq_preempt_posts = g_n22_sched.irq_preempt_posts;
+    ctrl->fw_sched_fsm_yields        = g_n22_sched.fsm_yields;
+    if (scan_stack) {
+        uint32_t used_b = 0U, free_b = 0U;
+        n22_stack_watermark_query(&used_b, &free_b, 0);
+        ctrl->fw_sched_stack_used_bytes = used_b;
+        ctrl->fw_sched_stack_free_bytes = free_b;
+    }
+}
+
+static inline void sdi1_mark_active(sdi1_sched_ctx_t *ctx) {
+    if (!ctx->is_active) {
+        REG32(TRACE_ACTIVE_ADDR) = 1U;
+        set_phase(SDI1_PHASE_SCHED);
+        ctx->is_active = 1U;
+    }
+}
+
+static void sdi1_task_high_reap(uint32_t events, void *arg) {
+    (void)events;
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    n22_sdio_ctrl_t *ctrl = ctx->ctrl;
+
+    tx_slot_drain_releases(ctrl, ctx->tx_pool);
+    if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+        sdi1_mark_active(ctx);
+        drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
+    }
+    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
+    }
+    uint32_t has_ul = (ctx->ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
+    uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
+    if (has_ul && dtd_can_push) {
+        n22_sched_post(&g_n22_sched, SDIO_TID_MED_UL, 1U);
+    }
+}
+
+static void sdi1_task_high_dl(uint32_t events, void *arg) {
+    (void)events;
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    n22_sdio_ctrl_t *ctrl = ctx->ctrl;
+
+    if (ctrl->dl_batch_cons == ctrl->dl_batch_prod) return;
+    sdi1_mark_active(ctx);
+
+    uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
+    if (ctx->ul_st->active && !dtd_can_push) ctrl->fw_dl_preemptions++;
+
+    /* Bounded RTC slice: process 1 DL batch, then yield back to scheduler */
+    process_dl_batch(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
+                     ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+
+    /* Re-post HIGH reap before next DL batch so cache inv/slot reap stays prioritized */
+    if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod ||
+        ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) {
+        n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+    }
+    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
+    }
+}
+
+static void sdi1_task_med_ul(uint32_t events, void *arg) {
+    (void)events;
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    n22_sdio_ctrl_t *ctrl = ctx->ctrl;
+    ul_parser_state_t *ul_st = ctx->ul_st;
+
+    uint32_t has_ul = (ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
+    if (!has_ul) return;
+
+    uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
+    if (!dtd_can_push) {
+        /* Non-blocking FSM yield: keep ul_st saved and return to scheduler */
+        g_n22_sched.fsm_yields++;
+        return;
+    }
+
+    sdi1_mark_active(ctx);
+    if (!ul_st->active) {
+        uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
+        ul_st->owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
+        ul_st->generation     = ctrl->ul_agg_ring[uidx].generation;
+        ul_st->base_addr      = ctrl->owners[ul_st->owner_id].base_addr;
+        ul_st->valid_bytes    = ctrl->ul_agg_ring[uidx].valid_bytes;
+        ul_st->cursor         = 0U;
+        ul_st->first_frame_id = ctrl->ul_agg_ring[uidx].first_frame_id;
+        ul_st->now_tick       = ctrl->ul_agg_ring[uidx].now_tick;
+        ul_st->src_port       = ctrl->ul_agg_ring[uidx].src_port;
+        ul_st->frames_parsed  = 0U;
+        ul_st->msg_count      = 0U;
+        ul_st->pad_bytes      = 0U;
+        ul_st->err_offset     = 0xFFFFFFFFU;
+        ul_st->active         = 1;
+        ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
+    }
+    step_ul_aggregate(ctrl, ul_st, ctx->sw_cache, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+
+    /* Re-post self if more UL frames remain and DTD has headroom */
+    uint32_t more_ul = (ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
+    uint32_t more_dtd = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
+    if (more_ul && more_dtd) {
+        n22_sched_post(&g_n22_sched, SDIO_TID_MED_UL, 1U);
+    } else if (more_ul && !more_dtd) {
+        g_n22_sched.fsm_yields++;
+    }
+}
+
+static void sdi1_task_low_diag(uint32_t events, void *arg) {
+    (void)events;
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    sdi1_sync_sched_telemetry(ctx->ctrl, 0);
+}
+
+static int sdi1_allow_sleep(void *arg) {
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    n22_sdio_ctrl_t *ctrl = ctx->ctrl;
+    if (ctrl->shutdown) return 0;
+    if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) return 0;
+    if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) return 0;
+    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) return 0;
+    uint32_t has_ul = (ctx->ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
+    uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
+    if (has_ul && dtd_can_push) return 0;
+    return 1;
+}
+
+static void sdi1_on_wfi(void *arg) {
+    sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
+    ctx->ctrl->fw_wfi_count++;
+}
+
 int main(void) {
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
 
@@ -2223,79 +2390,70 @@ int main(void) {
     tx_pool.hostid_cursor      = 1U;
     tx_pool.sdio_credits_spent = 0U;
 
+    sdi1_sched_ctx_t sctx;
+    sctx.ctrl            = ctrl;
+    sctx.sw_cache        = sw_cache_ptr;
+    sctx.sc              = &sc;
+    sctx.tx_pool         = &tx_pool;
+    sctx.ul_st           = &ul_st;
+    sctx.dtd_slot_cursor = &dtd_slot_cursor;
+    sctx.dtd_submitted   = &dtd_submitted;
+    sctx.is_active       = 0U;
+
+    n22_sched_init(&g_n22_sched);
+    n22_sched_register(&g_n22_sched, SDIO_TID_HIGH_REAP, N22_PRIO_HIGH, 1U, sdi1_task_high_reap, &sctx);
+    n22_sched_register(&g_n22_sched, SDIO_TID_HIGH_DL,   N22_PRIO_HIGH, 1U, sdi1_task_high_dl,   &sctx);
+    n22_sched_register(&g_n22_sched, SDIO_TID_MED_UL,    N22_PRIO_MED,  1U, sdi1_task_med_ul,    &sctx);
+    n22_sched_register(&g_n22_sched, SDIO_TID_LOW_DIAG,  N22_PRIO_LOW,  1U, sdi1_task_low_diag,  &sctx);
+    n22_sched_post(&g_n22_sched, SDIO_TID_LOW_DIAG, 1U);
+    n22_sched_run_once(&g_n22_sched);
+
     ctrl->fw_abi_bytes = (uint32_t)sizeof(n22_sdio_ctrl_t);
     __asm__ volatile("" ::: "memory");
     ctrl->fw_ready = FW_SDIO_READY_MAGIC;
     REG32(TRACE_ACTIVE_ADDR) = 0U;
-    uint32_t is_active = 0U;
 
     while (!ctrl->shutdown) {
-        tx_slot_drain_releases(ctrl, &tx_pool);
-        if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
-            drain_ctrl_inv_ring(ctrl, sw_cache_ptr, &sc);
+        if (n22_sched_run_once(&g_n22_sched)) {
+            continue;
         }
 
-        uint32_t has_dl = (ctrl->dl_batch_cons != ctrl->dl_batch_prod);
-        uint32_t dtd_inflight = dtd_submitted - ctrl->dtd_retired_cnt;
-        uint32_t dtd_can_push = (dtd_inflight < ctrl->dtd_depth);
+        /* Poll hardware rings for newly arrived work (supports poll, wfi, and irq modes) */
+        uint32_t posted = 0U;
+        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod ||
+            ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+            n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+            posted = 1U;
+        }
+        if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+            n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
+            posted = 1U;
+        }
         uint32_t has_ul = (ul_st.active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
-
-        if (!has_dl && (!has_ul || !dtd_can_push)) {
-            if (is_active) {
-                REG32(TRACE_ACTIVE_ADDR) = 0U;
-                is_active = 0U;
-            }
-            if (ctrl->irq_ctrl_flags & 3U) {
-                if (ctrl->irq_ctrl_flags & 2U) __asm__ volatile("csrci mstatus, 8");
-                uint32_t recheck_inv = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
-                uint32_t recheck_dl = (ctrl->dl_batch_cons != ctrl->dl_batch_prod);
-                uint32_t recheck_ul = (ul_st.active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
-                uint32_t recheck_dtd = ((dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
-                if (!ctrl->shutdown && !recheck_inv && !recheck_dl && (!recheck_ul || !recheck_dtd)) {
-                    ctrl->fw_wfi_count++;
-                    __asm__ volatile("wfi");
-                }
-                if (ctrl->irq_ctrl_flags & 2U) __asm__ volatile("csrsi mstatus, 8");
-                if (ctrl->irq_ctrl_flags == 1U) REG32(TRACE_IRQACK_ADDR) = 3U;
-            }
-            continue;
-        }
-
-        if (!is_active) {
-            REG32(TRACE_ACTIVE_ADDR) = 1U;
-            set_phase(SDI1_PHASE_SCHED);
-            is_active = 1U;
-        }
-
-        if (has_dl) {
-            if (ul_st.active && !dtd_can_push) ctrl->fw_dl_preemptions++;
-            process_dl_batch(ctrl, sw_cache_ptr, &sc, &tx_pool, &ul_st, &dtd_slot_cursor, &dtd_submitted);
-            continue;
-        }
-
+        uint32_t dtd_can_push = ((dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
         if (has_ul && dtd_can_push) {
-            if (!ul_st.active) {
-                uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
-                ul_st.owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
-                ul_st.generation     = ctrl->ul_agg_ring[uidx].generation;
-                ul_st.base_addr      = ctrl->owners[ul_st.owner_id].base_addr;
-                ul_st.valid_bytes    = ctrl->ul_agg_ring[uidx].valid_bytes;
-                ul_st.cursor         = 0U;
-                ul_st.first_frame_id = ctrl->ul_agg_ring[uidx].first_frame_id;
-                ul_st.now_tick       = ctrl->ul_agg_ring[uidx].now_tick;
-                ul_st.src_port       = ctrl->ul_agg_ring[uidx].src_port;
-                ul_st.frames_parsed  = 0U;
-                ul_st.msg_count      = 0U;
-                ul_st.pad_bytes      = 0U;
-                ul_st.err_offset     = 0xFFFFFFFFU;
-                ul_st.active         = 1;
-                ctrl->ul_agg_cons    = ctrl->ul_agg_cons + 1U;
+            n22_sched_post(&g_n22_sched, SDIO_TID_MED_UL, 1U);
+            posted = 1U;
+        }
+        if (posted) continue;
+
+        if (sctx.is_active) {
+            REG32(TRACE_ACTIVE_ADDR) = 0U;
+            sctx.is_active = 0U;
+        }
+        if (ctrl->irq_ctrl_flags & 2U) {
+            n22_sched_idle_wfi(&g_n22_sched, sdi1_allow_sleep, sdi1_on_wfi, &sctx);
+        } else if (ctrl->irq_ctrl_flags & 1U) {
+            if (sdi1_allow_sleep(&sctx)) {
+                ctrl->fw_wfi_count++;
+                __asm__ volatile("wfi" ::: "memory");
             }
-            step_ul_aggregate(ctrl, &ul_st, sw_cache_ptr, &dtd_slot_cursor, &dtd_submitted);
+            REG32(TRACE_IRQACK_ADDR) = 3U;
         }
     }
 
-    if (is_active) REG32(TRACE_ACTIVE_ADDR) = 0U;
+    if (sctx.is_active) REG32(TRACE_ACTIVE_ADDR) = 0U;
+    sdi1_sync_sched_telemetry(ctrl, 1);
     REG32(TRACE_MMIO_BASE) = 0U;
     return 0;
 }
