@@ -23,16 +23,18 @@ extern "C" {
 #define SCHED_VP_CMD_FIRE_FSM_DONE    4U /* arg0 = delay_us */
 
 /* Trace event tags */
-#define SCHED_EV_TASK_HIGH_BEGIN  1U
-#define SCHED_EV_TASK_HIGH_END    2U
-#define SCHED_EV_TASK_MED_BEGIN   3U
-#define SCHED_EV_TASK_MED_END     4U
-#define SCHED_EV_TASK_LOW_BEGIN   5U
-#define SCHED_EV_TASK_LOW_END     6U
-#define SCHED_EV_ISR_MEI          7U
-#define SCHED_EV_ISR_MTI          8U
-#define SCHED_EV_FSM_YIELD        9U
-#define SCHED_EV_FSM_RESUME      10U
+#define SCHED_EV_TASK_HIGH_BEGIN    1U
+#define SCHED_EV_TASK_HIGH_END      2U
+#define SCHED_EV_TASK_MED_BEGIN     3U
+#define SCHED_EV_TASK_MED_END       4U
+#define SCHED_EV_TASK_LOW_BEGIN     5U
+#define SCHED_EV_TASK_LOW_END       6U
+#define SCHED_EV_ISR_MEI            7U
+#define SCHED_EV_ISR_MTI            8U
+#define SCHED_EV_FSM_YIELD          9U
+#define SCHED_EV_FSM_RESUME        10U
+#define SCHED_EV_TASK_HIGH_B_BEGIN 11U
+#define SCHED_EV_TASK_HIGH_B_END   12U
 
 #define SCHED_TRACE_CAP          256U
 
@@ -58,11 +60,17 @@ typedef struct {
     volatile uint32_t p1_order_ok;
     volatile uint32_t p1_bounded_slices;
 
-    /* Phase 2: 1-level non-nested ISR preemption on shared downward stack */
+    /* Phase 2: QK/SRP 4-level LIFO preemption on shared downward stack:
+     * LOW -> preempted by MED -> preempted by HIGH_A -> preempted by ISR
+     * (peer HIGH_B does NOT preempt HIGH_A; runs immediately after HIGH_A
+     *  before unwinding to MED and LOW) + sched_lock deferral + simul MEI+MTI. */
     volatile uint32_t p2_low_sp;
+    volatile uint32_t p2_med_sp;
+    volatile uint32_t p2_high_sp;
     volatile uint32_t p2_isr_sp;
-    volatile uint32_t p2_high_ran_right_after_low;
-    volatile uint32_t p2_med_ran_after_high;
+    volatile uint32_t p2_nested_preempt_ok;
+    volatile uint32_t p2_high_b_no_preempt_high_a;
+    volatile uint32_t p2_lock_deferred_ok;
     volatile uint32_t p2_simul_both_handled;
     volatile uint32_t p2_mepc_regs_intact;
 
@@ -89,6 +97,8 @@ typedef struct {
     volatile uint32_t irq_nest_max;
     volatile uint32_t irq_max_cycles;
     volatile uint32_t irq_preempt_posts;
+    volatile uint32_t preempt_depth_max;
+    volatile uint32_t task_preemptions;
     volatile uint32_t worst_slice_cycles;
     volatile uint32_t worst_slice_task;
     volatile uint32_t total_dispatches;

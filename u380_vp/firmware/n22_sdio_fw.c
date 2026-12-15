@@ -353,6 +353,11 @@ enum {
 
 static n22_sched_t g_n22_sched;
 
+void n22_sched_irq_tail(void);
+void n22_sched_irq_tail(void) {
+    n22_sched_on_trap_tail(&g_n22_sched);
+}
+
 void n22_irq_handler(uint32_t mcause) {
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
     uint32_t c0 = n22_sched_irq_enter(&g_n22_sched);
@@ -2322,7 +2327,11 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
         ul_st->active         = 1;
         ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
     }
+    /* Protect shared DMA2/SW-cache critical window against task-level preemption
+     * (hardware ISRs still preempt immediately; LOW_DIAG stays fully preemptible). */
+    n22_sched_lock(&g_n22_sched);
     step_ul_aggregate(ctrl, ul_st, ctx->sw_cache, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+    n22_sched_unlock(&g_n22_sched);
 
     /* Re-post self if more UL frames remain and DTD has headroom */
     uint32_t more_ul = (ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));

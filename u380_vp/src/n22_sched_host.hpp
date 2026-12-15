@@ -1,6 +1,6 @@
 /**
  * @file n22_sched_host.hpp
- * @brief U380 VP SystemC host for verifying N22 3-level RTC scheduler & 1-level ISR preemption.
+ * @brief U380 VP SystemC host for verifying N22 QK/SRP 3-level preemptive single-stack RTC scheduler.
  */
 #pragma once
 
@@ -18,12 +18,12 @@ struct FwSchedVerifyHost : sc_core::sc_module {
     double period_ns;
     n22_sched_verify_ctrl_t* ctrl = nullptr;
 
-    uint32_t vp_irq_count = 0U;
-    uint32_t vp_irq_depth = 0U;
-    uint32_t vp_irq_nest_max = 0U;
-    double   vp_irq_enter_ns = 0.0;
-    double   vp_irq_max_ns = 0.0;
-    double   vp_irq_total_ns = 0.0;
+    uint32_t vp_trap_count = 0U;
+    uint32_t vp_trap_depth = 0U;
+    uint32_t vp_trap_depth_max = 0U;
+    std::vector<double> trap_enter_stack;
+    double   vp_trap_max_ns = 0.0;
+    double   vp_trap_total_ns = 0.0;
     bool     sim_done = false;
 
     SC_HAS_PROCESS(FwSchedVerifyHost);
@@ -36,24 +36,28 @@ struct FwSchedVerifyHost : sc_core::sc_module {
     }
 
     void handle_trap_enter(sc_core::sc_time ts) {
-        vp_irq_count++;
-        vp_irq_depth++;
-        if (vp_irq_depth > vp_irq_nest_max) vp_irq_nest_max = vp_irq_depth;
-        vp_irq_enter_ns = ts.to_seconds() * 1e9;
+        vp_trap_count++;
+        vp_trap_depth++;
+        if (vp_trap_depth > vp_trap_depth_max) vp_trap_depth_max = vp_trap_depth;
+        trap_enter_stack.push_back(ts.to_seconds() * 1e9);
     }
 
     void handle_trap_exit(sc_core::sc_time ts) {
         const double now_ns = ts.to_seconds() * 1e9;
-        const double dur_ns = std::max(0.0, now_ns - vp_irq_enter_ns);
-        if (dur_ns > vp_irq_max_ns) vp_irq_max_ns = dur_ns;
-        vp_irq_total_ns += dur_ns;
-        PerfettoTracer::instance().add_span(TraceLane::N22_CORE2, "N22_ISR_PREEMPT", "irq",
-                                            vp_irq_enter_ns, dur_ns);
-        if (vp_irq_depth > 0U) vp_irq_depth--;
+        double enter_ns = now_ns;
+        if (!trap_enter_stack.empty()) {
+            enter_ns = trap_enter_stack.back();
+            trap_enter_stack.pop_back();
+        }
+        const double dur_ns = std::max(0.0, now_ns - enter_ns);
+        if (dur_ns > vp_trap_max_ns) vp_trap_max_ns = dur_ns;
+        vp_trap_total_ns += dur_ns;
+        PerfettoTracer::instance().add_span(TraceLane::N22_CORE2, "N22_TRAP_PREEMPT", "irq",
+                                            enter_ns, dur_ns);
+        if (vp_trap_depth > 0U) vp_trap_depth--;
     }
 
     void irq_injector_thread() {
-        /* Wait for firmware boot ready */
         while (ctrl->fw_ready != N22_SCHED_VERIFY_MAGIC) {
             sc_core::wait(200.0, sc_core::SC_NS);
         }
@@ -66,7 +70,6 @@ struct FwSchedVerifyHost : sc_core::sc_module {
             }
             uint32_t arg0 = ctrl->vp_arg0;
             uint32_t arg1 = ctrl->vp_arg1;
-            /* Acknowledge command to firmware immediately */
             ctrl->vp_cmd = SCHED_VP_CMD_NONE;
 
             if (cmd == SCHED_VP_CMD_FIRE_MEI_DELAY) {
@@ -80,7 +83,6 @@ struct FwSchedVerifyHost : sc_core::sc_module {
                 if (!sim_done) {
                     ctrl->vp_mei_injected = ctrl->vp_mei_injected + 1U;
                     ctrl->vp_mti_injected = ctrl->vp_mti_injected + 1U;
-                    /* Assert BOTH MEI and MTI at the exact same timestamp */
                     cpu.trigger_external_interrupt(MachineMode);
                     cpu.trigger_timer_interrupt();
                 }
@@ -88,12 +90,9 @@ struct FwSchedVerifyHost : sc_core::sc_module {
                 uint32_t count = (arg0 > 0U) ? arg0 : 64U;
                 double spacing_us = (arg1 > 0U) ? double(arg1) : 4.0;
                 for (uint32_t i = 0U; i < count && !sim_done; ++i) {
-                    /* Vary sub-us phase slightly to hit clear/wfi race boundaries */
                     double jitter_ns = double((i * 137U) % 500U);
                     sc_core::wait(spacing_us * 1000.0 + jitter_ns, sc_core::SC_NS);
                     if (sim_done) break;
-                    /* Wait until previous MEI was acked before injecting next edge so
-                     * edge-counted burst matches exact count without coalescing. */
                     while (ctrl->p3_isr_posts < i && !sim_done) {
                         sc_core::wait(100.0, sc_core::SC_NS);
                     }
@@ -105,7 +104,6 @@ struct FwSchedVerifyHost : sc_core::sc_module {
                         cpu.trigger_timer_interrupt();
                     }
                 }
-                /* Wait for final burst IRQ to be observed by firmware */
                 while (ctrl->p3_isr_posts < count && !sim_done) {
                     sc_core::wait(100.0, sc_core::SC_NS);
                 }
@@ -175,8 +173,10 @@ int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
 
     const auto* ctrl = reinterpret_cast<const volatile n22_sched_verify_ctrl_t*>(dlm.raw_ptr());
     const bool finished = (ctrl->done_magic == N22_SCHED_VERIFY_MAGIC);
+    /* Hardware ISR nesting must stay 1 (non-nested), while VP trap-frame depth reaches >= 3
+     * proving true QK/SRP nested task preemption (LOW -> MED -> HIGH -> ISR) on shared stack! */
     const bool all_pass = finished && (ctrl->pass_mask == 0x1FU) &&
-                          (host.vp_irq_nest_max == 1U) && (ctrl->irq_nest_max == 1U);
+                          (ctrl->irq_nest_max == 1U) && (host.vp_trap_depth_max >= 3U);
 
     nlohmann::json trace_arr = nlohmann::json::array();
     uint32_t tlen = std::min<uint32_t>(uint32_t(ctrl->trace_len), SCHED_TRACE_CAP);
@@ -200,9 +200,12 @@ int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
         }},
         {"phase2", {
             {"low_sp", uint32_t(ctrl->p2_low_sp)},
+            {"med_sp", uint32_t(ctrl->p2_med_sp)},
+            {"high_sp", uint32_t(ctrl->p2_high_sp)},
             {"isr_sp", uint32_t(ctrl->p2_isr_sp)},
-            {"high_ran_right_after_low", uint32_t(ctrl->p2_high_ran_right_after_low)},
-            {"med_ran_after_high", uint32_t(ctrl->p2_med_ran_after_high)},
+            {"nested_preempt_ok", uint32_t(ctrl->p2_nested_preempt_ok)},
+            {"high_b_no_preempt_high_a", uint32_t(ctrl->p2_high_b_no_preempt_high_a)},
+            {"lock_deferred_ok", uint32_t(ctrl->p2_lock_deferred_ok)},
             {"simul_both_handled", uint32_t(ctrl->p2_simul_both_handled)},
             {"mepc_regs_intact", uint32_t(ctrl->p2_mepc_regs_intact)},
         }},
@@ -231,13 +234,15 @@ int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
             {"irq_nest_max_fw", uint32_t(ctrl->irq_nest_max)},
             {"irq_max_cycles_fw", uint32_t(ctrl->irq_max_cycles)},
             {"irq_preempt_posts_fw", uint32_t(ctrl->irq_preempt_posts)},
+            {"preempt_depth_max_fw", uint32_t(ctrl->preempt_depth_max)},
+            {"task_preemptions_fw", uint32_t(ctrl->task_preemptions)},
             {"worst_slice_cycles_fw", uint32_t(ctrl->worst_slice_cycles)},
             {"worst_slice_task_fw", uint32_t(ctrl->worst_slice_task)},
             {"total_dispatches_fw", uint32_t(ctrl->total_dispatches)},
-            {"vp_irq_count", host.vp_irq_count},
-            {"vp_irq_nest_max", host.vp_irq_nest_max},
-            {"vp_irq_max_ns", host.vp_irq_max_ns},
-            {"vp_irq_total_ns", host.vp_irq_total_ns},
+            {"vp_trap_count", host.vp_trap_count},
+            {"vp_trap_depth_max", host.vp_trap_depth_max},
+            {"vp_trap_max_ns", host.vp_trap_max_ns},
+            {"vp_trap_total_ns", host.vp_trap_total_ns},
         }},
         {"trace", trace_arr},
     };
@@ -247,13 +252,13 @@ int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
         ofs << report.dump(2) << "\n";
     }
 
-    std::cout << "[VP++ N22 Sched Verify] " << (all_pass ? "PASS" : "FAIL")
+    std::cout << "[VP++ N22 QK/SRP Sched Verify] " << (all_pass ? "PASS" : "FAIL")
               << " pass_mask=0x" << std::hex << uint32_t(ctrl->pass_mask) << std::dec
-              << " irq_nest_max(fw/vp)=" << uint32_t(ctrl->irq_nest_max) << "/" << host.vp_irq_nest_max
+              << " isr_nest=" << uint32_t(ctrl->irq_nest_max)
+              << " preempt_depth=" << uint32_t(ctrl->preempt_depth_max)
+              << " vp_trap_depth=" << host.vp_trap_depth_max
               << " stack_used=" << uint32_t(ctrl->stack_used_bytes) << "B"
-              << " free=" << uint32_t(ctrl->stack_free_bytes) << "B"
-              << " worst_slice=" << uint32_t(ctrl->worst_slice_cycles) << "cyc"
-              << " irq_max=" << uint32_t(ctrl->irq_max_cycles) << "cyc(" << host.vp_irq_max_ns << "ns)\n";
+              << " free=" << uint32_t(ctrl->stack_free_bytes) << "B\n";
 
     return all_pass ? 0 : 1;
 }

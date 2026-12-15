@@ -66,13 +66,15 @@ def compile_fw_with_su(work: Path, src_c: str, tag: str, opt: str) -> tuple[Path
 
 
 def verify_trace_preemption_sequence(trace: list[dict]) -> None:
-    """Assert Phase 2 trace shows LOW_BEGIN -> ISR_MEI -> LOW_END -> HIGH_BEGIN -> HIGH_END -> MED_BEGIN."""
+    """Assert Phase 2 trace shows strict-LIFO 4-level preemption & peer non-preemption:
+    LOW_B(5) -> ISR(7) -> MED_B(3) -> ISR(7) -> HIGH_A_B(1) -> ISR(7) ->
+    HIGH_A_E(2) -> HIGH_B_B(11) -> HIGH_B_E(12) -> MED_E(4) ->
+    [lock test: ISR(7) -> HIGH_A_B(1) -> HIGH_A_E(2)] -> LOW_E(6)."""
     p2_tags = [ev["tag"] for ev in trace if ev["val"] == 2]
-    # Tags: 1=HIGH_B, 2=HIGH_E, 3=MED_B, 4=MED_E, 5=LOW_B, 6=LOW_E, 7=ISR_MEI, 8=ISR_MTI
-    expected_prefix = [5, 7, 6, 1, 2, 3, 4]
+    expected_prefix = [5, 7, 3, 7, 1, 7, 2, 11, 12, 4, 7, 1, 2, 6]
     if p2_tags[:len(expected_prefix)] != expected_prefix:
         raise AssertionError(
-            f"Phase 2 preemption trace mismatch: got prefix {p2_tags[:10]}, expected {expected_prefix}"
+            f"Phase 2 QK/SRP preemption trace mismatch: got prefix {p2_tags[:16]}, expected {expected_prefix}"
         )
 
 
@@ -110,13 +112,15 @@ def run_19a_opt(vp_bin: Path, opt: str) -> dict:
 
         p2 = rep["phase2"]
         st = rep["phase5_stack"]
-        assert p2["high_ran_right_after_low"] == 1, f"Phase 2 HIGH preemption fail: {p2}"
-        assert p2["med_ran_after_high"] == 1, f"Phase 2 MED order fail: {p2}"
+        assert p2["nested_preempt_ok"] == 1, f"Phase 2 nested LIFO preemption fail: {p2}"
+        assert p2["high_b_no_preempt_high_a"] == 1, f"Phase 2 peer HIGH_B preempted HIGH_A: {p2}"
+        assert p2["lock_deferred_ok"] == 1, f"Phase 2 sched_lock deferral fail: {p2}"
         assert p2["simul_both_handled"] == 1, f"Phase 2 simultaneous MEI+MTI fail: {p2}"
         assert p2["mepc_regs_intact"] == 1, f"Phase 2 register/mepc integrity fail: {p2}"
-        assert st["stack_bottom"] < p2["isr_sp"] < p2["low_sp"] < st["stack_top"], (
+        assert st["stack_bottom"] < p2["isr_sp"] < p2["high_sp"] < p2["med_sp"] < p2["low_sp"] < st["stack_top"], (
             f"Shared downward stack invariant violated: bot=0x{st['stack_bottom']:x} "
-            f"isr_sp=0x{p2['isr_sp']:x} low_sp=0x{p2['low_sp']:x} top=0x{st['stack_top']:x}"
+            f"isr=0x{p2['isr_sp']:x} high=0x{p2['high_sp']:x} med=0x{p2['med_sp']:x} "
+            f"low=0x{p2['low_sp']:x} top=0x{st['stack_top']:x}"
         )
         verify_trace_preemption_sequence(rep["trace"])
 
@@ -131,24 +135,33 @@ def run_19a_opt(vp_bin: Path, opt: str) -> dict:
         assert p4["other_runs_while_waiting"] > 0, f"Phase 4 blocking spin detected: {p4}"
 
         tel = rep["telemetry"]
-        assert tel["irq_nest_max_fw"] == 1 and tel["vp_irq_nest_max"] == 1, f"Non-nested ISR violated: {tel}"
-        assert tel["irq_preempt_posts_fw"] >= 1, f"No ISR preemption post recorded: {tel}"
+        assert tel["irq_nest_max_fw"] == 1, f"Hardware ISR non-nested invariant violated: {tel}"
+        assert tel["preempt_depth_max_fw"] >= 3 and tel["vp_trap_depth_max"] >= 3, (
+            f"Expected 3-level nested task preemption (LOW->MED->HIGH->ISR): {tel}"
+        )
+        assert tel["task_preemptions_fw"] >= 3, f"Expected >=3 task preemptions: {tel}"
 
-        max_task_su = max((su.get(k, 0) for k in ("task_high", "task_med", "task_low", "task_fsm")), default=0)
-        isr_su = 48 + su.get("n22_irq_handler", 0)
-        static_est = su.get("main", 0) + max_task_su + isr_su + 64
-        assert st["stack_used_bytes"] >= 64 and st["stack_free_bytes"] >= 2048, f"Stack watermark fail: {st}"
-        assert st["stack_used_bytes"] <= static_est + 128, (
-            f"Runtime stack ({st['stack_used_bytes']}B) exceeded static bound ({static_est}B): su={su}"
+        # Static bound for 3-level nested LIFO preemption: main + LOW + MED + HIGH + 3*64B trap + ISR + tail
+        nested_su = (
+            su.get("main", 0)
+            + su.get("task_low", 0)
+            + su.get("task_med", 0)
+            + su.get("task_high_a", 0)
+            + 3 * (64 + su.get("n22_sched_irq_tail", 0))
+            + su.get("n22_irq_handler", 0)
+            + 128
+        )
+        assert st["stack_used_bytes"] >= 192 and st["stack_free_bytes"] >= 2048, f"Stack watermark fail: {st}"
+        assert st["stack_used_bytes"] <= nested_su + 192, (
+            f"Runtime stack ({st['stack_used_bytes']}B) exceeded nested static bound ({nested_su}B): su={su}"
         )
 
         print(
             f"[19A PASS -{opt}] P1-P5=0x{rep['pass_mask']:x} | "
-            f"downward_sp: low=0x{p2['low_sp']:x} isr=0x{p2['isr_sp']:x} "
+            f"shared_sp(down): low=0x{p2['low_sp']:x} > med=0x{p2['med_sp']:x} > high=0x{p2['high_sp']:x} > isr=0x{p2['isr_sp']:x} | "
             f"used={st['stack_used_bytes']}B free={st['stack_free_bytes']}B | "
-            f"irq_nest(fw/vp)={tel['irq_nest_max_fw']}/{tel['vp_irq_nest_max']} "
-            f"irq_max={tel['irq_max_cycles_fw']}cyc({tel['vp_irq_max_ns']:.0f}ns) "
-            f"worst_slice={tel['worst_slice_cycles_fw']}cyc | "
+            f"isr_nest={tel['irq_nest_max_fw']} preempt_depth(fw/vp)={tel['preempt_depth_max_fw']}/{tel['vp_trap_depth_max']} "
+            f"preempts={tel['task_preemptions_fw']} irq_max={tel['irq_max_cycles_fw']}cyc | "
             f"race={p3['task_handled']}/{p3['vp_race_injected']} wfi={p3['wfi_entries']} | "
             f"fsm_other={p4['other_runs_while_waiting']} | G7 ILM={g7['ilm_bytes']}B"
         )
