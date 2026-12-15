@@ -1,0 +1,63 @@
+{
+  "reviewed_commit": "074bf2991c2893f664ffa809250754de689fddd1",
+  "base": "1386fd8",
+  "date": "2026-12-16",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 24,
+    "passed": 24,
+    "exit_code": 0
+  },
+  "independent": {
+    "dedup": {
+      "cases": 18,
+      "failed": 0
+    },
+    "unique": {
+      "cases": 18,
+      "failed": 0
+    },
+    "mixed_wrap": {
+      "profiles": 3,
+      "cases_per_profile": 12,
+      "failed": 0
+    },
+    "dw_fault": {
+      "cases": 112,
+      "failed": 0
+    },
+    "dw_lease": {
+      "cases": 6,
+      "failed": 0
+    },
+    "dw_identity": {
+      "cases": 48,
+      "failed": 0
+    },
+    "order_current": {
+      "cases": 336,
+      "failed": 24,
+      "exit_code": 1
+    },
+    "order_previous_1386fd8": {
+      "cases": 336,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "q1_observed": {
+      "cases": 4,
+      "failed": 4,
+      "production_fields_equal": true,
+      "exit_code": 1
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "fb0f7bde29aeb7576d7e206dd7b42885b4b49be7f0736ea6b429d614264cc771",
+    "sdio_Os.elf": "cc890e3cb07b54f18a5da23dc3c7f18fdc53026fd8f9a53a741a0a93918da901",
+    "u380_vp.exe": "9fd1f3be84031ae7f9afa69c12fe9969b74afecc5737110040a2b4998b6f685a",
+    "u380_vp_observe.exe": "c673e60ac3e267b0d0232008528632d1a270e40c347bd4f1b8ef6c93d159851c"
+  }
+}
