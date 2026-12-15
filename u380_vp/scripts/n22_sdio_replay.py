@@ -3137,6 +3137,8 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
         ("dlm_gap_oob.elf", [(".text", 0x00000000, 0x1000), (".gap", 0x10008000, 0x100)], []),
         ("ilm_lma_overflow.elf", [(".text", 0x00000000, 0xF800), (".data", 0x1000A000, 0x1000)],
          [(0x00000000, 0x00000000, 0xF800, 0xF800), (0x1000A000, 0x0000F800, 0x1000, 0x1000)]),
+        ("dlm_ptload_stack_exhaust.elf", [(".text", 0x00000000, 0x1000), (".bss", 0x1000A000, 0x8)],
+         [(0x00000000, 0x00000000, 0x1000, 0x1000), (0x1000A000, 0x00001000, 0x0, 0x6000)]),
     ]
     cal_tool = ROOT / "tools" / "sdio_capture_cal.py"
     for fname, secs, phs in oob_cases:
@@ -3144,6 +3146,8 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
         ef.write_bytes(_mk_synth_elf(secs, phs))
         g7_neg = audit_elf_gate_g7(ef)
         assert not g7_neg["gate_g7_ok"], f"18C OOB ELF {fname} was wrongly accepted: {g7_neg}"
+        if fname == "dlm_ptload_stack_exhaust.elf":
+            assert g7_neg["stack_headroom_bytes"] == 0, f"Expected 0 stack headroom for full-DATA PT_LOAD: {g7_neg}"
 
     # 18C Negative Guard 2: Corrupted RX & TX captures must return non-zero exit code from CLI
     bad_rx = out_dir / "bad_rx.bin"
@@ -3182,7 +3186,7 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
 
     print(
         f"[V0.9.6 18C] Real-Board CMD53 Capture Calibrator (VP replay={got_bus_us:.2f}us vs {exp_bus_us:.2f}us), "
-        f"Bad-Capture RC!=0 & Gate G7 ELF Budget (+3 OOB Neg) PASS: "
+        f"Bad-Capture RC!=0 & Gate G7 ELF Budget (+4 OOB/Stack Neg) PASS: "
         f"-O2 ILM={g7_o2['ilm_span']}B/{g7_o2['ilm_limit']}B ({g7_o2['ilm_util_pct']}%) stack_hdrm={g7_o2['stack_headroom_bytes']}B | "
         f"-Os ILM={g7_os['ilm_span']}B/{g7_os['ilm_limit']}B ({g7_os['ilm_util_pct']}%) stack_hdrm={g7_os['stack_headroom_bytes']}B"
     )

@@ -232,10 +232,11 @@ def calibrate_profile_from_samples(samples_obj: dict[str, Any]) -> dict[str, Any
             block_gap_us = round(max(0.0, slope), 3)
             cmd53_us = round(max(0.0, intercept), 3)
         else:
-            med_ov = statistics.median(ys)
+            ys_single = [ov - float(b - 1) * block_gap_us for b, ov in residuals]
+            med_ov = statistics.median(ys_single)
             if med_ov < -1e-6:
                 raise ValueError(
-                    f"Inconsistent CMD53 timing samples: overhead after wire+sched+turnaround is negative ({med_ov:.4f} us)"
+                    f"Inconsistent CMD53 timing samples: overhead after wire+sched+turnaround+block_gap is negative ({med_ov:.4f} us)"
                 )
             cmd53_us = round(max(0.0, med_ov), 3)
 
@@ -351,17 +352,29 @@ def audit_elf_gate_g7(elf_path: Path) -> dict[str, Any]:
         vma_end = p_vaddr + p_memsz
         if _overlaps_fixed_dlm(p_vaddr, vma_end):
             overlap_fixed_dlm.append(f"PT_LOAD[{i}].vma@0x{p_vaddr:08x}+0x{p_memsz:x}")
-        elif not (_in_ilm(p_vaddr, vma_end) or _in_dlm_data(p_vaddr, vma_end)):
+            if vma_end > DLM_DATA_BASE:
+                dlm_end = max(dlm_end, vma_end)
+        elif _in_ilm(p_vaddr, vma_end):
+            ilm_end = max(ilm_end, vma_end)
+        elif _in_dlm_data(p_vaddr, vma_end):
+            dlm_end = max(dlm_end, vma_end)
+        else:
+            if ILM_BASE <= p_vaddr < ILM_END:
+                ilm_end = max(ilm_end, vma_end)
+            elif DLM_DATA_BASE <= p_vaddr < DLM_DATA_END:
+                dlm_end = max(dlm_end, vma_end)
             out_of_bounds_segments.append(f"PT_LOAD[{i}].vma@0x{p_vaddr:08x}+0x{p_memsz:x}")
         if p_filesz > 0:
             lma_end = p_paddr + p_filesz
             if _in_ilm(p_paddr, lma_end):
                 ilm_end = max(ilm_end, lma_end)
             elif _in_dlm_data(p_paddr, lma_end):
-                pass
+                dlm_end = max(dlm_end, lma_end)
             else:
                 if ILM_BASE <= p_paddr < ILM_END:
                     ilm_end = max(ilm_end, lma_end)
+                elif DLM_DATA_BASE <= p_paddr < DLM_DATA_END:
+                    dlm_end = max(dlm_end, lma_end)
                 out_of_bounds_segments.append(f"PT_LOAD[{i}].lma@0x{p_paddr:08x}+0x{p_filesz:x}")
 
     ilm_span = ilm_end - ILM_BASE
@@ -430,6 +443,17 @@ def run_self_test() -> dict[str, Any]:
         prev_dir = t["dir"]
         pred = predict_cmd53_dur_us(prof, t["blocks"], turnaround=is_ta)
         assert abs(pred - t["dur_us"]) < 0.01, f"Replay deviation: pred={pred}, measured={t['dur_us']}"
+
+    # Single-block-count calibration must subtract (blocks - 1) * block_gap_us so replay matches exactly
+    single_blk_in = {
+        "sdio_rate_mb_s": 50.0,
+        "cmd53_txns": [{"blocks": 4, "dur_us": 45.96}],
+        "sdio_chip_sched_us": 4.0,
+        "sdio_block_gap_us": 0.3,
+    }
+    prof_single = calibrate_profile_from_samples(single_blk_in)
+    pred_single = predict_cmd53_dur_us(prof_single, 4, turnaround=False)
+    assert abs(pred_single - 45.96) < 0.01, f"Single-block replay deviation: pred={pred_single}, prof={prof_single}"
 
     with tempfile.TemporaryDirectory() as td:
         pfile = Path(td) / "cal_profile.json"
