@@ -1,0 +1,78 @@
+{
+  "reviewed_commit": "825cfb0cef6825dc46d8fef8456d93a09427a0c0",
+  "merge_commit": "19f4a3a7238cde928eea7d224a97628fc4ef8522",
+  "date": "2026-12-16",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 24,
+    "passed": 24,
+    "exit_code": 0
+  },
+  "independent": {
+    "order_matrix.json": {
+      "cases": 336,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "pressure_dedup.json": {
+      "cases": 18,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "pressure_unique.json": {
+      "cases": 18,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_fault_safety.json": {
+      "cases": 112,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_lease.json": {
+      "cases": 6,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_staged_identity.json": {
+      "cases": 48,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "q1_exact_timing.json": {
+      "cases": 8,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "q1_observer_parity.json": {
+      "cases": 4,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "target_mixed_wrap.json": {
+      "cases": 12,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "cmdq_mixed_wrap.json": {
+      "cases": 12,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_mixed_wrap.json": {
+      "cases": 12,
+      "failed": 0,
+      "exit_code": 0
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "13116d4796bc3e817da42f2a4aecea4323e73d4a92b6dc946b5c9ae9950b4235",
+    "sdio_Os.elf": "b2f5b4be0ec02c161f706bba6e65e6e6eb5071ec35bc47efa5cdb8bc744a2b23",
+    "u380_vp.exe": "7ee76fb91636f7625317577cf2b20a4960f76cb74892e38fea63dd17c48da4f9",
+    "u380_vp_observe.exe": "2ca0b8672a4a9159d2d2c9b505ed564e34808f359141e8bda548702499c83b4f"
+  },
+  "merge_implementation_identity": "PASS"
+}

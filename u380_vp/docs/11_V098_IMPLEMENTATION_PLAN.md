@@ -1,14 +1,12 @@
 # V0.9.8 开发任务书：CMD/RSP 流水线与 DW DMA2
 
-最新阶段状态：**03a32b6已通过Windows + Andes GCC14.2.0 22/22全量、上轮3P1/1P2闭环及新增48项暂存身份矩阵**，已合并至master `ab676927402169bb26434071d5b331bb527b3a6a`。[完整验收与下一阶段入口](../../reviews/v098-03a32b6/README.md)。
+最新阶段状态：**825cfb0已通过Windows + Andes GCC14.2.0 24/24全量、336/336顺序矩阵及40/80 µs分立Q1合约，已合并至master `19f4a3a7238cde928eea7d224a97628fc4ef8522`**。[本轮完整验收](../../reviews/v098-825cfb0/README.md)。
 
-产品集成联合复审：[1386fd8 Windows24/24及扩展验收](../../reviews/v098-1386fd8/README.md)。Stage1/2标准套件通过，但独立发现上下文满/去重后的Scratch跨包损坏P0和新profile mixed延迟门禁P1；先在现有feat/v098-integrated-datapath修复，再推进Stage3。该开发分支尚未合并，03a32b6仍是已验收实现基线。
+产品Stage1/2已完成CMD/RSP DL冷miss流水与原生DW后端接入，并保留target兼容。UL及失效重取仍有同步查表路径，40 µs SDIO线缆未提前完成的边界继续明确报告，80 µs全线缆合约独立通过。32KiB DLM/ROM分段仍是拟议目标。
 
-074bf29修复复验：[Windows24/24及原P0/P1独立用例通过](../../reviews/v098-074bf29/README.md)。新控制时序336项中24项出现同流乱序；Q1取接口读起点为出口的守卫仍有假通过，精确观测4/4未满足声明条件。请先闭环这2项P1，保留原数据与mixed修复，再合并/进入Stage3。
+**下一步只做Stage3三路综合评测与资源收口**，从最新master直接切 `feat/v098-stage3-evaluation`，执行[Stage3任务书](12_V098_STAGE3_EVALUATION.md)。不从旧开发分支嵌套派生，不把产品评测与新ROM/DLM布局一起实施。
 
-历史复审：[f79d92b](../../reviews/v098-f79d92b/README.md)、[392f131](../../reviews/v098-392f131/README.md)、[fb5fbfd](../../reviews/v098-fb5fbfd/README.md)。这些固定历史提交的阻塞问题已由03a32b6及前置修复闭环。
-
-当前验收范围是步骤1–4的组件与SDIO WAIT隔离阶段；SDIO产品固件仍使用同步DMA1与旧DMA2后端。下一阶段先把已验证的包上下文/CMD-RSP流水接入产品固件，再切原生DW，按步骤5做同流量综合验收。32KiB DLM/ROM分段属于另外的待实现目标，不能由本次PASS推定完成。
+历史复审：[03a32b6](../../reviews/v098-03a32b6/README.md)、[1386fd8](../../reviews/v098-1386fd8/README.md)、[074bf29](../../reviews/v098-074bf29/README.md)。其中P0/P1修复与测量口径问题已由825cfb0及前置修复闭环；固定历史提交的报告保留用于复现。更早[f79d92b](../../reviews/v098-f79d92b/README.md)、[392f131](../../reviews/v098-392f131/README.md)、[fb5fbfd](../../reviews/v098-fb5fbfd/README.md)属于组件验收历史。
 
 2026-12-15。执行对象：Gemini 开发、GPT Windows 验收、ASIC 接口协作。本文是已授权方向的分步交付建议；接口语义以 [Spec 09](09_N22_CMD_RSP_DMA_SPEC.md) 为准。候选寄存器和性能预算仍需通过实现/测量确认。
 
@@ -28,12 +26,12 @@
 git fetch origin
 git switch master
 git pull --ff-only origin master
-git switch -c feat/v098-integrated-datapath
+git switch -c feat/v098-stage3-evaluation
 ```
 
-执行前保存自己的工作区；若同名分支已存在，检查基线后继续，不覆盖现有工作。后续产品集成从最新master直接切一个分支，不从历史feat/v097或旧feat/v098分支派生，不新增Batch子分支；产品CMD/RSP接入、DW后端接入、综合验收依序提交。每步提交明确范围、日志和退出码，便于独立复审。GPT验收后按阶段合回master。
+执行前保存自己的工作区；若同名分支已存在，检查基线后继续，不覆盖现有工作。Stage3从最新master直接切一个分支，不从历史feat/v097或已合并集成分支派生，不新增Batch子分支；评测入口、矩阵、归因报告依序提交。每步提交明确范围、日志和退出码，便于独立复审。GPT验收后按阶段合回master。
 
-本任务书的步骤1–4已有上述阶段实现与验收；以下候选性能目标仍需在统一产品固件中量化，尚未由组件验收证明全部达成。
+本任务书的步骤1–4及产品Stage1/2已有上述实现与验收；以下历史设计要求保留为对照，当前执行优先遵循Stage3任务书。所有候选协作性能目标仍需量化，不由某个Q1角点推定全部达成。
 
 ## 2. 优先交付的行为
 
@@ -166,7 +164,7 @@ Spec 09的200 MHz候选目标继续使用：
 
 每步送审包含commit范围、实际HEAD、可运行命令、退出码、O2/Os日志、输入向量来源和独立预期。Windows最终验收用Andes GCC14.2.0；Debian GCC结果作为交叉验证。保留旧19组全部门禁，新套件单独接入run_all.py。
 
-## 6. 第一轮给Gemini的明确任务
+## 6. 历史首轮给Gemini的任务（已完成，当前执行Stage3任务书）
 
 先交付**步骤1**与**步骤2的COPY最小闭环**，附队列满/响应预留/错误/回零向量。之后马上进入**步骤3的Q1纵向链路**，以真实N22固件证明miss/hit并行；不要等所有计算opcode和DW功能堆齐后才验证流水收益。
 
