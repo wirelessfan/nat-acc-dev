@@ -48,7 +48,9 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                             const std::string& scenario_path, const std::string& out_json_path,
                             double mhz, double sim_us,
                             AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
-                            HyperRamTlm& hyperram, CellularDtdTlm& dtd);
+                            HyperRamTlm& hyperram, CellularDtdTlm& dtd,
+                            const sc_core::sc_signal<bool>* sig_irq1_dma1 = nullptr,
+                            const CmdRspDma1Tlm* cmdq_dma1 = nullptr);
 
 int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
                              const std::string& out_json_path,

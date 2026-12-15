@@ -17,6 +17,7 @@
 #include "n22_sdio_abi.h"
 #include "u380_dma2_sg_regs.h"
 #include "n22_rtc_sched.h"
+#include "u380_cmd_rsp_ssot.h"
 
 /* Bare-metal SoC Memory Map (exact match to u380_mem_map.hpp) */
 #define N22_DLM_BASE            0x10000000U
@@ -173,8 +174,323 @@ static inline uint16_t csum_update_u32(uint16_t old_csum, uint32_t old_val, uint
     return csum_update_u16(c, (uint16_t)(old_val & 0xFFFFU), (uint16_t)(new_val & 0xFFFFU));
 }
 
+/* ==================== V0.9.8 Universal DMA1 CMD/RSP Async Pipeline ==================== */
+#define SDI1_DL_CTX_COUNT       16U /* U380_DLM_PKT_CTX_POOL_BYTES / 128U */
+#define SDI1_DL_CTX_FREE        0U
+#define SDI1_DL_CTX_WAIT_ENTRY  1U
+#define SDI1_DL_CTX_READY       2U
+
+#define SDI1_ESLOT_FREE         0U
+#define SDI1_ESLOT_INFLIGHT     1U
+#define SDI1_ESLOT_READY        2U
+#define SDI1_ESLOT_ERR          3U
+
+typedef struct {
+    uint32_t fid;             /* 0 */
+    uint32_t batch_id;        /* 4 */
+    uint32_t dl_ddr;          /* 8 */
+    uint32_t now_tick;        /* 12 */
+    uint32_t src_ip;          /* 16 */
+    uint32_t dst_ip;          /* 20 */
+    uint32_t l3_len;          /* 24 */
+    uint32_t ip_tot_len;      /* 28 */
+    uint16_t entry_idx;       /* 32 */
+    uint16_t src_port;        /* 34 */
+    uint16_t dst_port;        /* 36 */
+    uint16_t slot;            /* 38 */
+    uint8_t  state;           /* 40 */
+    uint8_t  eslot_idx;       /* 41 */
+    uint8_t  hdr_fetch;       /* 42 */
+    uint8_t  ihl;             /* 43 */
+    uint8_t  ip_proto;        /* 44 */
+    uint8_t  nat_proto;       /* 45 */
+    uint8_t  ttl;             /* 46 */
+    uint8_t  pgen;            /* 47 */
+    uint8_t  inv_dirty;       /* 48 */
+    uint8_t  err_flag;        /* 49 */
+    uint8_t  dma1_kicks;      /* 50 */
+    uint8_t  rsvd0;           /* 51 */
+    uint32_t rsvd1[3];        /* 52..63 */
+    uint8_t  hdr_copy[64];    /* 64..127 */
+} sdi1_dl_miss_ctx_t;
+
+_Static_assert(sizeof(sdi1_dl_miss_ctx_t) == 128U, "sdi1_dl_miss_ctx_t must be 128 bytes");
+
+typedef struct {
+    uint16_t entry_idx;
+    uint8_t  state;
+    uint8_t  stale;
+    uint8_t  ref_cnt;
+    uint8_t  rsvd[3];
+    uint32_t cookie;
+} sdi1_dl_eslot_meta_t;
+
+static uint32_t                 g_cmdq_enabled = 0U;
+static uint32_t                 g_cmdq_cmd_prod = 0U;
+static uint32_t                 g_cmdq_rsp_cons = 0U;
+static uint32_t                 g_cmdq_epoch = 1U;
+static uint32_t                 g_cmdq_ring_depth = U380_CMDQ_DEFAULT_DEPTH;
+static uint32_t                 g_cmdq_ring_mask = U380_CMDQ_DEFAULT_DEPTH - 1U;
+static uint32_t                 g_cmdq_async_seq = 1U;
+static uint32_t                 g_cmdq_sync_seq = 1U;
+static sdi1_dl_eslot_meta_t     g_dl_eslot_meta[SDI1_DL_CTX_COUNT];
+static uint8_t                  g_dl_ctx_fifo[SDI1_DL_CTX_COUNT];
+static uint32_t                 g_dl_ctx_fifo_cnt = 0U;
+static uint32_t                 g_dl_miss_active_cnt = 0U;
+static uint32_t                 g_dl_miss_ready_cnt = 0U;
+static uint32_t                 g_dl_deferred_cons = 0U;
+static uint32_t                 g_cmdq_irq_armed = 0U;
+static nat_sw_elephant_cache_t *g_sw_cache_global = 0;
+
+static inline u380_cmdq_mmio_t *cmdq_mmio(void) {
+    return (u380_cmdq_mmio_t *)(uintptr_t)DMA1_NAT_MMIO_BASE;
+}
+static inline sdi1_dl_miss_ctx_t *dl_ctx_pool(void) {
+    return (sdi1_dl_miss_ctx_t *)(uintptr_t)U380_DLM_PKT_CTX_POOL_ADDR;
+}
+static inline nat_hot_entry_t *dl_eslot_buf(uint32_t eidx) {
+    return (nat_hot_entry_t *)(uintptr_t)(SDI1_DLM_CMDQ_ESLOTS_ADDR + (eidx << 5));
+}
+static inline int cmdq_has_rsp(void) {
+    return (__builtin_expect(g_dl_miss_active_cnt != 0U, 0)) &&
+           (cmdq_mmio()->rsp_prod != g_cmdq_rsp_cons);
+}
+
+static inline void dl_account_consumed(n22_sdio_ctrl_t *ctrl, uint32_t cnt) {
+    if (cnt == 0U) return;
+    if (__builtin_expect(g_dl_miss_active_cnt == 0U, 1)) {
+        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + cnt;
+    } else {
+        g_dl_deferred_cons += cnt;
+    }
+}
+
+static inline void dl_flush_deferred_consumed(n22_sdio_ctrl_t *ctrl) {
+    if (g_dl_miss_active_cnt == 0U && g_dl_deferred_cons > 0U) {
+        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + g_dl_deferred_cons;
+        g_dl_deferred_cons = 0U;
+    }
+}
+
+/* Forward declaration for SW cache insert from async RSP reaper */
+static inline void sw_cache_insert(nat_sw_elephant_cache_t *c, uint16_t idx, uint32_t now_tick, const nat_hot_entry_t *e);
+
+static void cmdq_init(n22_sdio_ctrl_t *ctrl) {
+    u380_cmdq_mmio_t *m = cmdq_mmio();
+    g_cmdq_enabled = 0U;
+    g_dl_ctx_fifo_cnt = 0U;
+    g_dl_miss_active_cnt = 0U;
+    g_dl_miss_ready_cnt = 0U;
+    g_dl_deferred_cons = 0U;
+    ctrl->fw_cmdq_enabled = 0U;
+    ctrl->fw_cmdq_inflight = 0U;
+
+    if (u380_cmdq_check_abi(m, U380_CMDQ_CAP_COPY) != 0) {
+        return;
+    }
+
+    m->ctrl = U380_CMDQ_CTRL_RESET;
+    u380_dma_io_mb();
+    while ((m->status & U380_CMDQ_STAT_QUIESCED) == 0U) { }
+
+    m->cmd_base        = u380_n22_cpu_to_dma_bus(U380_DLM_CMD_RING_ADDR);
+    m->cmd_log2_depth  = U380_CMDQ_DEFAULT_LOG2_DEPTH;
+    m->rsp_base        = u380_n22_cpu_to_dma_bus(U380_DLM_RSP_RING_ADDR);
+    m->rsp_log2_depth  = U380_CMDQ_DEFAULT_LOG2_DEPTH;
+    g_cmdq_epoch       = 1U;
+    m->queue_epoch     = g_cmdq_epoch;
+    m->irq_threshold   = 1U;
+    m->irq_timeout_cyc = 0U;
+    m->irq_enable      = U380_CMDQ_IRQ_RSP_NONEMPTY;
+    m->irq_arm         = 0U;
+    u380_dma_io_mb();
+    m->ctrl            = U380_CMDQ_CTRL_ENABLE;
+    u380_dma_io_mb();
+
+    g_cmdq_ring_depth = U380_CMDQ_DEFAULT_DEPTH;
+    g_cmdq_ring_mask  = U380_CMDQ_DEFAULT_DEPTH - 1U;
+    g_cmdq_cmd_prod   = m->cmd_prod;
+    g_cmdq_rsp_cons   = m->rsp_cons;
+    g_cmdq_async_seq  = 1U;
+    g_cmdq_sync_seq   = 1U;
+
+    sdi1_dl_miss_ctx_t *pool = dl_ctx_pool();
+    for (uint32_t i = 0U; i < SDI1_DL_CTX_COUNT; ++i) {
+        pool[i].state = SDI1_DL_CTX_FREE;
+        g_dl_eslot_meta[i].state   = SDI1_ESLOT_FREE;
+        g_dl_eslot_meta[i].stale   = 0U;
+        g_dl_eslot_meta[i].ref_cnt = 0U;
+        g_dl_eslot_meta[i].cookie  = 0U;
+        g_dl_eslot_meta[i].entry_idx = 0xFFFFU;
+    }
+
+    g_cmdq_enabled = 1U;
+    ctrl->fw_cmdq_enabled = 1U;
+}
+
+static void cmdq_handle_async_rsp(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache,
+                                  const u380_rsp_desc_t *rsp) {
+    if (rsp->queue_epoch != g_cmdq_epoch) {
+        ctrl->fw_cmdq_stale_drops++;
+        return;
+    }
+    uint32_t eidx = rsp->cookie & 0x0FU;
+    sdi1_dl_eslot_meta_t *em = &g_dl_eslot_meta[eidx];
+    if (em->state != SDI1_ESLOT_INFLIGHT || em->cookie != rsp->cookie) {
+        ctrl->fw_cmdq_stale_drops++;
+        return;
+    }
+
+    ctrl->fw_cmdq_reaped++;
+    if (ctrl->fw_cmdq_inflight > 0U) {
+        ctrl->fw_cmdq_inflight = ctrl->fw_cmdq_inflight - 1U;
+    }
+
+    if (rsp->status != U380_RSP_OK || rsp->completed_bytes != sizeof(nat_hot_entry_t)) {
+        em->state = SDI1_ESLOT_ERR;
+        ctrl->fw_cmdq_errs++;
+    } else {
+        em->state = SDI1_ESLOT_READY;
+        if (em->stale) {
+            ctrl->fw_cmdq_stale_drops++;
+        } else if (cache != 0) {
+            const nat_hot_entry_t *ent = dl_eslot_buf(eidx);
+            const volatile nat_client_entry_t *clients =
+                (const volatile nat_client_entry_t *)(uintptr_t)(SRAM_BASE + SRAM_CLIENT_OFFSET);
+            const volatile nat_client_entry_t *cl = &clients[ent->client_idx & 0x0FU];
+            if ((ent->flags & NAT_FLAG_VALID) && (cl->flags & 1U) && cl->client_gen == ent->client_gen) {
+                sw_cache_insert(cache, em->entry_idx, 0U, ent);
+            }
+        }
+    }
+
+    sdi1_dl_miss_ctx_t *pool = dl_ctx_pool();
+    for (uint32_t k = 0U; k < g_dl_ctx_fifo_cnt; ++k) {
+        sdi1_dl_miss_ctx_t *c = &pool[g_dl_ctx_fifo[k]];
+        if (c->state == SDI1_DL_CTX_WAIT_ENTRY && c->eslot_idx == (uint8_t)eidx) {
+            c->state = SDI1_DL_CTX_READY;
+            c->err_flag = (em->state == SDI1_ESLOT_ERR) ? 1U : 0U;
+            g_dl_miss_ready_cnt++;
+        }
+    }
+}
+
+static uint32_t cmdq_reap_rsps(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache) {
+    if (!g_cmdq_enabled) return 0U;
+    u380_cmdq_mmio_t *m = cmdq_mmio();
+    const u380_rsp_desc_t *rsp_ring = (const u380_rsp_desc_t *)(uintptr_t)U380_DLM_RSP_RING_ADDR;
+    uint32_t reaped = 0U;
+    uint32_t rprod = m->rsp_prod;
+    if (rprod == g_cmdq_rsp_cons) return 0U;
+
+    u380_dma_acquire_barrier();
+    while (g_cmdq_rsp_cons != rprod) {
+        u380_rsp_desc_t rsp = rsp_ring[g_cmdq_rsp_cons & g_cmdq_ring_mask];
+        g_cmdq_rsp_cons++;
+        if ((rsp.cookie & 0x80000000U) == 0U) {
+            cmdq_handle_async_rsp(ctrl, cache, &rsp);
+        }
+        reaped++;
+    }
+    m->rsp_cons = g_cmdq_rsp_cons;
+    u380_dma_io_mb();
+    return reaped;
+}
+
+static void cmdq_submit_copy(n22_sdio_ctrl_t *ctrl, uint32_t src_addr, uint32_t dst_addr,
+                             uint32_t len, uint32_t cookie, uint8_t prio, int track_inflight) {
+    u380_cmdq_mmio_t *m = cmdq_mmio();
+    while ((uint32_t)(g_cmdq_cmd_prod - m->cmd_cons) >= g_cmdq_ring_depth) {
+        cmdq_reap_rsps(ctrl, g_sw_cache_global);
+    }
+    u380_cmd_desc_t *cmd_ring = (u380_cmd_desc_t *)(uintptr_t)U380_DLM_CMD_RING_ADDR;
+    u380_cmd_desc_t *d = &cmd_ring[g_cmdq_cmd_prod & g_cmdq_ring_mask];
+    d->cookie      = cookie;
+    d->opcode      = U380_CMD_OP_COPY;
+    d->priority    = prio;
+    d->flags       = 0U;
+    d->src_addr    = u380_n22_cpu_to_dma_bus(src_addr);
+    d->dst_addr    = u380_n22_cpu_to_dma_bus(dst_addr);
+    d->length      = len;
+    d->param0      = 0U;
+    d->param1      = 0U;
+    d->queue_epoch = g_cmdq_epoch;
+    u380_dma_publish_barrier();
+    g_cmdq_cmd_prod++;
+    m->cmd_prod = g_cmdq_cmd_prod;
+    m->doorbell = 1U;
+    ctrl->fw_cmdq_submitted++;
+    if (track_inflight) {
+        ctrl->fw_cmdq_inflight = ctrl->fw_cmdq_inflight + 1U;
+    }
+}
+
+static inline int cmdq_find_active_eslot_for_idx(uint16_t idx) {
+    for (uint32_t e = 0U; e < SDI1_DL_CTX_COUNT; ++e) {
+        if (g_dl_eslot_meta[e].state != SDI1_ESLOT_FREE &&
+            g_dl_eslot_meta[e].entry_idx == idx &&
+            g_dl_eslot_meta[e].ref_cnt > 0U) {
+            return (int)e;
+        }
+    }
+    return -1;
+}
+
+static inline int cmdq_alloc_eslot(void) {
+    for (uint32_t e = 0U; e < SDI1_DL_CTX_COUNT; ++e) {
+        if (g_dl_eslot_meta[e].state == SDI1_ESLOT_FREE) {
+            return (int)e;
+        }
+    }
+    return -1;
+}
+
+static inline int cmdq_alloc_ctx(void) {
+    sdi1_dl_miss_ctx_t *pool = dl_ctx_pool();
+    for (uint32_t i = 0U; i < SDI1_DL_CTX_COUNT; ++i) {
+        if (pool[i].state == SDI1_DL_CTX_FREE) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 /* ==================== DMA1 & DMA2 MMIO Drivers ==================== */
 static inline int dma1_read_entry(uint16_t idx, uint32_t dlm_dst_addr) {
+    if (__builtin_expect(g_cmdq_enabled != 0U, 0)) {
+        n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
+        u380_cmdq_mmio_t *m = cmdq_mmio();
+        const u380_rsp_desc_t *rsp_ring = (const u380_rsp_desc_t *)(uintptr_t)U380_DLM_RSP_RING_ADDR;
+        uint32_t scookie = 0x80000000U | (g_cmdq_sync_seq++ & 0x7FFFFFFFU);
+        if (g_cmdq_sync_seq == 0U) g_cmdq_sync_seq = 1U;
+        uint32_t src_addr = DDR_NAT_HOT_BASE + ((uint32_t)idx << 5);
+        cmdq_submit_copy(ctrl, src_addr, SDI1_DLM_CMDQ_SYNC_SLOT, sizeof(nat_hot_entry_t),
+                         scookie, U380_CMD_PRIO_HIGH, 0);
+        for (;;) {
+            uint32_t rprod = m->rsp_prod;
+            if (rprod == g_cmdq_rsp_cons) continue;
+            u380_dma_acquire_barrier();
+            while (g_cmdq_rsp_cons != rprod) {
+                u380_rsp_desc_t rsp = rsp_ring[g_cmdq_rsp_cons & g_cmdq_ring_mask];
+                g_cmdq_rsp_cons++;
+                m->rsp_cons = g_cmdq_rsp_cons;
+                if (rsp.cookie == scookie && rsp.queue_epoch == g_cmdq_epoch) {
+                    ctrl->fw_cmdq_reaped++;
+                    if (rsp.status != U380_RSP_OK || rsp.completed_bytes != sizeof(nat_hot_entry_t)) {
+                        ctrl->fw_cmdq_errs++;
+                        return -1;
+                    }
+                    memcpy((void *)(uintptr_t)dlm_dst_addr,
+                           (const void *)(uintptr_t)SDI1_DLM_CMDQ_SYNC_SLOT,
+                           sizeof(nat_hot_entry_t));
+                    return 0;
+                }
+                if ((rsp.cookie & 0x80000000U) == 0U) {
+                    cmdq_handle_async_rsp(ctrl, g_sw_cache_global, &rsp);
+                }
+            }
+        }
+    }
     nat_prefetch_dma_regs_t *dma1 = (nat_prefetch_dma_regs_t *)DMA1_NAT_MMIO_BASE;
     __asm__ volatile("" ::: "memory");
     dma1->hot_table_base = DDR_NAT_HOT_BASE;
@@ -421,7 +737,7 @@ static inline void dl_drain_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
     uint32_t done = dma2->completed_cnt;
     while (*head != *tail && q[*head & 31U].seq <= done) {
-        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + q[*head & 31U].cnt;
+        dl_account_consumed(ctrl, q[*head & 31U].cnt);
         (*head)++;
     }
 }
@@ -433,7 +749,7 @@ static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     dl_drain_consumed(ctrl, q, head, tail);
     sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
     if (*head == *tail && dma2->completed_cnt >= seq) {
-        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + cnt;
+        dl_account_consumed(ctrl, cnt);
         return;
     }
     if (*head != *tail) {
@@ -494,6 +810,17 @@ void n22_irq_handler(uint32_t mcause) {
         ctrl->fw_ext_irq_count++;
         REG32(TRACE_IRQACK_ADDR) = 1U;
         uint32_t posted = 0U;
+        if (__builtin_expect(g_cmdq_irq_armed != 0U, 0)) {
+            cmdq_mmio()->irq_arm = 0U;
+            u380_dma_io_mb();
+            g_cmdq_irq_armed = 0U;
+        }
+        if (__builtin_expect(g_dl_miss_active_cnt != 0U, 0)) {
+            if (cmdq_has_rsp() || g_dl_miss_ready_cnt > 0U) {
+                n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+                posted = 1U;
+            }
+        }
         uint32_t inv_pending = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
         if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod || inv_pending) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
@@ -649,6 +976,18 @@ static __attribute__((noinline)) void drain_ctrl_inv_ring(
                     wf->inv_dirty = 1U;
                 }
             }
+            if (__builtin_expect(g_cmdq_enabled != 0U && g_dl_miss_active_cnt > 0U, 0)) {
+                for (uint32_t e = 0U; e < SDI1_DL_CTX_COUNT; ++e) {
+                    if (g_dl_eslot_meta[e].state != SDI1_ESLOT_FREE && g_dl_eslot_meta[e].entry_idx == idx) {
+                        g_dl_eslot_meta[e].stale = 1U;
+                    }
+                }
+                sdi1_dl_miss_ctx_t *cp = dl_ctx_pool();
+                for (uint32_t k = 0U; k < g_dl_ctx_fifo_cnt; ++k) {
+                    sdi1_dl_miss_ctx_t *c = &cp[g_dl_ctx_fifo[k]];
+                    if (c->entry_idx == idx) c->inv_dirty = 1U;
+                }
+            }
         } else if (op == SDI1_INV_OP_CLIENT_LEASE) {
             uint8_t cidx = (uint8_t)(arg0 & 0x0FU);
             for (uint32_t s = 0U; s < NAT_SW_ELEPHANT_SETS; ++s) {
@@ -667,6 +1006,20 @@ static __attribute__((noinline)) void drain_ctrl_inv_ring(
                 sdio_wait_frame_t *wf = &g_sdio_wait_q[pos & SDI1_SDIO_WAIT_SLOT_MASK];
                 if ((wf->client_idx & 0x0FU) == cidx) {
                     wf->inv_dirty = 1U;
+                }
+            }
+            if (__builtin_expect(g_cmdq_enabled != 0U && g_dl_miss_active_cnt > 0U, 0)) {
+                for (uint32_t e = 0U; e < SDI1_DL_CTX_COUNT; ++e) {
+                    if (g_dl_eslot_meta[e].state == SDI1_ESLOT_INFLIGHT) {
+                        g_dl_eslot_meta[e].stale = 1U;
+                    } else if (g_dl_eslot_meta[e].state == SDI1_ESLOT_READY &&
+                               (dl_eslot_buf(e)->client_idx & 0x0FU) == cidx) {
+                        g_dl_eslot_meta[e].stale = 1U;
+                    }
+                }
+                sdi1_dl_miss_ctx_t *cp = dl_ctx_pool();
+                for (uint32_t k = 0U; k < g_dl_ctx_fifo_cnt; ++k) {
+                    cp[g_dl_ctx_fifo[k]].inv_dirty = 1U;
                 }
             }
         } else if (op == SDI1_INV_OP_STATIC_RULES) {
@@ -690,6 +1043,17 @@ static __attribute__((noinline)) void drain_ctrl_inv_ring(
             }
             for (uint32_t pos = g_sdio_wait_head; pos != g_sdio_wait_tail; ++pos) {
                 g_sdio_wait_q[pos & SDI1_SDIO_WAIT_SLOT_MASK].inv_dirty = 1U;
+            }
+            if (__builtin_expect(g_cmdq_enabled != 0U && g_dl_miss_active_cnt > 0U, 0)) {
+                for (uint32_t e = 0U; e < SDI1_DL_CTX_COUNT; ++e) {
+                    if (g_dl_eslot_meta[e].state != SDI1_ESLOT_FREE) {
+                        g_dl_eslot_meta[e].stale = 1U;
+                    }
+                }
+                sdi1_dl_miss_ctx_t *cp = dl_ctx_pool();
+                for (uint32_t k = 0U; k < g_dl_ctx_fifo_cnt; ++k) {
+                    cp[g_dl_ctx_fifo[k]].inv_dirty = 1U;
+                }
             }
         }
         ctrl->fw_ctrl_inv_processed++;
@@ -990,6 +1354,7 @@ static inline int sdio_wait_ready(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) 
 }
 
 static inline int dl_has_runnable_work(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {
+    if (g_cmdq_enabled && (cmdq_has_rsp() || g_dl_miss_ready_cnt > 0U)) return 1;
     if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) return 1;
     return sdio_wait_ready(ctrl, pool);
 }
@@ -1431,6 +1796,592 @@ static __attribute__((noinline)) void drain_sdio_wait_q(
     }
 }
 
+static __attribute__((noinline)) uint32_t drain_dl_miss_ready(
+    n22_sdio_ctrl_t *ctrl,
+    nat_sw_elephant_cache_t *cache,
+    sdi1_static_cache_t *sc,
+    tx_pool_state_t *pool,
+    ul_parser_state_t *ul_st,
+    uint32_t *dtd_slot_cursor,
+    uint32_t *dtd_submitted
+) {
+    if (!g_cmdq_enabled) return 0U;
+    cmdq_reap_rsps(ctrl, cache);
+    if (g_dl_miss_ready_cnt == 0U) return 0U;
+
+    const volatile nat_client_entry_t *clients =
+        (const volatile nat_client_entry_t *)(uintptr_t)(SRAM_BASE + SRAM_CLIENT_OFFSET);
+    const uint32_t dmode = ctrl->dma2_mode;
+    uint8_t *rx_scratch = (uint8_t *)(uintptr_t)SDI1_DLM_RX_SCRATCH_ADDR;
+    uint32_t slot_busy_seq[4] = {0U, 0U, 0U, 0U};
+    uint32_t sdio_max_f = ctrl->sdio_max_frames ? ctrl->sdio_max_frames : 32U;
+    uint32_t sdio_max_d = ctrl->sdio_adma_max_descs ? ctrl->sdio_adma_max_descs : SDI1_ADMA_MAX_DESCS;
+
+    tx_builder_t usb_b, sdio_b, l3_b;
+    usb_b.has_slot = 0U; usb_b.fwd_cnt = 0U;
+    sdio_b.has_slot = 0U; sdio_b.fwd_cnt = 0U;
+    l3_b.has_slot = 0U; l3_b.fwd_cnt = 0U;
+    uint32_t last_usb_bid = 0U, last_sdio_bid = 0U, last_l3_bid = 0U;
+
+    sdi1_dl_miss_ctx_t *cpool = dl_ctx_pool();
+    uint32_t drained = 0U;
+    uint32_t new_cnt = 0U;
+
+    for (uint32_t k = 0U; k < g_dl_ctx_fifo_cnt; ++k) {
+        uint8_t cid = g_dl_ctx_fifo[k];
+        sdi1_dl_miss_ctx_t *c = &cpool[cid];
+        if (c->state != SDI1_DL_CTX_READY) {
+            g_dl_ctx_fifo[new_cnt++] = cid;
+            continue;
+        }
+
+        if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
+            drain_ctrl_inv_ring(ctrl, cache, sc);
+        }
+
+        uint32_t eidx = (uint32_t)c->eslot_idx;
+        sdi1_dl_eslot_meta_t *em = &g_dl_eslot_meta[eidx];
+        uint32_t act = SDI1_ACT_PUNT_ENTRY;
+        uint32_t lan_ip = 0U;
+        uint16_t lan_port = 0U;
+        uint8_t  client_idx = 0U;
+        uint8_t  stg_client_gen = 0U;
+        uint8_t  dma1_kicks = c->dma1_kicks;
+        nat_hot_entry_t entry;
+        int entry_ok = 0;
+
+        set_phase(SDI1_PHASE_NAT);
+        if (c->inv_dirty || em->stale) {
+            /* Re-fetch fresh entry after mid-flight invalidation; never trust stale result */
+            set_phase(SDI1_PHASE_DMA);
+            int rerr = dma1_read_entry(c->entry_idx, (uint32_t)(uintptr_t)&entry);
+            set_phase(SDI1_PHASE_NAT);
+            dma1_kicks++;
+            if (rerr != 0) {
+                ctrl->fw_dma_err_count++;
+                act = SDI1_ACT_DMA_ERR;
+            } else {
+                entry_ok = 1;
+            }
+        } else if (c->err_flag || em->state == SDI1_ESLOT_ERR) {
+            ctrl->fw_dma_err_count++;
+            act = SDI1_ACT_DMA_ERR;
+        } else {
+            entry = *dl_eslot_buf(eidx);
+            entry_ok = 1;
+        }
+
+        if (entry_ok) {
+            uint8_t eproto = (uint8_t)((entry.flags & NAT_FLAG_PROTO_MASK) >> NAT_FLAG_PROTO_SHIFT);
+            if (!(entry.flags & NAT_FLAG_VALID) || eproto != c->nat_proto ||
+                entry.remote_ip != c->src_ip || entry.remote_port != c->src_port) {
+                act = SDI1_ACT_PUNT_ENTRY;
+            } else if ((entry.port_gen & 0x3U) != c->pgen) {
+                act = SDI1_ACT_PUNT_PORT_GEN;
+            } else {
+                client_idx = entry.client_idx;
+                const volatile nat_client_entry_t *cl_chk = &clients[client_idx & 0x0FU];
+                if (!(cl_chk->flags & 1U) || cl_chk->client_gen != entry.client_gen) {
+                    act = SDI1_ACT_PUNT_CLIENT_GEN;
+                } else {
+                    lan_ip         = cl_chk->lan_ip;
+                    lan_port       = entry.lan_port;
+                    stg_client_gen = entry.client_gen;
+                    act            = SDI1_ACT_DL_DMA_HIT;
+                }
+            }
+        }
+
+        if (act != SDI1_ACT_DL_DMA_HIT) {
+            if (sdi1_is_punt_action(act)) {
+                sdi1_push_punt(ctrl, c->fid, 1U, act, c->l3_len, c->dl_ddr,
+                               0xFFFFFFFFU, c->slot, ctrl->dl_slot_gen[c->slot]);
+            }
+            set_phase(SDI1_PHASE_SCHED);
+            post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, act, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, 0U);
+        } else {
+            uint32_t hdr_fetch = (uint32_t)c->hdr_fetch;
+            uint32_t l3_len    = c->l3_len;
+            uint32_t ihl       = (uint32_t)c->ihl;
+            uint8_t  ip_proto  = c->ip_proto;
+            uint32_t tslot_idx = (dmode == SDI1_DMA2_MODE_SYNC) ? 0U : (drained & 3U);
+            if (dmode != SDI1_DMA2_MODE_SYNC && slot_busy_seq[tslot_idx] != 0U) {
+                dma2_wait_seq(slot_busy_seq[tslot_idx]);
+                slot_busy_seq[tslot_idx] = 0U;
+            }
+            uint32_t tx_scratch_addr = SDI1_DLM_TX_SCRATCH_ADDR + (tslot_idx << 7);
+            uint8_t *tx_scratch      = (uint8_t *)(uintptr_t)tx_scratch_addr;
+            uint8_t *l3              = tx_scratch + 58U;
+            memcpy(l3, c->hdr_copy, hdr_fetch);
+
+            /* DNAT + RFC 1624 incremental checksum update */
+            uint16_t old_ip_csum = rd_be16(l3 + 10U);
+            uint16_t old_ttl_p   = rd_be16(l3 + 8U);
+            l3[8] = (uint8_t)(c->ttl - 1U);
+            uint16_t new_ttl_p   = rd_be16(l3 + 8U);
+            wr_be32(l3 + 16U, lan_ip);
+            uint16_t c1 = csum_update_u16(old_ip_csum, old_ttl_p, new_ttl_p);
+            uint16_t c2 = csum_update_u32(c1, c->dst_ip, lan_ip);
+            wr_be16(l3 + 10U, c2);
+
+            wr_be16(l3 + ihl + 2U, lan_port);
+            if (ip_proto == 6U) {
+                uint16_t old_l4 = rd_be16(l3 + ihl + 16U);
+                uint16_t nc = csum_update_u32(old_l4, c->dst_ip, lan_ip);
+                nc = csum_update_u16(nc, c->dst_port, lan_port);
+                wr_be16(l3 + ihl + 16U, nc);
+            } else {
+                uint16_t old_l4 = rd_be16(l3 + ihl + 6U);
+                if (old_l4 != 0U) {
+                    uint16_t nc = csum_update_u32(old_l4, c->dst_ip, lan_ip);
+                    nc = csum_update_u16(nc, c->dst_port, lan_port);
+                    wr_be16(l3 + ihl + 6U, (nc == 0U) ? 0xFFFFU : nc);
+                }
+            }
+
+            set_phase(SDI1_PHASE_ENCAP);
+            const volatile nat_client_entry_t *cl = &clients[client_idx & 0x0FU];
+            uint32_t dst_port_id = (uint32_t)cl->dst_port;
+
+            if (dst_port_id == DP_PORT_WIFI_SDIO) {
+                uint32_t raw_len    = 36U + l3_len;
+                uint32_t member_len = align4(raw_len);
+                uint32_t p4         = member_len - raw_len;
+                uint32_t env_len    = member_len - 4U;
+                uint32_t usable_c   = sdio_usable_credits(ctrl, pool);
+
+                if (sdio_b.has_slot && sdio_b.fwd_cnt > 0U &&
+                    (align512(sdio_b.tx_off + member_len) > SDI1_AGG_SLOT_BYTES ||
+                     (sdio_b.segs + 3U) > sdio_max_d ||
+                     sdio_b.fwd_cnt >= sdio_max_f ||
+                     sdio_b.fwd_cnt >= usable_c)) {
+                    finalize_sdio_tx(ctrl, &sdio_b, last_sdio_bid, pool);
+                    ctrl->fw_sdio_tx_splits++;
+                    usable_c = sdio_usable_credits(ctrl, pool);
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+
+                uint32_t sdio_blocked = (g_sdio_wait_head != g_sdio_wait_tail) ||
+                                        (usable_c <= sdio_b.fwd_cnt);
+                if (sdio_blocked) {
+                    if (sdio_b.has_slot && sdio_b.fwd_cnt > 0U) {
+                        finalize_sdio_tx(ctrl, &sdio_b, last_sdio_bid, pool);
+                        ctrl->fw_sdio_tx_splits++;
+                        usable_c = sdio_usable_credits(ctrl, pool);
+                    }
+                    if (usable_c <= sdio_b.fwd_cnt) ctrl->fw_sdio_credit_stalls++;
+                    if ((uint32_t)(g_sdio_wait_tail - g_sdio_wait_head) >= SDI1_SDIO_WAIT_SLOT_COUNT) {
+                        set_phase(SDI1_PHASE_CREDIT_WAIT);
+                        while (sdio_usable_credits(ctrl, pool) == 0U && !ctrl->shutdown) {
+                            if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+                                drain_ctrl_inv_ring(ctrl, cache, sc);
+                            }
+                            if (drain_ul_step_if_ready(ctrl, ul_st, cache, dtd_slot_cursor, dtd_submitted)) {
+                                continue;
+                            }
+                            g_n22_sched.fsm_yields++;
+                            fw_wait_sdio_credit(ctrl, pool->sdio_credits_spent);
+                        }
+                        drain_sdio_wait_q(ctrl, cache, sc, pool);
+                        set_phase(SDI1_PHASE_ENCAP);
+                    }
+                    if ((uint32_t)(g_sdio_wait_tail - g_sdio_wait_head) < SDI1_SDIO_WAIT_SLOT_COUNT) {
+                        uint32_t wslot = g_sdio_wait_tail & SDI1_SDIO_WAIT_SLOT_MASK;
+                        uint32_t wait_ddr = SDI1_SDIO_WAIT_POOL_BASE + wslot * SDI1_SDIO_WAIT_SLOT_BYTES;
+                        uint8_t  stage_tag = (uint8_t)(DMA2_TAG_SDIO_STAGE_BASE + (wslot & 7U));
+                        set_phase(SDI1_PHASE_DMA);
+                        int werr = dma2_xfer(tx_scratch_addr + 58U, wait_ddr, hdr_fetch, stage_tag);
+                        if (werr == 0 && l3_len > hdr_fetch) {
+                            werr = dma2_xfer(c->dl_ddr + hdr_fetch, wait_ddr + hdr_fetch, l3_len - hdr_fetch, stage_tag);
+                        }
+                        if (werr != 0) {
+                            ctrl->fw_dma_err_count++;
+                            set_phase(SDI1_PHASE_SCHED);
+                            post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, DP_PORT_WIFI_SDIO);
+                        } else {
+                            sdio_wait_frame_t *wf = &g_sdio_wait_q[wslot];
+                            wf->fid         = c->fid;
+                            wf->batch_id    = c->batch_id;
+                            wf->l3_len      = l3_len;
+                            wf->wslot       = wslot;
+                            wf->stage_seq   = 0U;
+                            wf->remote_ip   = c->src_ip;
+                            wf->static_gen  = 0U;
+                            wf->client_idx  = (uint16_t)client_idx;
+                            wf->entry_idx   = c->entry_idx;
+                            wf->remote_port = c->src_port;
+                            wf->lan_port    = lan_port;
+                            wf->wan_port    = c->dst_port;
+                            wf->client_gen  = stg_client_gen;
+                            wf->nat_proto   = c->nat_proto;
+                            wf->port_gen    = c->pgen;
+                            wf->act         = (uint8_t)act;
+                            wf->dma1_kicks  = dma1_kicks;
+                            wf->stage_state = SDIO_WAIT_STATE_READY;
+                            wf->stage_tag   = stage_tag;
+                            wf->is_static   = 0U;
+                            wf->inv_dirty   = 0U;
+                            g_sdio_wait_tail++;
+                            sdio_wait_sync_counters(ctrl);
+                            g_n22_sched.fsm_yields++;
+                        }
+                        goto miss_ctx_release;
+                    }
+                }
+
+                if (!sdio_b.has_slot) {
+                    tx_builder_init(ctrl, &sdio_b, pool, pool->hostid_cursor);
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+                last_sdio_bid = c->batch_id;
+
+                volatile uint8_t *pfx = (volatile uint8_t *)(tx_scratch + 22U);
+                uint8_t e0 = (uint8_t)(env_len & 0xFFU);
+                uint8_t e1 = (uint8_t)((env_len >> 8) & 0x0FU);
+                uint8_t e2 = 0x01U;
+                uint8_t e3 = (ctrl->sdio_chip_profile == SDI1_CHIP_D40L_ADMA) ? crc8_poly07_3b(e0, e1, e2) : 0x00U;
+                pfx[0] = e0; pfx[1] = e1; pfx[2] = e2; pfx[3] = e3;
+                pfx[4] = 0U; pfx[5] = 0U; pfx[6] = 0U; pfx[7] = 0U;
+
+                uint8_t *hd_raw = tx_scratch + 30U;
+                volatile uint8_t *hd = (volatile uint8_t *)hd_raw;
+                uint32_t hid = pool->hostid_cursor;
+                wr_le16(hd_raw + 0U, (uint16_t)l3_len);
+                wr_le16(hd_raw + 2U, 0U);
+                wr_le32(hd_raw + 4U, hid);
+                hd[8U]  = cl->lan_mac[0]; hd[9U]  = cl->lan_mac[1]; hd[10U] = cl->lan_mac[2];
+                hd[11U] = cl->lan_mac[3]; hd[12U] = cl->lan_mac[4]; hd[13U] = cl->lan_mac[5];
+                hd[14U] = 0x02U; hd[15U] = 0x00U; hd[16U] = 0x00U;
+                hd[17U] = 0x00U; hd[18U] = 0x00U; hd[19U] = 0x01U;
+                hd[20U] = 0x08U; hd[21U] = 0x00U;
+                hd[22U] = 0U; hd[23U] = 0U; hd[24U] = 0U; hd[25U] = (uint8_t)(client_idx + 1U);
+                wr_le16(hd_raw + 26U, 0U);
+
+                set_phase(SDI1_PHASE_DMA);
+                uint32_t cur_ddr  = sdio_b.tx_base + sdio_b.tx_off;
+                uint32_t seg1_len = 36U + hdr_fetch;
+                int derr = 0;
+                if (dmode == SDI1_DMA2_MODE_SYNC) {
+                    derr = dma2_xfer(tx_scratch_addr + 22U, cur_ddr, seg1_len, DMA2_TAG_SDIO_TX);
+                    if (derr == 0 && l3_len > hdr_fetch) {
+                        derr = dma2_xfer(c->dl_ddr + hdr_fetch, cur_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_SDIO_TX);
+                    }
+                    if (derr == 0 && p4 > 0U) {
+                        derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, DMA2_TAG_SDIO_TX);
+                    }
+                } else {
+                    slot_busy_seq[tslot_idx] = dma2_submit_async(tx_scratch_addr + 22U, cur_ddr, seg1_len, DMA2_TAG_SDIO_TX);
+                    if (l3_len > hdr_fetch) {
+                        dma2_submit_async(c->dl_ddr + hdr_fetch, cur_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_SDIO_TX);
+                    }
+                    if (p4 > 0U) {
+                        dma2_submit_async(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, DMA2_TAG_SDIO_TX);
+                    }
+                }
+                if (derr != 0) {
+                    ctrl->fw_dma_err_count++;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, DP_PORT_WIFI_SDIO);
+                } else {
+                    if (sdio_b.fwd_cnt == 0U) sdio_b.first_hostid = hid;
+                    pool->hostid_cursor = hid + 1U;
+                    sdio_b.tx_off    += member_len;
+                    sdio_b.segs      += 2U;
+                    sdio_b.pad_bytes += p4;
+                    sdio_b.fwd_cnt   += 1U;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, act, l3_len, cur_ddr, dma1_kicks, sdio_b.req_id, DP_PORT_WIFI_SDIO);
+                }
+            } else if (dst_port_id == DP_PORT_USB_RNDIS) {
+                uint32_t eth_len = 14U + l3_len;
+                uint32_t base_m  = 44U + eth_len;
+                if (!usb_b.has_slot) {
+                    tx_builder_init(ctrl, &usb_b, pool, 0U);
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+                uint32_t pad_before = (usb_b.prev_hdr_ddr != 0U) ? usb_b.prev_pad : 0U;
+                uint32_t projected  = usb_b.tx_off + pad_before + base_m;
+                uint32_t term_extra = (ctrl->usb_term_policy && (projected & 511U) == 0U) ? 1U : 0U;
+                if (usb_b.fwd_cnt > 0U && (projected + term_extra) > SDI1_AGG_SLOT_BYTES) {
+                    finalize_usb_tx(ctrl, &usb_b, last_usb_bid, pool);
+                    ctrl->fw_usb_tx_splits++;
+                    tx_builder_init(ctrl, &usb_b, pool, 0U);
+                    pad_before = 0U;
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+                last_usb_bid = c->batch_id;
+
+                uint32_t aligned     = align8(base_m);
+                uint32_t cur_pad     = aligned - base_m;
+                uint32_t cur_hdr_ddr = usb_b.tx_base + usb_b.tx_off + pad_before;
+
+                u32_alias_t *hdr32 = (u32_alias_t *)tx_scratch;
+                hdr32[0] = 1U; hdr32[1] = base_m; hdr32[2] = 36U; hdr32[3] = eth_len;
+                hdr32[4] = 0U; hdr32[5] = 0U;     hdr32[6] = 0U;  hdr32[7] = 0U;
+                hdr32[8] = 0U; hdr32[9] = 0U;     hdr32[10] = 0U;
+
+                volatile uint8_t *vtx = (volatile uint8_t *)tx_scratch;
+                vtx[44U] = cl->lan_mac[0]; vtx[45U] = cl->lan_mac[1];
+                vtx[46U] = cl->lan_mac[2]; vtx[47U] = cl->lan_mac[3];
+                vtx[48U] = cl->lan_mac[4]; vtx[49U] = cl->lan_mac[5];
+                vtx[50U] = 0x02U; vtx[51U] = 0x00U; vtx[52U] = 0x00U;
+                vtx[53U] = 0x00U; vtx[54U] = 0x00U; vtx[55U] = 0x01U;
+                vtx[56U] = 0x08U; vtx[57U] = 0x00U;
+
+                set_phase(SDI1_PHASE_DMA);
+                uint32_t seg1_len = 58U + hdr_fetch;
+                uint32_t segs_add = 1U;
+                int derr = 0;
+                if (dmode == SDI1_DMA2_MODE_SYNC) {
+                    derr = dma2_xfer(tx_scratch_addr, cur_hdr_ddr, seg1_len, DMA2_TAG_USB_TX);
+                    if (derr == 0 && l3_len > hdr_fetch) {
+                        derr = dma2_xfer(c->dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_USB_TX);
+                        segs_add += 1U;
+                    }
+                    if (derr == 0 && usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
+                        derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, usb_b.tx_base + usb_b.tx_off, pad_before, DMA2_TAG_USB_TX);
+                        if (derr == 0) {
+                            wr_le32(rx_scratch, usb_b.prev_base_m + pad_before);
+                            derr = dma2_xfer(SDI1_DLM_RX_SCRATCH_ADDR, usb_b.prev_hdr_ddr + 4U, 4U, DMA2_TAG_USB_TX);
+                        }
+                        if (derr == 0) {
+                            usb_b.pad_bytes += pad_before;
+                            segs_add += 1U;
+                        }
+                    }
+                } else {
+                    uint32_t sq = dma2_submit_async(tx_scratch_addr, cur_hdr_ddr, seg1_len, DMA2_TAG_USB_TX);
+                    if (l3_len > hdr_fetch) {
+                        dma2_submit_async(c->dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_USB_TX);
+                        segs_add += 1U;
+                    }
+                    if (usb_b.prev_hdr_ddr != 0U && pad_before > 0U) {
+                        dma2_submit_async(SDI1_DLM_ZERO_PAD_ADDR, usb_b.tx_base + usb_b.tx_off, pad_before, DMA2_TAG_USB_TX);
+                        wr_le32(tx_scratch + 124U, usb_b.prev_base_m + pad_before);
+                        sq = dma2_submit_async(tx_scratch_addr + 124U, usb_b.prev_hdr_ddr + 4U, 4U, DMA2_TAG_USB_TX);
+                        usb_b.pad_bytes += pad_before;
+                        segs_add += 1U;
+                    }
+                    slot_busy_seq[tslot_idx] = sq;
+                }
+                if (derr != 0) {
+                    ctrl->fw_dma_err_count++;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, DP_PORT_USB_RNDIS);
+                } else {
+                    usb_b.tx_off       = (cur_hdr_ddr - usb_b.tx_base) + base_m;
+                    usb_b.segs        += segs_add;
+                    usb_b.prev_hdr_ddr = cur_hdr_ddr;
+                    usb_b.prev_base_m  = base_m;
+                    usb_b.prev_pad     = cur_pad;
+                    usb_b.fwd_cnt     += 1U;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, act, l3_len, cur_hdr_ddr, dma1_kicks, usb_b.req_id, DP_PORT_USB_RNDIS);
+                }
+            } else {
+                if (!l3_b.has_slot) {
+                    tx_builder_init(ctrl, &l3_b, pool, 0U);
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+                if (l3_b.fwd_cnt > 0U && (l3_b.tx_off + align4(2U + l3_len)) > SDI1_AGG_SLOT_BYTES) {
+                    finalize_pure_l3_tx(ctrl, &l3_b, last_l3_bid, pool);
+                    tx_builder_init(ctrl, &l3_b, pool, 0U);
+                    set_phase(SDI1_PHASE_ENCAP);
+                }
+                last_l3_bid = c->batch_id;
+                uint32_t cur_ddr = l3_b.tx_base + l3_b.tx_off;
+                set_phase(SDI1_PHASE_DMA);
+                int derr = 0;
+                if (dmode == SDI1_DMA2_MODE_SYNC) {
+                    derr = dma2_xfer(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, DMA2_TAG_L3_TX);
+                    if (derr == 0 && l3_len > hdr_fetch) {
+                        derr = dma2_xfer(c->dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, DMA2_TAG_L3_TX);
+                    }
+                } else {
+                    slot_busy_seq[tslot_idx] = dma2_submit_async(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, DMA2_TAG_L3_TX);
+                    if (l3_len > hdr_fetch) {
+                        dma2_submit_async(c->dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, DMA2_TAG_L3_TX);
+                    }
+                }
+                if (derr != 0) {
+                    ctrl->fw_dma_err_count++;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, dma1_kicks, 0xFFFFFFFFU, DP_PORT_DTD);
+                } else {
+                    l3_b.tx_off  += align4(l3_len);
+                    l3_b.segs    += 1U;
+                    l3_b.fwd_cnt += 1U;
+                    set_phase(SDI1_PHASE_SCHED);
+                    post_comp(ctrl, c->fid, 0xFFFFFFFFU, 0U, 1U, act, l3_len, cur_ddr, dma1_kicks, l3_b.req_id, DP_PORT_DTD);
+                }
+            }
+        }
+
+miss_ctx_release:
+        c->state = SDI1_DL_CTX_FREE;
+        if (g_dl_miss_ready_cnt > 0U) g_dl_miss_ready_cnt--;
+        if (g_dl_miss_active_cnt > 0U) g_dl_miss_active_cnt--;
+        if (em->ref_cnt > 0U) em->ref_cnt--;
+        if (em->ref_cnt == 0U && em->state != SDI1_ESLOT_INFLIGHT) {
+            em->state = SDI1_ESLOT_FREE;
+            em->stale = 0U;
+            em->entry_idx = 0xFFFFU;
+        }
+        dl_account_consumed(ctrl, 1U);
+        drained++;
+    }
+
+    g_dl_ctx_fifo_cnt = new_cnt;
+    if (usb_b.has_slot)  finalize_usb_tx(ctrl, &usb_b, last_usb_bid, pool);
+    if (sdio_b.has_slot) finalize_sdio_tx(ctrl, &sdio_b, last_sdio_bid, pool);
+    if (l3_b.has_slot)   finalize_pure_l3_tx(ctrl, &l3_b, last_l3_bid, pool);
+    if (dmode != SDI1_DMA2_MODE_SYNC) {
+        dma2_wait_all();
+    }
+    dl_flush_deferred_consumed(ctrl);
+    return drained;
+}
+
+typedef struct {
+    uint32_t fid;
+    uint32_t batch_id;
+    uint32_t dl_ddr;
+    uint32_t now_tick;
+    uint32_t src_ip;
+    uint32_t dst_ip;
+    uint32_t l3_len;
+    uint32_t ip_tot_len;
+    uint16_t entry_idx;
+    uint16_t src_port;
+    uint16_t dst_port;
+    uint16_t slot;
+    uint8_t  hdr_fetch;
+    uint8_t  ihl;
+    uint8_t  ip_proto;
+    uint8_t  nat_proto;
+    uint8_t  ttl;
+    uint8_t  pgen;
+} dl_miss_req_t;
+
+static __attribute__((noinline)) int cmdq_park_dl_miss(
+    n22_sdio_ctrl_t *ctrl,
+    nat_sw_elephant_cache_t *cache,
+    sdi1_static_cache_t *sc,
+    tx_pool_state_t *pool,
+    ul_parser_state_t *ul_st,
+    uint32_t *dtd_slot_cursor,
+    uint32_t *dtd_submitted,
+    tx_builder_t *usb_b,
+    tx_builder_t *sdio_b,
+    tx_builder_t *l3_b,
+    uint32_t dmode,
+    sdi1_dma2_sg_desc_t **sg_banks,
+    uint32_t sg_bank,
+    uint32_t *sg_cnt,
+    uint32_t *sg_bank_seq,
+    dl_cons_ent_t *dl_cons_q,
+    uint32_t *dl_cons_head,
+    uint32_t *dl_cons_tail,
+    uint32_t *hw_sg_pending_cons,
+    const uint8_t *l3,
+    const dl_miss_req_t *req,
+    int active_e
+) {
+    if (g_dl_miss_active_cnt >= SDI1_DL_CTX_COUNT || g_dl_deferred_cons >= 64U) {
+        if (dmode == SDI1_DMA2_MODE_HW_SG && *sg_cnt > 0U) {
+            sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], *sg_cnt, 0U);
+            dl_push_consumed(ctrl, dl_cons_q, dl_cons_head, dl_cons_tail, sg_bank_seq[sg_bank], *hw_sg_pending_cons);
+            *hw_sg_pending_cons = 0U;
+            *sg_cnt = 0U;
+        }
+        if (usb_b->has_slot)  finalize_usb_tx(ctrl, usb_b, req->batch_id, pool);
+        if (sdio_b->has_slot) finalize_sdio_tx(ctrl, sdio_b, req->batch_id, pool);
+        if (l3_b->has_slot)   finalize_pure_l3_tx(ctrl, l3_b, req->batch_id, pool);
+        if (dmode != SDI1_DMA2_MODE_SYNC) {
+            dma2_wait_all();
+            dl_drain_all_consumed(ctrl, dl_cons_q, dl_cons_head, dl_cons_tail);
+        }
+        uint8_t saved_scratch[512];
+        memcpy(saved_scratch, (const void *)(uintptr_t)SDI1_DLM_TX_SCRATCH_ADDR, 512U);
+        while (g_dl_miss_active_cnt >= SDI1_DL_CTX_COUNT || g_dl_deferred_cons >= 64U) {
+            cmdq_reap_rsps(ctrl, cache);
+            if (g_dl_miss_ready_cnt > 0U) {
+                drain_dl_miss_ready(ctrl, cache, sc, pool, ul_st, dtd_slot_cursor, dtd_submitted);
+            }
+        }
+        memcpy((void *)(uintptr_t)SDI1_DLM_TX_SCRATCH_ADDR, saved_scratch, 512U);
+        active_e = cmdq_find_active_eslot_for_idx(req->entry_idx);
+    }
+
+    int cid = cmdq_alloc_ctx();
+    int eid = active_e;
+    int need_submit = 0;
+    if (eid < 0) {
+        eid = cmdq_alloc_eslot();
+        need_submit = 1;
+    }
+    if (cid < 0 || eid < 0) return 0;
+
+    sdi1_dl_miss_ctx_t *mc = &dl_ctx_pool()[cid];
+    sdi1_dl_eslot_meta_t *em = &g_dl_eslot_meta[eid];
+    mc->fid        = req->fid;
+    mc->batch_id   = req->batch_id;
+    mc->dl_ddr     = req->dl_ddr;
+    mc->now_tick   = req->now_tick;
+    mc->src_ip     = req->src_ip;
+    mc->dst_ip     = req->dst_ip;
+    mc->l3_len     = req->l3_len;
+    mc->ip_tot_len = req->ip_tot_len;
+    mc->entry_idx  = req->entry_idx;
+    mc->src_port   = req->src_port;
+    mc->dst_port   = req->dst_port;
+    mc->slot       = req->slot;
+    mc->eslot_idx  = (uint8_t)eid;
+    mc->hdr_fetch  = req->hdr_fetch;
+    mc->ihl        = req->ihl;
+    mc->ip_proto   = req->ip_proto;
+    mc->nat_proto  = req->nat_proto;
+    mc->ttl        = req->ttl;
+    mc->pgen       = req->pgen;
+    mc->inv_dirty  = 0U;
+    mc->err_flag   = 0U;
+    mc->dma1_kicks = need_submit ? 1U : 0U;
+    memcpy(mc->hdr_copy, l3, req->hdr_fetch);
+
+    if (need_submit) {
+        uint32_t acookie = ((g_cmdq_async_seq++ & 0x07FFFFFFU) << 4) | ((uint32_t)eid & 0x0FU);
+        if (g_cmdq_async_seq == 0U) g_cmdq_async_seq = 1U;
+        em->entry_idx = req->entry_idx;
+        em->state     = SDI1_ESLOT_INFLIGHT;
+        em->stale     = 0U;
+        em->ref_cnt   = 1U;
+        em->cookie    = acookie;
+        mc->state     = SDI1_DL_CTX_WAIT_ENTRY;
+        set_phase(SDI1_PHASE_DMA);
+        cmdq_submit_copy(ctrl, DDR_NAT_HOT_BASE + ((uint32_t)req->entry_idx << 5),
+                         SDI1_DLM_CMDQ_ESLOTS_ADDR + ((uint32_t)eid << 5),
+                         sizeof(nat_hot_entry_t), acookie, U380_CMD_PRIO_HIGH, 1);
+        set_phase(SDI1_PHASE_SCHED);
+    } else {
+        em->ref_cnt++;
+        ctrl->fw_cmdq_dedup_hits++;
+        if (em->state == SDI1_ESLOT_INFLIGHT) {
+            mc->state = SDI1_DL_CTX_WAIT_ENTRY;
+        } else {
+            mc->state = SDI1_DL_CTX_READY;
+            mc->err_flag = (em->state == SDI1_ESLOT_ERR) ? 1U : 0U;
+            g_dl_miss_ready_cnt++;
+        }
+        set_phase(SDI1_PHASE_SCHED);
+    }
+    g_dl_ctx_fifo[g_dl_ctx_fifo_cnt++] = (uint8_t)cid;
+    g_dl_miss_active_cnt++;
+    if (g_dl_miss_active_cnt > ctrl->fw_cmdq_peak_ctx) {
+        ctrl->fw_cmdq_peak_ctx = g_dl_miss_active_cnt;
+    }
+    return 1;
+}
+
 static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cache,
                              sdi1_static_cache_t *sc, tx_pool_state_t *pool,
                              ul_parser_state_t *ul_st,
@@ -1523,7 +2474,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
         if (dmode == SDI1_DMA2_MODE_SYNC) {
             if (dma2_xfer(dl_ddr, tx_scratch_addr + 58U, hdr_fetch, DMA2_TAG_PF_BASE) != 0) {
                 ctrl->fw_dma_err_count++;
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
                 set_phase(SDI1_PHASE_SCHED);
                 post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, 0U, 0xFFFFFFFFU, 0U);
                 goto dl_frame_done;
@@ -1684,8 +2635,38 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                             uint8_t  pgen = 0U;
                             nat_decode_wan_port(dst_port, &idx, &pgen);
                             nat_hot_entry_t entry;
-                            int from_cache = sw_cache_lookup(cache, idx, now_tick, &entry);
-                            if (!from_cache) {
+                            int active_e = (__builtin_expect(g_dl_miss_active_cnt != 0U, 0))
+                                         ? cmdq_find_active_eslot_for_idx(idx) : -1;
+                            int from_cache = (__builtin_expect(active_e < 0, 1))
+                                           ? sw_cache_lookup(cache, idx, now_tick, &entry) : 0;
+                            if (__builtin_expect(!from_cache, 0)) {
+                                if (g_cmdq_enabled) {
+                                    dl_miss_req_t mreq;
+                                    mreq.fid        = fid;
+                                    mreq.batch_id   = batch_id;
+                                    mreq.dl_ddr     = dl_ddr;
+                                    mreq.now_tick   = now_tick;
+                                    mreq.src_ip     = src_ip;
+                                    mreq.dst_ip     = dst_ip;
+                                    mreq.l3_len     = l3_len;
+                                    mreq.ip_tot_len = ip_tot_len;
+                                    mreq.entry_idx  = idx;
+                                    mreq.src_port   = src_port;
+                                    mreq.dst_port   = dst_port;
+                                    mreq.slot       = (uint16_t)slot;
+                                    mreq.hdr_fetch  = (uint8_t)hdr_fetch;
+                                    mreq.ihl        = (uint8_t)ihl;
+                                    mreq.ip_proto   = ip_proto;
+                                    mreq.nat_proto  = nat_proto;
+                                    mreq.ttl        = ttl;
+                                    mreq.pgen       = pgen;
+                                    if (cmdq_park_dl_miss(ctrl, cache, sc, pool, ul_st, dtd_slot_cursor, dtd_submitted,
+                                                          &usb_b, &sdio_b, &l3_b, dmode, sg_banks, sg_bank,
+                                                          &sg_cnt, sg_bank_seq, dl_cons_q, &dl_cons_head, &dl_cons_tail,
+                                                          &hw_sg_pending_cons, l3, &mreq, active_e)) {
+                                        goto dl_frame_done;
+                                    }
+                                }
                                 set_phase(SDI1_PHASE_DMA);
                                 int err = dma1_read_entry(idx, (uint32_t)(uintptr_t)&entry);
                                 set_phase(SDI1_PHASE_NAT);
@@ -1695,6 +2676,8 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                 } else {
                                     sw_cache_insert(cache, idx, now_tick, &entry);
                                 }
+                            } else if (__builtin_expect(g_dl_miss_active_cnt != 0U, 0)) {
+                                ctrl->fw_cmdq_bypass_hits++;
                             }
                             if (act != SDI1_ACT_DMA_ERR) {
                                 uint8_t eproto = (uint8_t)((entry.flags & NAT_FLAG_PROTO_MASK) >> NAT_FLAG_PROTO_SHIFT);
@@ -1760,7 +2743,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                0xFFFFFFFFU, slot, ctrl->dl_slot_gen[slot]);
             }
             if (dmode == SDI1_DMA2_MODE_SYNC) {
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 dl_push_consumed(ctrl, dl_cons_q, &dl_cons_head, &dl_cons_tail, cur_pf_done_seq, 1U);
             } else {
@@ -1867,7 +2850,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                         if (werr == 0 && l3_len > hdr_fetch) {
                             werr = dma2_xfer(dl_ddr + hdr_fetch, wait_ddr + hdr_fetch, l3_len - hdr_fetch, stage_tag);
                         }
-                        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                        dl_account_consumed(ctrl, 1U);
                     } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                         uint32_t sq = dma2_submit_async(tx_scratch_addr + 58U, wait_ddr, hdr_fetch, stage_tag);
                         slot_busy_seq[tslot_idx] = sq;
@@ -1979,7 +2962,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 if (derr == 0 && p4 > 0U) {
                     derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, DMA2_TAG_SDIO_TX);
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 uint32_t sq = dma2_submit_async(tx_scratch_addr + 22U, cur_ddr, seg1_len, DMA2_TAG_SDIO_TX);
                 slot_busy_seq[tslot_idx] = sq;
@@ -2082,7 +3065,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_USB_TX);
                     segs_add += 1U;
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
                 if (derr != 0) {
                     ctrl->fw_dma_err_count++;
                     set_phase(SDI1_PHASE_SCHED);
@@ -2189,7 +3172,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 if (derr == 0 && l3_len > hdr_fetch) {
                     derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, DMA2_TAG_L3_TX);
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 uint32_t sq = dma2_submit_async(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, DMA2_TAG_L3_TX);
                 slot_busy_seq[tslot_idx] = sq;
@@ -2846,6 +3829,10 @@ static void sdi1_task_high_reap(uint32_t events, void *arg) {
         sdi1_mark_active(ctx);
         drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
     }
+    if (__builtin_expect(g_cmdq_enabled != 0U && cmdq_has_rsp(), 0)) {
+        sdi1_mark_active(ctx);
+        cmdq_reap_rsps(ctrl, ctx->sw_cache);
+    }
     if (dl_has_runnable_work(ctrl, ctx->tx_pool)) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
     }
@@ -2875,10 +3862,20 @@ static void sdi1_task_high_dl(uint32_t events, void *arg) {
     if (__builtin_expect(sdio_wait_ready(ctrl, ctx->tx_pool), 0)) {
         drain_sdio_wait_q(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool);
     }
+    /* Drain any ready async CMD/RSP DL miss contexts in strict arrival order */
+    if (__builtin_expect(g_cmdq_enabled != 0U && (cmdq_has_rsp() || g_dl_miss_ready_cnt > 0U), 0)) {
+        drain_dl_miss_ready(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
+                            ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+    }
     /* Bounded RTC slice: process 1 DL batch, then yield back to scheduler */
     if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
         process_dl_batch(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
                          ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+    }
+    /* Opportunistically reap & drain if a fast RSP completed during the batch */
+    if (__builtin_expect(g_cmdq_enabled != 0U && (cmdq_has_rsp() || g_dl_miss_ready_cnt > 0U), 0)) {
+        drain_dl_miss_ready(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
+                            ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
     }
 
     /* Inline fast slot release; gate HIGH_DL behind HIGH_REAP when invalidations are pending */
@@ -3009,6 +4006,17 @@ static int sdi1_allow_sleep(void *arg) {
     uint32_t has_ul = (ctx->ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
     uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
     if (has_ul && dtd_can_push) return 0;
+    if (__builtin_expect(g_dl_miss_active_cnt != 0U, 0)) {
+        if (cmdq_has_rsp() || g_dl_miss_ready_cnt > 0U) return 0;
+        cmdq_mmio()->irq_arm = 1U;
+        g_cmdq_irq_armed = 1U;
+        u380_dma_io_mb();
+        if (cmdq_has_rsp()) {
+            cmdq_mmio()->irq_arm = 0U;
+            g_cmdq_irq_armed = 0U;
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -3034,6 +4042,8 @@ int main(void) {
         sw_cache_ptr->ref_mask[s]   = 0U;
         sw_cache_ptr->clock_hand[s] = 0U;
     }
+    g_sw_cache_global = sw_cache_ptr;
+    cmdq_init(ctrl);
 
     sdi1_static_cache_t sc;
     sc.cached_gen = 0U;
@@ -3085,7 +4095,7 @@ int main(void) {
         /* Poll hardware rings for newly arrived work (supports poll, wfi, and irq modes) */
         uint32_t posted = 0U;
         uint32_t inv_pending = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
-        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod || inv_pending) {
+        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod || inv_pending || cmdq_has_rsp()) {
             n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
             posted = 1U;
         }
@@ -3107,10 +4117,20 @@ int main(void) {
         }
         if (ctrl->irq_ctrl_flags & 2U) {
             n22_sched_idle_wfi(&g_n22_sched, sdi1_allow_sleep, sdi1_on_wfi, &sctx);
+            if (__builtin_expect(g_cmdq_irq_armed != 0U, 0)) {
+                cmdq_mmio()->irq_arm = 0U;
+                u380_dma_io_mb();
+                g_cmdq_irq_armed = 0U;
+            }
         } else if (ctrl->irq_ctrl_flags & 1U) {
             if (sdi1_allow_sleep(&sctx)) {
                 ctrl->fw_wfi_count++;
                 __asm__ volatile("wfi" ::: "memory");
+            }
+            if (__builtin_expect(g_cmdq_irq_armed != 0U, 0)) {
+                cmdq_mmio()->irq_arm = 0U;
+                u380_dma_io_mb();
+                g_cmdq_irq_armed = 0U;
             }
             REG32(TRACE_IRQACK_ADDR) = 3U;
         }
