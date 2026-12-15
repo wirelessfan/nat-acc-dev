@@ -1,0 +1,47 @@
+{
+  "reviewed_commit": "1386fd8e709191b6131f7c2e174e2f70db2bc0e3",
+  "base": "d2b01ff",
+  "date": "2026-12-15",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 24,
+    "passed": 24,
+    "exit_code": 0
+  },
+  "independent": {
+    "pressure_dedup": {
+      "cases": 18,
+      "failed": 8,
+      "exit_code": 1
+    },
+    "pressure_unique": {
+      "cases": 18,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_fault": {
+      "cases": 112,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "dw_staged_identity": {
+      "cases": 48,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "mixed_threshold": {
+      "target_failed": 0,
+      "cmdq_failed": 3,
+      "cmdq_dw_failed": 6,
+      "cases_per_profile": 6
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "292ae1b50873d8faf5fa8a6ca8276d5564886722be3c0b71a0cfaae941d654cc",
+    "sdio_Os.elf": "f28deace8f814e6c189cbbb9e3ecd466843f4a0e75a3e4a16388b5bf71bbe5fb",
+    "u380_vp.exe": "9fd1f3be84031ae7f9afa69c12fe9969b74afecc5737110040a2b4998b6f685a"
+  }
+}

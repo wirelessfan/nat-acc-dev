@@ -2,6 +2,8 @@
 
 最新阶段状态：**03a32b6已通过Windows + Andes GCC14.2.0 22/22全量、上轮3P1/1P2闭环及新增48项暂存身份矩阵**，已合并至master `ab676927402169bb26434071d5b331bb527b3a6a`。[完整验收与下一阶段入口](../../reviews/v098-03a32b6/README.md)。
 
+产品集成联合复审：[1386fd8 Windows24/24及扩展验收](../../reviews/v098-1386fd8/README.md)。Stage1/2标准套件通过，但独立发现上下文满/去重后的Scratch跨包损坏P0和新profile mixed延迟门禁P1；先在现有feat/v098-integrated-datapath修复，再推进Stage3。该开发分支尚未合并，03a32b6仍是已验收实现基线。
+
 历史复审：[f79d92b](../../reviews/v098-f79d92b/README.md)、[392f131](../../reviews/v098-392f131/README.md)、[fb5fbfd](../../reviews/v098-fb5fbfd/README.md)。这些固定历史提交的阻塞问题已由03a32b6及前置修复闭环。
 
 当前验收范围是步骤1–4的组件与SDIO WAIT隔离阶段；SDIO产品固件仍使用同步DMA1与旧DMA2后端。下一阶段先把已验证的包上下文/CMD-RSP流水接入产品固件，再切原生DW，按步骤5做同流量综合验收。32KiB DLM/ROM分段属于另外的待实现目标，不能由本次PASS推定完成。
