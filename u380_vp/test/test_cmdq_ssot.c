@@ -50,6 +50,14 @@ int main(void) {
     const uint8_t two_b[2] = { 0x00, 0x02 };
     assert(u380_cmdq_csum16_ref(two_b, sizeof(two_b), 0xFFFFU) == 0xFFFDU);
 
+    /* Full-width 32-bit seed carry-fold guards (V0.9.8 P1-1) */
+    const uint8_t ff_2b[2] = { 0xFF, 0xFF };
+    assert(u380_cmdq_csum16_ref(ff_2b, sizeof(ff_2b), 0xFFFFFFFFU) == 0x0000U);
+    const uint8_t zero_2b[2] = { 0x00, 0x00 };
+    assert(u380_cmdq_csum16_ref(zero_2b, sizeof(zero_2b), 0xFFFF0001U) == 0xFFFEU);
+    const uint8_t ff_1b[1] = { 0xFF };
+    assert(u380_cmdq_csum16_ref(ff_1b, sizeof(ff_1b), 0xFFFFFFFFU) == 0x00FFU);
+
     printf("V0.9.8 CMD/RSP SSOT PASS: cmd=%zuB rsp=%zuB regs=%zuB DLM[0x%X..0x%X <= 0x%X] ABI+CSUM16 OK!\n",
            sizeof(u380_cmd_desc_t), sizeof(u380_rsp_desc_t), sizeof(u380_cmdq_regs_t),
            U380_DLM_CMD_RING_OFF, U380_DLM_PKT_CTX_POOL_OFF + U380_DLM_PKT_CTX_POOL_BYTES,

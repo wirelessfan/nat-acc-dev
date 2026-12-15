@@ -88,6 +88,7 @@ public:
         SC_THREAD(accept_thread);
         SC_THREAD(copy_worker_thread);
         SC_THREAD(csum_worker_thread);
+        SC_THREAD(rsp_commit_thread);
         SC_THREAD(coalesce_timer_thread);
         SC_METHOD(drive_irq);
         sensitive << irq_changed_;
@@ -103,6 +104,13 @@ private:
         uint64_t        seq = 0;
         double          t_publish_ns = 0.0;
         double          t_accept_ns = 0.0;
+    };
+
+    struct PendingRsp {
+        AcceptedCmd     ac{};
+        u380_rsp_desc_t rsp{};
+        double          t_eng_start_ns = 0.0;
+        double          t_eng_done_ns = 0.0;
     };
 
     void reset_regs_hard() {
@@ -123,6 +131,7 @@ private:
         latched_irq_       = 0;
         copy_q_.clear();
         csum_q_.clear();
+        rsp_commit_q_.clear();
     }
 
     uint32_t cmd_depth() const { return 1U << regs_.cmd_log2_depth; }
@@ -398,38 +407,61 @@ private:
 
     void publish_rsp(const AcceptedCmd& ac, const u380_rsp_desc_t& rsp,
                      double t_eng_start_ns, double t_eng_done_ns) {
-        const uint32_t ridx = regs_.rsp_prod & (rsp_depth() - 1U);
-        const uint32_t raddr = regs_.rsp_base + ridx * 32U;
-        uint8_t raw[32];
-        std::memcpy(raw, &rsp, 32U);
+        /* Enqueue onto single-writer RSP commit queue so concurrent COPY/CSUM/reject
+         * completions never race on rsp_prod or overwrite the same RSP ring slot. */
+        rsp_commit_q_.push_back(PendingRsp{ac, rsp, t_eng_start_ns, t_eng_done_ns});
+        rsp_commit_ev_.notify(sc_core::SC_ZERO_TIME);
+    }
 
-        if (!axi_rw(true, raddr, raw, 32U)) {
-            metrics_.axi_err_cnt++;
+    void rsp_commit_thread() {
+        while (true) {
+            if (rsp_commit_q_.empty()) {
+                wait(rsp_commit_ev_);
+                continue;
+            }
+            PendingRsp pr = rsp_commit_q_.front();
+            rsp_commit_q_.pop_front();
+
+            if (regs_.status & U380_CMDQ_STAT_FAULT) {
+                if (inflight_ > 0U) inflight_--;
+                accept_ev_.notify(sc_core::SC_ZERO_TIME);
+                maybe_finish_quiesce();
+                continue;
+            }
+
+            const uint32_t ridx = regs_.rsp_prod & (rsp_depth() - 1U);
+            const uint32_t raddr = regs_.rsp_base + ridx * 32U;
+            uint8_t raw[32];
+            std::memcpy(raw, &pr.rsp, 32U);
+
+            if (!axi_rw(true, raddr, raw, 32U)) {
+                metrics_.axi_err_cnt++;
+                if (inflight_ > 0U) inflight_--;
+                raise_fault(U380_CMDQ_FAULT_RSP_WRITE_ERR, pr.rsp.cookie);
+                accept_ev_.notify(sc_core::SC_ZERO_TIME);
+                maybe_finish_quiesce();
+                continue;
+            }
+
+            regs_.rsp_prod = regs_.rsp_prod + 1U;
             if (inflight_ > 0U) inflight_--;
-            raise_fault(U380_CMDQ_FAULT_RSP_WRITE_ERR, rsp.cookie);
+            metrics_.rsp_published++;
+            const uint32_t rdepth = rsp_pending_cnt();
+            if (rdepth > metrics_.peak_rsp_depth) metrics_.peak_rsp_depth = rdepth;
+
+            const double t_ready_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
+            if (metrics_.traces.size() < 4096U) {
+                metrics_.traces.push_back(CmdqTraceEntry{
+                    pr.rsp.cookie, pr.ac.desc.opcode, pr.ac.desc.priority, pr.rsp.status,
+                    pr.ac.t_publish_ns, pr.ac.t_accept_ns, pr.t_eng_start_ns, pr.t_eng_done_ns, t_ready_ns
+                });
+            }
+
+            schedule_coalesce_if_needed();
+            irq_changed_.notify(sc_core::SC_ZERO_TIME);
             accept_ev_.notify(sc_core::SC_ZERO_TIME);
             maybe_finish_quiesce();
-            return;
         }
-
-        regs_.rsp_prod = regs_.rsp_prod + 1U;
-        if (inflight_ > 0U) inflight_--;
-        metrics_.rsp_published++;
-        const uint32_t rdepth = rsp_pending_cnt();
-        if (rdepth > metrics_.peak_rsp_depth) metrics_.peak_rsp_depth = rdepth;
-
-        const double t_ready_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
-        if (metrics_.traces.size() < 4096U) {
-            metrics_.traces.push_back(CmdqTraceEntry{
-                rsp.cookie, ac.desc.opcode, ac.desc.priority, rsp.status,
-                ac.t_publish_ns, ac.t_accept_ns, t_eng_start_ns, t_eng_done_ns, t_ready_ns
-            });
-        }
-
-        schedule_coalesce_if_needed();
-        irq_changed_.notify(sc_core::SC_ZERO_TIME);
-        accept_ev_.notify(sc_core::SC_ZERO_TIME);
-        maybe_finish_quiesce();
     }
 
     uint32_t validate_desc(const u380_cmd_desc_t& d, uint32_t& detail_out) const {
@@ -715,11 +747,13 @@ private:
 
     std::deque<AcceptedCmd> copy_q_;
     std::deque<AcceptedCmd> csum_q_;
+    std::deque<PendingRsp>  rsp_commit_q_;
     CmdqMetrics             metrics_{};
 
     sc_core::sc_event      accept_ev_;
     sc_core::sc_event      copy_ev_;
     sc_core::sc_event      csum_ev_;
+    sc_core::sc_event      rsp_commit_ev_;
     sc_core::sc_event      abort_pending_queues_ev_;
     sc_core::sc_event      coalesce_start_ev_;
     sc_core::sc_event      coalesce_cancel_ev_;

@@ -2359,6 +2359,7 @@ public:
                                        (ctrl->ctrl_inv_cons == ctrl->ctrl_inv_prod);
             if (ul_all_done && dl_all_done && bus_all_done && ctrl_all_done &&
                 all_punt_slots_free &&
+                pending_dl_tx_info.empty() &&
                 ctrl->comp_cons == ctrl->comp_prod &&
                 ctrl->owner_rel_cons == ctrl->owner_rel_prod &&
                 ctrl->tx_comp_cons == ctrl->tx_comp_prod &&

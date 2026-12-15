@@ -288,7 +288,9 @@ static inline int u380_cmdq_check_abi(const u380_cmdq_mmio_t *mmio, uint32_t req
 
 /* ---- Reference RFC 1071 CSUM16 Helper (SSOT for C11/C++17 parity) ---- */
 static inline uint16_t u380_cmdq_csum16_ref(const uint8_t *data, uint32_t len, uint32_t seed) {
-    uint32_t sum = seed;
+    /* Pre-fold 32-bit seed into 16-bit one's complement sum to avoid 32-bit wrap carry loss */
+    uint32_t sum = (seed & 0xFFFFU) + (seed >> 16);
+    sum = (sum & 0xFFFFU) + (sum >> 16);
     uint32_t i = 0U;
     while (i + 1U < len) {
         sum += ((uint32_t)data[i] << 8) | (uint32_t)data[i + 1U];
