@@ -769,7 +769,7 @@ public:
         fw_active_requested = (flag != 0U);
         if (flag != 0U) {
             set_active_internal(true, ts);
-        } else if (trap_stack.empty()) {
+        } else if (trap_stack.empty() || !trap_stack.back().in_hw_isr) {
             set_active_internal(false, ts);
         }
     }
@@ -842,7 +842,7 @@ public:
             if (now_cyc >= f.isr_start_cyc) total_isr_mcycle += (now_cyc - f.isr_start_cyc);
         }
         if (is_active) flush_phase(ts);
-        if (trap_stack.empty() && f.woke_from_idle && !fw_active_requested) {
+        if (f.woke_from_idle && !fw_active_requested) {
             set_active_internal(false, ts);
         } else if (is_active) {
             phase = (f.saved_phase != Phase::IDLE) ? f.saved_phase : Phase::SCHED;
@@ -2438,6 +2438,9 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     };
 
     sc_core::sc_start(sim_us, sc_core::SC_US);
+    if (host.is_active) {
+        host.set_active_internal(false, sc_core::sc_time_stamp());
+    }
     PerfettoTracer::instance().dump_json(trace);
 
     const auto* ctrl = reinterpret_cast<const volatile n22_sdio_ctrl_t*>(dlm.raw_ptr() + SDI1_DLM_CTRL_OFFSET);

@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_vp import build, n22_toolchain  # noqa: E402
 from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
 from n22_sdio_replay import (  # noqa: E402
+    DP_PORT_USB_RNDIS,
     DP_PORT_WIFI_SDIO,
     generate_traffic_scenario,
     run_vp_sdio,
@@ -32,6 +33,12 @@ def parse_stack_usage(su_path: Path) -> dict[str, int]:
             except ValueError:
                 pass
     return usage
+
+
+def su_max(usage: dict[str, int], base: str) -> int:
+    """Return max stack frame among exact symbol and GCC clone suffixes (.constprop/.isra/.part)."""
+    prefix = base + "."
+    return max((v for k, v in usage.items() if k == base or k.startswith(prefix)), default=0)
 
 
 def compile_fw_with_su(work: Path, src_c: str, tag: str, opt: str) -> tuple[Path, dict[str, int]]:
@@ -142,14 +149,16 @@ def run_19a_opt(vp_bin: Path, opt: str) -> dict:
         )
         assert tel["task_preemptions_fw"] >= 3, f"Expected >=3 task preemptions: {tel}"
 
-        # Static bound for 3-level nested LIFO preemption: main + LOW + MED + HIGH + 3*64B trap + ISR + tail
+        # Static bound for 3-level nested LIFO preemption: main + LOW + MED + HIGH + 3*(64B trap + act/tail) + ISR
+        act_su_19a = su_max(su, "n22_sched_activate_locked") + su_max(su, "n22_sched_irq_tail")
         nested_su = (
-            su.get("main", 0)
-            + su.get("task_low", 0)
-            + su.get("task_med", 0)
-            + su.get("task_high_a", 0)
-            + 3 * (64 + su.get("n22_sched_irq_tail", 0))
-            + su.get("n22_irq_handler", 0)
+            su_max(su, "main")
+            + su_max(su, "n22_sched_run_once")
+            + su_max(su, "task_low")
+            + su_max(su, "task_med")
+            + su_max(su, "task_high_a")
+            + 3 * (64 + act_su_19a)
+            + su_max(su, "n22_irq_handler")
             + 128
         )
         assert st["stack_used_bytes"] >= 192 and st["stack_free_bytes"] >= 2048, f"Stack watermark fail: {st}"
@@ -179,22 +188,33 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
 
         top_su = sorted(su.items(), key=lambda kv: kv[1], reverse=True)[:5]
         trap_frame = 64  # _n22_trap_entry saves 10 caller-saved regs + mepc + mstatus (64 B)
-        act_su = su.get("n22_sched_activate_locked", 0)
-        low_su = su.get("sdi1_task_low_diag", 0) + su.get("sdi1_sync_sched_telemetry", 0)
+        act_su = su_max(su, "n22_sched_activate_locked") + su_max(su, "n22_sched_irq_tail")
+        assert su_max(su, "n22_sched_activate_locked") > 0, (
+            f"19B (-{opt}) failed to resolve n22_sched_activate_locked (or GCC clone) in .su: {sorted(su.keys())}"
+        )
+        main_su = su_max(su, "main") + su_max(su, "n22_sched_run_once")
+        low_su = su_max(su, "sdi1_task_low_diag") + su_max(su, "sdi1_sync_sched_telemetry")
         med_su = (
-            su.get("sdi1_task_med_ul", 0)
-            + su.get("step_ul_aggregate", 0)
-            + su.get("ul_process_l3_and_dtd", 0)
+            su_max(su, "sdi1_task_med_ul")
+            + su_max(su, "step_ul_aggregate")
+            + su_max(su, "ul_process_l3_and_dtd")
+            + su_max(su, "sw_cache_insert")
         )
         high_su = (
-            su.get("sdi1_task_high_dl", 0)
-            + su.get("process_dl_batch", 0)
-            + max(su.get("finalize_sdio_tx", 0), su.get("finalize_usb_tx", 0), su.get("dl_punt_frame", 0))
+            su_max(su, "sdi1_task_high_dl")
+            + su_max(su, "process_dl_batch")
+            + max(
+                su_max(su, "finalize_sdio_tx"),
+                su_max(su, "finalize_usb_tx"),
+                su_max(su, "dl_punt_frame"),
+                su_max(su, "tx_builder_init"),
+                su_max(su, "dl_push_consumed"),
+            )
         )
-        isr_su = trap_frame + su.get("n22_irq_handler", 0)
+        isr_su = trap_frame + su_max(su, "n22_irq_handler")
         # Conservative 3-level QK/SRP nested upper bound: main -> LOW -> trap+act -> MED -> trap+act -> HIGH -> ISR
         static_stack_bound = (
-            su.get("main", 0) + low_su + (trap_frame + act_su) + med_su + (trap_frame + act_su) + high_su + isr_su
+            main_su + low_su + (trap_frame + act_su) + med_su + (trap_frame + act_su) + high_su + isr_su
         )
         assert static_stack_bound < g7["stack_headroom_bytes"], (
             f"Static QK/SRP nested stack bound ({static_stack_bound}B) exceeds Gate G7 headroom ({g7['stack_headroom_bytes']}B)"
@@ -255,6 +275,50 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
                 f"stack_used={fc['fw_sched_stack_used_bytes']}B/{static_stack_bound}B free={fc['fw_sched_stack_free_bytes']}B "
                 f"(top_su={top_su[:3]})"
             )
+
+        # Mixed USB+SDIO phase conservation guard (covers shutdown-while-active flush under -O2 & -Os)
+        sc_mix = generate_traffic_scenario(
+            "T1", [DP_PORT_USB_RNDIS] * 5 + [DP_PORT_WIFI_SDIO] * 3,
+            agg_window_us=125.0, n_flows=16, duration_ms=4.0, sdio_chip_profile=0,
+        )
+        sc_mix["dma2_mode"] = 1
+        res_mix = run_vp_sdio(
+            vp_bin, elf, sc_mix, work, f"19b_mix_{opt}",
+            irq_mode="irq", sim_us=40000.0, tick_us=1000.0, bg_cycles=0,
+        )
+        assert res_mix["lifecycle_ok"] and res_mix["ul_count_ok"] and res_mix["dl_count_ok"]
+        pcm = res_mix["phase_cycles_per_frame"]
+        phase_err_mix = abs((pcm["unwrap"] + pcm["nat"] + pcm["encap"] + pcm["dma"] + pcm["sched"] + pcm["isr"]) - pcm["total"])
+        assert phase_err_mix < 0.05, (
+            f"19B MIX (-{opt}) phase conservation violated: err={phase_err_mix:.4f} cyc/frame ({pcm})"
+        )
+
+        # Tail-WFI busy-time exclusion guard: tight SDIO credits force credit-wait WFI while preempting
+        sc_cr = generate_traffic_scenario(
+            "T2", [DP_PORT_WIFI_SDIO] * 4,
+            agg_window_us=50.0, n_flows=16, duration_ms=4.0, sdio_chip_profile=1,
+        )
+        sc_cr["sdio_init_credits"] = 4
+        sc_cr["sdio_cfm_delay_us"] = 400.0
+        res_cr = run_vp_sdio(
+            vp_bin, elf, sc_cr, work, f"19b_tailwfi_{opt}",
+            irq_mode="irq", sim_us=40000.0, tick_us=1000.0, bg_cycles=0,
+        )
+        assert res_cr["lifecycle_ok"] and res_cr["ul_count_ok"] and res_cr["dl_count_ok"]
+        pcc = res_cr["phase_cycles_per_frame"]
+        phase_err_cr = abs((pcc["unwrap"] + pcc["nat"] + pcc["encap"] + pcc["dma"] + pcc["sched"] + pcc["isr"]) - pcc["total"])
+        assert phase_err_cr < 0.05, (
+            f"19B TAIL-WFI (-{opt}) phase conservation violated: err={phase_err_cr:.4f} cyc/frame ({pcc})"
+        )
+        assert res_cr["cpu_headroom_pct"] > 20.0, (
+            f"19B TAIL-WFI (-{opt}) WFI sleep leaked into CPU busy: headroom={res_cr['cpu_headroom_pct']:.1f}%"
+        )
+        print(
+            f"[19B PASS -{opt} GUARDS] MIX phase_err={phase_err_mix:.4f} | "
+            f"TAIL-WFI credit_wait={res_cr['fw_sdio_credit_wait_us']:.1f}us "
+            f"cpu_busy={res_cr['cpu_busy_us']:.1f}us headroom={res_cr['cpu_headroom_pct']:.1f}% "
+            f"phase_err={phase_err_cr:.4f} | act_su={act_su}B bound={static_stack_bound}B"
+        )
 
 
 def main() -> int:

@@ -355,8 +355,10 @@ static n22_sched_t g_n22_sched;
 
 void n22_sched_irq_tail(void);
 void n22_sched_irq_tail(void) {
-    set_phase(SDI1_PHASE_TAIL_ENTER);
-    n22_sched_on_trap_tail(&g_n22_sched);
+    if (n22_sched_has_tail_ready(&g_n22_sched)) {
+        set_phase(SDI1_PHASE_TAIL_ENTER);
+        n22_sched_activate_locked(&g_n22_sched, 1, 0);
+    }
 }
 
 void n22_irq_handler(uint32_t mcause) {
@@ -368,27 +370,41 @@ void n22_irq_handler(uint32_t mcause) {
         REG32(TRACE_MMIO_BASE) = 0xDEAD0000U | (code & 0xFFFFU);
         for (;;) { __asm__ volatile("nop"); }
     }
-    if ((mcause & 0x80000000U) != 0U) {
-        if (code == 11U) {
-            ctrl->fw_ext_irq_count++;
-            REG32(TRACE_IRQACK_ADDR) = 1U;
+    if (code == 11U) {
+        ctrl->fw_ext_irq_count++;
+        REG32(TRACE_IRQACK_ADDR) = 1U;
+        uint32_t posted = 0U;
+        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod ||
+            ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
-        } else if (code == 7U) {
-            ctrl->fw_timer_irq_count++;
-            REG32(TRACE_IRQACK_ADDR) = 2U;
-            uint32_t bg = ctrl->bg_work_cycles;
-            if (bg > 0U) {
-                uint32_t target = read_mcycle() + bg;
-                while ((int32_t)(read_mcycle() - target) < 0) {
-                    __asm__ volatile("nop");
-                }
-            }
-            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
-            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_LOW_DIAG, 1U);
+            posted = 1U;
         }
+        if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
+            posted = 1U;
+        }
+        if (ctrl->ul_agg_cons != ctrl->ul_agg_prod) {
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_MED_UL, 1U);
+            posted = 1U;
+        }
+        if (!posted) {
+            /* Fallback for DTD retirement while ul_st->active or SDIO credit return */
+            n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+        }
+    } else if (code == 7U) {
+        ctrl->fw_timer_irq_count++;
+        REG32(TRACE_IRQACK_ADDR) = 2U;
+        uint32_t bg = ctrl->bg_work_cycles;
+        if (bg > 0U) {
+            uint32_t target = read_mcycle() + bg;
+            while ((int32_t)(read_mcycle() - target) < 0) {
+                __asm__ volatile("nop");
+            }
+        }
+        n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
+        n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_LOW_DIAG, 1U);
     }
-    n22_sched_on_irq_exit(&g_n22_sched, c0);
-    ctrl->fw_isr_cycles += (read_mcycle() - c0);
+    ctrl->fw_isr_cycles += n22_sched_on_irq_exit(&g_n22_sched, c0);
 }
 
 static inline void irq_setup(uint32_t flags) {
@@ -2289,9 +2305,11 @@ static void sdi1_task_high_dl(uint32_t events, void *arg) {
     process_dl_batch(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
                      ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
 
-    /* Re-post HIGH reap before next DL batch so cache inv/slot reap stays prioritized */
-    if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod ||
-        ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) {
+    /* Inline fast slot release; post HIGH_REAP only when cache invalidations are pending */
+    if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) {
+        tx_slot_drain_releases(ctrl, ctx->tx_pool);
+    }
+    if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
     }
     if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
@@ -2316,28 +2334,37 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
     }
 
     sdi1_mark_active(ctx);
-    if (!ul_st->active) {
-        uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
-        ul_st->owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
-        ul_st->generation     = ctrl->ul_agg_ring[uidx].generation;
-        ul_st->base_addr      = ctrl->owners[ul_st->owner_id].base_addr;
-        ul_st->valid_bytes    = ctrl->ul_agg_ring[uidx].valid_bytes;
-        ul_st->cursor         = 0U;
-        ul_st->first_frame_id = ctrl->ul_agg_ring[uidx].first_frame_id;
-        ul_st->now_tick       = ctrl->ul_agg_ring[uidx].now_tick;
-        ul_st->src_port       = ctrl->ul_agg_ring[uidx].src_port;
-        ul_st->frames_parsed  = 0U;
-        ul_st->msg_count      = 0U;
-        ul_st->pad_bytes      = 0U;
-        ul_st->err_offset     = 0xFFFFFFFFU;
-        ul_st->active         = 1;
-        ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
+    /* Bounded UL mini-batch (up to 8 frames per RTC slice); per-frame lock/unlock
+     * preserves 1-frame HIGH preemption latency while amortizing dispatch overhead. */
+    for (uint32_t k = 0U; k < 8U; ++k) {
+        if (!ul_st->active) {
+            if (ctrl->ul_agg_cons == ctrl->ul_agg_prod) break;
+            uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
+            ul_st->owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
+            ul_st->generation     = ctrl->ul_agg_ring[uidx].generation;
+            ul_st->base_addr      = ctrl->owners[ul_st->owner_id].base_addr;
+            ul_st->valid_bytes    = ctrl->ul_agg_ring[uidx].valid_bytes;
+            ul_st->cursor         = 0U;
+            ul_st->first_frame_id = ctrl->ul_agg_ring[uidx].first_frame_id;
+            ul_st->now_tick       = ctrl->ul_agg_ring[uidx].now_tick;
+            ul_st->src_port       = ctrl->ul_agg_ring[uidx].src_port;
+            ul_st->frames_parsed  = 0U;
+            ul_st->msg_count      = 0U;
+            ul_st->pad_bytes      = 0U;
+            ul_st->err_offset     = 0xFFFFFFFFU;
+            ul_st->active         = 1;
+            ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
+        }
+        /* Protect shared DMA2/SW-cache critical window against task-level preemption
+         * (hardware ISRs still preempt immediately; LOW_DIAG stays fully preemptible). */
+        n22_sched_lock(&g_n22_sched);
+        step_ul_aggregate(ctrl, ul_st, ctx->sw_cache, ctx->dtd_slot_cursor, ctx->dtd_submitted);
+        n22_sched_unlock(&g_n22_sched);
+
+        if (g_n22_sched.prio_ready_mask[N22_PRIO_HIGH] != 0U) break;
+        if ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) >= ctrl->dtd_depth) break;
+        if (!ul_st->active && ctrl->ul_agg_cons == ctrl->ul_agg_prod) break;
     }
-    /* Protect shared DMA2/SW-cache critical window against task-level preemption
-     * (hardware ISRs still preempt immediately; LOW_DIAG stays fully preemptible). */
-    n22_sched_lock(&g_n22_sched);
-    step_ul_aggregate(ctrl, ul_st, ctx->sw_cache, ctx->dtd_slot_cursor, ctx->dtd_submitted);
-    n22_sched_unlock(&g_n22_sched);
 
     /* Re-post self if more UL frames remain and DTD has headroom */
     uint32_t more_ul = (ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));

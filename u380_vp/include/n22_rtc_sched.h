@@ -302,14 +302,14 @@ static inline void n22_sched_post(n22_sched_t *s, uint8_t task_id, uint32_t even
 static inline void n22_sched_post_from_isr(n22_sched_t *s, uint8_t task_id, uint32_t event_bits) {
     if (task_id >= N22_SCHED_MAX_TASKS || event_bits == 0U) return;
     uint32_t prio = s->tasks[task_id].prio;
-    uint32_t flags = n22_irq_save();
+    __asm__ volatile("" ::: "memory");
     s->pending_events[task_id] |= event_bits;
     s->prio_ready_mask[prio]   |= (1U << task_id);
     s->total_posts++;
     if (s->current_prio < N22_SCHED_PRIOS && prio < s->current_prio) {
         s->irq_preempt_posts++;
     }
-    n22_irq_restore(flags);
+    __asm__ volatile("" ::: "memory");
 }
 
 /* Shared-resource scheduler lock (priority-ceiling protection):
@@ -348,10 +348,20 @@ static inline uint32_t n22_sched_irq_enter(n22_sched_t *s) {
     return t0;
 }
 
-static inline void n22_sched_on_irq_exit(n22_sched_t *s, uint32_t enter_cyc) {
+static inline uint32_t n22_sched_on_irq_exit(n22_sched_t *s, uint32_t enter_cyc) {
     uint32_t elapsed = n22_sched_mcycle() - enter_cyc;
     if (elapsed > s->irq_max_cycles) s->irq_max_cycles = elapsed;
     if (s->irq_nest_depth > 0U) s->irq_nest_depth--;
+    return elapsed;
+}
+
+static inline uint32_t n22_sched_has_tail_ready(const n22_sched_t *s) {
+    if (s->irq_nest_depth != 0U || s->sched_lock_cnt != 0U) return 0U;
+    uint32_t cur = s->current_prio;
+    if (cur == 0U || cur >= N22_SCHED_PRIOS) return 0U;
+    uint32_t higher = s->prio_ready_mask[0];
+    if (cur > 1U) higher |= s->prio_ready_mask[1];
+    return higher;
 }
 
 /* Called from _n22_trap_entry (n22_sched_irq_tail) right after n22_irq_handler
@@ -361,15 +371,8 @@ static inline void n22_sched_on_irq_exit(n22_sched_t *s, uint32_t enter_cyc) {
  * priorities, and returns with MIE=0 so _n22_trap_entry executes mret back
  * to the preempted task. */
 static inline void n22_sched_on_trap_tail(n22_sched_t *s) {
-    if (s->irq_nest_depth == 0U && s->sched_lock_cnt == 0U &&
-        s->current_prio > 0U && s->current_prio < N22_SCHED_PRIOS) {
-        uint32_t higher_ready = 0U;
-        for (uint8_t p = 0U; p < s->current_prio; ++p) {
-            higher_ready |= s->prio_ready_mask[p];
-        }
-        if (higher_ready != 0U) {
-            n22_sched_activate_locked(s, 1, 0);
-        }
+    if (n22_sched_has_tail_ready(s) != 0U) {
+        n22_sched_activate_locked(s, 1, 0);
     }
 }
 
