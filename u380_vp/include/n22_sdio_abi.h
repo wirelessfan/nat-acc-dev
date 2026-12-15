@@ -32,6 +32,15 @@ extern "C" {
 /* V0.9.8 Integrated CMD/RSP entry result slots (after 0x8000..0x87FF PktCtx pool, before 0xA000 DATA) */
 #define SDI1_DLM_CMDQ_ESLOTS_ADDR  (0x10000000U + 0x8800U) /* 16 x 32 B = 512 B async entry slots */
 #define SDI1_DLM_CMDQ_SYNC_SLOT    (0x10000000U + 0x8A00U) /* 32 B sync CMD/RSP entry scratch slot */
+/* V0.9.8 Stage 2: Native DW AXI DMAC per-channel 64-byte aligned LLI pools (non-overlapping before 0xA000) */
+#define SDI1_DLM_DW_LLI_CH1_ADDR   (0x10000000U + 0x7800U) /* 32 x 64 B = 2048 B (USB/L3 TX, matches U380_DLM_DW_LLI_POOL_OFF) */
+#define SDI1_DLM_DW_LLI_CH1_CAP    32U
+#define SDI1_DLM_DW_LLI_CH2_ADDR   (0x10000000U + 0x8B00U) /* 32 x 64 B = 2048 B (SDIO TX/Staging) */
+#define SDI1_DLM_DW_LLI_CH2_CAP    32U
+#define SDI1_DLM_DW_LLI_CH3_ADDR   (0x10000000U + 0x9300U) /* 16 x 64 B = 1024 B (UL/PUNT) */
+#define SDI1_DLM_DW_LLI_CH3_CAP    16U
+#define SDI1_DLM_DW_LLI_CH0_ADDR   (0x10000000U + 0x9700U) /* 16 x 64 B = 1024 B (Prefetch/Sync) */
+#define SDI1_DLM_DW_LLI_CH0_CAP    16U
 
 /* V0.9.5.3 DMA2 execution modes */
 #define SDI1_DMA2_MODE_SYNC        0U
@@ -335,6 +344,13 @@ typedef struct {
     volatile uint32_t fw_cmdq_stale_drops;
     volatile uint32_t fw_cmdq_peak_ctx;
     volatile uint32_t fw_cmdq_errs;
+    /* V0.9.8 Stage 2: Native DW AXI DMAC backend telemetry */
+    volatile uint32_t fw_dw_enabled;
+    volatile uint32_t fw_dw_kicks;
+    volatile uint32_t fw_dw_single_xfers;
+    volatile uint32_t fw_dw_lli_chains;
+    volatile uint32_t fw_dw_lli_descs;
+    volatile uint32_t fw_dw_errs;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile uint32_t             dl_slot_gen[SDI1_DL_SLOT_COUNT];

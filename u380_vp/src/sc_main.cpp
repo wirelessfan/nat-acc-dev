@@ -266,7 +266,8 @@ int sc_main(int argc, char* argv[]) {
             if (!sdio_replay_path.empty()) {
                 return run_n22_elf_sdio_replay(boot, trace_out, sdio_replay_path, sdio_out_path,
                                                n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram, dtd,
-                                               dma1_cmdq ? &sig_irq1_dma1 : nullptr, dma1_cmdq.get());
+                                               dma1_cmdq ? &sig_irq1_dma1 : nullptr, dma1_cmdq.get(),
+                                               dma2_dw ? &sig_irq2_dma2 : nullptr, dma2_dw.get());
             }
             if (!rndis_replay_path.empty()) {
                 return run_n22_elf_rndis_replay(boot, trace_out, rndis_replay_path, rndis_out_path,

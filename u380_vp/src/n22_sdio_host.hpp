@@ -32,6 +32,7 @@
 #include "n22_sdio_abi.h"
 #include "models/cellular_dtd_tlm.hpp"
 #include "models/cmd_rsp_dma1_tlm.hpp"
+#include "models/dw_axi_dmac_tlm.hpp"
 
 namespace u380 {
 
@@ -2407,7 +2408,10 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                             AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
                             HyperRamTlm& hyperram, CellularDtdTlm& dtd,
                             const sc_core::sc_signal<bool>* sig_irq1_dma1,
-                            const CmdRspDma1Tlm* cmdq_dma1) {
+                            const CmdRspDma1Tlm* cmdq_dma1,
+                            const sc_core::sc_signal<bool>* sig_irq2_dma2,
+                            const DwAxiDmacTlm* dw_dma2) {
+    (void)sig_irq2_dma2;
     SdioScenario sc = load_sdio_scenario(scenario_path, sram, hyperram);
 
     const double period_ns = 1000.0 / mhz;
@@ -2728,6 +2732,15 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"isr",    total_frames ? (isr_us * cyc_per_us / total_frames) : 0.0},
             {"total",  total_frames ? (cpu_busy_us * cyc_per_us / total_frames) : 0.0}
         }},
+        {"n22_bus_stats", {
+            {"ilm_fetches",  timing_stats.ilm_fetches},
+            {"dlm_accesses", timing_stats.dlm_accesses},
+            {"ext_accesses", timing_stats.ext_accesses},
+            {"dma_polls",    timing_stats.dma_polls},
+            {"dlm_delay_ns", timing_stats.dlm_delay_ns},
+            {"mmio_delay_ns",timing_stats.mmio_delay_ns},
+            {"dma_poll_ns",  timing_stats.dma_poll_ns}
+        }},
         {"fw_counters", {
             {"fw_wfi_count",        uint32_t(ctrl->fw_wfi_count)},
             {"fw_ext_irq_count",    uint32_t(ctrl->fw_ext_irq_count)},
@@ -2782,7 +2795,13 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"fw_cmdq_bypass_hits",        uint32_t(ctrl->fw_cmdq_bypass_hits)},
             {"fw_cmdq_stale_drops",        uint32_t(ctrl->fw_cmdq_stale_drops)},
             {"fw_cmdq_peak_ctx",           uint32_t(ctrl->fw_cmdq_peak_ctx)},
-            {"fw_cmdq_errs",               uint32_t(ctrl->fw_cmdq_errs)}
+            {"fw_cmdq_errs",               uint32_t(ctrl->fw_cmdq_errs)},
+            {"fw_dw_enabled",              uint32_t(ctrl->fw_dw_enabled)},
+            {"fw_dw_kicks",                uint32_t(ctrl->fw_dw_kicks)},
+            {"fw_dw_single_xfers",         uint32_t(ctrl->fw_dw_single_xfers)},
+            {"fw_dw_lli_chains",           uint32_t(ctrl->fw_dw_lli_chains)},
+            {"fw_dw_lli_descs",            uint32_t(ctrl->fw_dw_lli_descs)},
+            {"fw_dw_errs",                 uint32_t(ctrl->fw_dw_errs)}
         }},
         {"cmdq_hw", (cmdq_dma1 != nullptr) ? nlohmann::json{
             {"cmd_accepted",      cmdq_dma1->metrics().cmd_accepted},
@@ -2797,6 +2816,36 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"peak_inflight",     cmdq_dma1->metrics().peak_inflight},
             {"peak_rsp_depth",    cmdq_dma1->metrics().peak_rsp_depth}
         } : nlohmann::json(nullptr)},
+        {"dw_hw", (dw_dma2 != nullptr) ? [&]() {
+            uint32_t xfers = 0U, llis = 0U, errs = 0U, aborts = 0U;
+            uint64_t bytes = 0U;
+            nlohmann::json chans = nlohmann::json::array();
+            for (uint32_t c = 0U; c < DwAxiDmacTlm::NUM_CHANS; ++c) {
+                const auto& cm = dw_dma2->chan_metrics()[c];
+                xfers  += cm.xfers_done;
+                llis   += cm.lli_fetched;
+                errs   += cm.err_cnt;
+                aborts += cm.abort_cnt;
+                bytes  += cm.bytes_moved;
+                chans.push_back({
+                    {"ch", c},
+                    {"xfers_done",  cm.xfers_done},
+                    {"lli_fetched", cm.lli_fetched},
+                    {"err_cnt",     cm.err_cnt},
+                    {"abort_cnt",   cm.abort_cnt},
+                    {"bytes_moved", cm.bytes_moved}
+                });
+            }
+            return nlohmann::json{
+                {"xfers_done",  xfers},
+                {"lli_fetched", llis},
+                {"err_cnt",     errs},
+                {"abort_cnt",   aborts},
+                {"bytes_moved", bytes},
+                {"irq_asserts", dw_dma2->total_irq_asserts()},
+                {"channels",    chans}
+            };
+        }() : nlohmann::json(nullptr)},
         {"dtd_l3_hex",        dtd_map},
         {"frame_completions", host.frame_completions},
         {"owner_releases",    host.owner_releases},

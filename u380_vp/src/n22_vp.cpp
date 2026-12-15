@@ -172,7 +172,8 @@ struct N22LocalBus : sc_core::sc_module {
 
         const bool is_dma_status_poll = tr.is_read() && (
             addr == (DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, status)) ||
-            (addr == (DMA2_SG_MMIO_BASE + 0x04U) || addr == (DMA2_SG_MMIO_BASE + 0x20U) || addr == (DMA2_SG_MMIO_BASE + 0x24U)));
+            (addr == (DMA2_SG_MMIO_BASE + 0x04U) || addr == (DMA2_SG_MMIO_BASE + 0x20U) || addr == (DMA2_SG_MMIO_BASE + 0x24U) ||
+             addr == (DMA2_SG_MMIO_BASE + 0x18U) || addr == (DMA2_SG_MMIO_BASE + 0x30U)));
         if (is_dma_status_poll) {
             ++stats.dma_polls;
             stats.dma_poll_ns += delta_ns;
