@@ -417,8 +417,11 @@ public:
         else                              phase = Phase::SCHED;
     }
 
+    uint32_t host_trap_depth = 0;
+
     void handle_trap_enter(sc_core::sc_time ts) {
         if (!boot_done) return;
+        if (host_trap_depth++ > 0U) return;
         isr_enter_mcycle = cpu._compute_and_get_current_cycles();
         if (!is_active) {
             isr_woke_from_idle = true;
@@ -435,6 +438,7 @@ public:
 
     void handle_trap_exit(sc_core::sc_time ts) {
         if (!boot_done) return;
+        if (host_trap_depth == 0U || --host_trap_depth > 0U) return;
         const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
         if (now_cyc >= isr_enter_mcycle) total_isr_mcycle += (now_cyc - isr_enter_mcycle);
         if (is_active) flush_phase(ts);

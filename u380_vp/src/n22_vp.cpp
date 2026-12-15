@@ -193,7 +193,7 @@ struct InstructionPort : instr_memory_if {
     uint64_t compressed = 0;
     std::function<void(sc_core::sc_time)> on_trap_enter;
     std::function<void(sc_core::sc_time)> on_trap_exit;
-    bool in_isr = false;
+    uint32_t trap_depth = 0;
     bool pending_mret = false;
 
     InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace,
@@ -207,14 +207,17 @@ struct InstructionPort : instr_memory_if {
             const uint32_t mtvec_base = cpu.csrs.mtvec.reg.val & ~3U;
             if (pending_mret) {
                 pending_mret = false;
+                const sc_core::sc_time now = cpu.quantum_keeper.get_current_time();
                 if (mtvec_base != 0U && pc == mtvec_base) {
-                    /* Back-to-back interrupt right after MRET: remain in ISR */
+                    /* Back-to-back interrupt right after MRET: close prior trap, open new one */
+                    if (on_trap_exit) on_trap_exit(now);
+                    if (on_trap_enter) on_trap_enter(now);
                 } else {
-                    in_isr = false;
-                    if (on_trap_exit) on_trap_exit(cpu.quantum_keeper.get_current_time());
+                    if (trap_depth > 0U) --trap_depth;
+                    if (on_trap_exit) on_trap_exit(now);
                 }
-            } else if (!in_isr && mtvec_base != 0U && pc == mtvec_base) {
-                in_isr = true;
+            } else if (mtvec_base != 0U && pc == mtvec_base) {
+                ++trap_depth;
                 if (on_trap_enter) on_trap_enter(cpu.quantum_keeper.get_current_time());
             }
         }
@@ -244,7 +247,7 @@ struct InstructionPort : instr_memory_if {
                 cpu.quantum_keeper.get_current_time().to_seconds() * 1e9,
                 "{\"pc\":" + std::to_string(pc) + ",\"opcode\":" + std::to_string(word) + "}");
         }
-        if (in_isr && word == 0x30200073U) {
+        if (trap_depth > 0U && word == 0x30200073U) {
             pending_mret = true;
         }
         return word;
@@ -913,8 +916,11 @@ struct FwBidiReplayHost : sc_core::sc_module {
         snapshot_phase(ts);
     }
 
+    uint32_t host_trap_depth = 0;
+
     void handle_trap_enter(sc_core::sc_time ts) {
         if (!boot_done) return;
+        if (host_trap_depth++ > 0U) return;
         isr_enter_instret = cpu.csrs.instret.reg.val;
         isr_enter_mcycle  = cpu._compute_and_get_current_cycles();
         if (!is_active) {
@@ -935,6 +941,7 @@ struct FwBidiReplayHost : sc_core::sc_module {
 
     void handle_trap_exit(sc_core::sc_time ts) {
         if (!boot_done) return;
+        if (host_trap_depth == 0U || --host_trap_depth > 0U) return;
         const uint64_t now_ins = cpu.csrs.instret.reg.val;
         const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
         const uint64_t d_ins = (now_ins >= isr_enter_instret) ? (now_ins - isr_enter_instret) : 0ULL;
@@ -1374,3 +1381,4 @@ int run_n22_elf_bidi_replay(const N22Boot& boot, const std::string& trace, doubl
 
 #include "n22_rndis_host.hpp"
 #include "n22_sdio_host.hpp"
+#include "n22_sched_host.hpp"

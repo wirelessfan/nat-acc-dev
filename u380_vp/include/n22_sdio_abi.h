@@ -97,6 +97,7 @@ extern "C" {
 #define SDI1_PHASE_DMA             4U
 #define SDI1_PHASE_CREDIT_WAIT     6U
 #define SDI1_PHASE_CREDIT_DONE     7U
+#define SDI1_PHASE_TAIL_ENTER      9U /* End hardware ISR billing, enter QK/SRP tail dispatch */
 
 /* Flag set in sdi1_tx_comp_t.egress_port when a partially-built TX batch aborts during finalize */
 #define SDI1_TX_ABORT_FLAG         0x80000000U
@@ -302,6 +303,17 @@ typedef struct {
     volatile uint32_t fw_static_rule_reloads;
     volatile uint32_t fw_punt_enqueued;
     volatile uint32_t fw_punt_ring_drops;
+    /* V0.9.7 3-level RTC scheduler & stack watermark telemetry */
+    volatile uint32_t fw_sched_high_runs;
+    volatile uint32_t fw_sched_med_runs;
+    volatile uint32_t fw_sched_low_runs;
+    volatile uint32_t fw_sched_worst_slice_cyc;
+    volatile uint32_t fw_sched_irq_max_cyc;
+    volatile uint32_t fw_sched_irq_nest_max;
+    volatile uint32_t fw_sched_irq_preempt_posts;
+    volatile uint32_t fw_sched_fsm_yields;
+    volatile uint32_t fw_sched_stack_used_bytes;
+    volatile uint32_t fw_sched_stack_free_bytes;
 
     volatile uint16_t             dl_slot_lens[SDI1_DL_SLOT_COUNT];
     volatile uint32_t             dl_slot_gen[SDI1_DL_SLOT_COUNT];
