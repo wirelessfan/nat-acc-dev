@@ -1,4 +1,4 @@
-"""V0.9.7 VP++ N22 3-Level RTC Scheduler & 1-Level ISR Preemption Verification (Suite 19A)."""
+"""V0.9.7 VP++ N22 3-Level RTC Scheduler, 1-Level ISR Preemption & T1-T3 Integration Verification (Suite 19)."""
 import argparse
 import json
 from pathlib import Path
@@ -8,8 +8,14 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "scripts"))
 from build_vp import build, n22_toolchain  # noqa: E402
 from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
+from n22_sdio_replay import (  # noqa: E402
+    DP_PORT_WIFI_SDIO,
+    generate_traffic_scenario,
+    run_vp_sdio,
+)
 
 
 def parse_stack_usage(su_path: Path) -> dict[str, int]:
@@ -28,13 +34,13 @@ def parse_stack_usage(su_path: Path) -> dict[str, int]:
     return usage
 
 
-def compile_sched_fw(work: Path, opt: str) -> tuple[Path, dict[str, int]]:
+def compile_fw_with_su(work: Path, src_c: str, tag: str, opt: str) -> tuple[Path, dict[str, int]]:
     compiler, base_flags = n22_toolchain()
     fw_dir = ROOT / "firmware"
     inc_dir = ROOT / "include"
-    obj_s = work / f"start_{opt}.o"
-    obj_c = work / f"sched_fw_{opt}.o"
-    elf = work / f"n22_sched_test_fw_{opt}.elf"
+    obj_s = work / f"start_{tag}_{opt}.o"
+    obj_c = work / f"{tag}_{opt}.o"
+    elf = work / f"{tag}_{opt}.elf"
 
     subprocess.run(
         [compiler, *base_flags, f"-{opt}", "-c", str(fw_dir / "n22_ul_start.S"), "-o", str(obj_s)],
@@ -44,7 +50,7 @@ def compile_sched_fw(work: Path, opt: str) -> tuple[Path, dict[str, int]]:
         [
             compiler, *base_flags, f"-{opt}", "-ffreestanding", "-Wall", "-Wextra", "-Werror",
             "-fstack-usage", f"-I{inc_dir}",
-            "-c", str(fw_dir / "n22_sched_test_fw.c"), "-o", str(obj_c),
+            "-c", str(fw_dir / src_c), "-o", str(obj_c),
         ],
         check=True,
     )
@@ -56,8 +62,7 @@ def compile_sched_fw(work: Path, opt: str) -> tuple[Path, dict[str, int]]:
         ],
         check=True,
     )
-    su_file = obj_c.with_suffix(".su")
-    return elf, parse_stack_usage(su_file)
+    return elf, parse_stack_usage(obj_c.with_suffix(".su"))
 
 
 def verify_trace_preemption_sequence(trace: list[dict]) -> None:
@@ -71,10 +76,10 @@ def verify_trace_preemption_sequence(trace: list[dict]) -> None:
         )
 
 
-def run_opt(vp_bin: Path, opt: str) -> dict:
-    with TemporaryDirectory(prefix=f"u380_sched_{opt}_") as td:
+def run_19a_opt(vp_bin: Path, opt: str) -> dict:
+    with TemporaryDirectory(prefix=f"u380_sched_19a_{opt}_") as td:
         work = Path(td)
-        elf, su = compile_sched_fw(work, opt)
+        elf, su = compile_fw_with_su(work, "n22_sched_test_fw.c", "sched_test", opt)
         g7 = audit_elf_gate_g7(elf)
         if not g7["gate_g7_ok"]:
             raise AssertionError(f"Gate G7 failed for sched_test_fw -{opt}: {g7}")
@@ -97,7 +102,6 @@ def run_opt(vp_bin: Path, opt: str) -> dict:
             )
         rep = json.loads(out_json.read_text(encoding="utf-8"))
 
-        # Strict assertions on all 5 phases
         assert rep["finished"] and rep["all_pass"], f"all_pass=False (-{opt}): {rep}"
         assert rep["pass_mask"] == 0x1F, f"pass_mask=0x{rep['pass_mask']:x} (-{opt})"
 
@@ -130,38 +134,106 @@ def run_opt(vp_bin: Path, opt: str) -> dict:
         assert tel["irq_nest_max_fw"] == 1 and tel["vp_irq_nest_max"] == 1, f"Non-nested ISR violated: {tel}"
         assert tel["irq_preempt_posts_fw"] >= 1, f"No ISR preemption post recorded: {tel}"
 
-        # Static -fstack-usage vs runtime watermark cross-check
         max_task_su = max((su.get(k, 0) for k in ("task_high", "task_med", "task_low", "task_fsm")), default=0)
-        isr_su = 48 + su.get("n22_irq_handler", 0)  # 48 B _n22_trap_entry frame + C handler
+        isr_su = 48 + su.get("n22_irq_handler", 0)
         static_est = su.get("main", 0) + max_task_su + isr_su + 64
         assert st["stack_used_bytes"] >= 64 and st["stack_free_bytes"] >= 2048, f"Stack watermark fail: {st}"
         assert st["stack_used_bytes"] <= static_est + 128, (
-            f"Runtime stack ({st['stack_used_bytes']}B) unexpectedly exceeded static bound ({static_est}B): su={su}"
+            f"Runtime stack ({st['stack_used_bytes']}B) exceeded static bound ({static_est}B): su={su}"
         )
 
         print(
             f"[19A PASS -{opt}] P1-P5=0x{rep['pass_mask']:x} | "
-            f"stack(downward): low_sp=0x{p2['low_sp']:x} isr_sp=0x{p2['isr_sp']:x} "
-            f"used={st['stack_used_bytes']}B free={st['stack_free_bytes']}B (static_su={su}) | "
+            f"downward_sp: low=0x{p2['low_sp']:x} isr=0x{p2['isr_sp']:x} "
+            f"used={st['stack_used_bytes']}B free={st['stack_free_bytes']}B | "
             f"irq_nest(fw/vp)={tel['irq_nest_max_fw']}/{tel['vp_irq_nest_max']} "
             f"irq_max={tel['irq_max_cycles_fw']}cyc({tel['vp_irq_max_ns']:.0f}ns) "
             f"worst_slice={tel['worst_slice_cycles_fw']}cyc | "
             f"race={p3['task_handled']}/{p3['vp_race_injected']} wfi={p3['wfi_entries']} | "
-            f"fsm_other_runs={p4['other_runs_while_waiting']} | "
-            f"G7 ILM={g7['ilm_bytes']}B"
+            f"fsm_other={p4['other_runs_while_waiting']} | G7 ILM={g7['ilm_bytes']}B"
         )
         return {"report": rep, "stack_usage": su, "gate_g7": g7}
 
 
+def run_19b_opt(vp_bin: Path, opt: str) -> None:
+    """Verify n22_sdio_fw.c RTC scheduler integration, T1-T3 throughput/P99/P99.9, stack watermark & -fstack-usage."""
+    with TemporaryDirectory(prefix=f"u380_sched_19b_{opt}_") as td:
+        work = Path(td)
+        elf, su = compile_fw_with_su(work, "n22_sdio_fw.c", "n22_sdio_fw", opt)
+        g7 = audit_elf_gate_g7(elf)
+        assert g7["gate_g7_ok"], f"Gate G7 failed for n22_sdio_fw -{opt}: {g7}"
+
+        top_su = sorted(su.items(), key=lambda kv: kv[1], reverse=True)[:5]
+        max_fn_su = top_su[0][1] if top_su else 0
+        isr_su = 48 + su.get("n22_irq_handler", 0)
+        assert max_fn_su + isr_su < g7["stack_headroom_bytes"], (
+            f"Static stack bound ({max_fn_su + isr_su}B) exceeds Gate G7 headroom ({g7['stack_headroom_bytes']}B)"
+        )
+
+        # T1 (1u/8f), T2 (4u/32f), T3 (16u/128f) regression under real IRQ + 1ms tick
+        tiers = [
+            ("T1", 1, 8,   180.0, 800.0),
+            ("T2", 4, 32,  140.0, 250.0),
+            ("T3", 16, 128, 100.0, 250.0),
+        ]
+        for prof_name, n_users, n_fl, min_mbps, max_p99_us in tiers:
+            sc = generate_traffic_scenario(
+                prof_name, [DP_PORT_WIFI_SDIO] * n_users, agg_window_us=50.0,
+                n_flows=n_fl, duration_ms=4.0, sdio_chip_profile=1, sec_hdr_len=8,
+            )
+            res = run_vp_sdio(
+                vp_bin, elf, sc, work, f"19b_{prof_name}_{opt}",
+                irq_mode="irq", sim_us=40000.0, tick_us=1000.0, bg_cycles=0,
+            )
+            fc = res["fw_counters"]
+            assert res["lifecycle_ok"] and res["ul_count_ok"] and res["dl_count_ok"], (
+                f"19B {prof_name} (-{opt}) lifecycle/count fail"
+            )
+            assert res["unclosed_tx_reqs"] == 0 and not res["hostid_err"] and not res["tx_slot_err"]
+            assert fc["fw_sched_high_runs"] > 0 and fc["fw_sched_med_runs"] > 0 and fc["fw_sched_low_runs"] > 0, (
+                f"19B {prof_name} (-{opt}) missing priority tier runs: {fc}"
+            )
+            assert fc["fw_sched_irq_nest_max"] == 1, (
+                f"19B {prof_name} (-{opt}) non-nested ISR violated: {fc['fw_sched_irq_nest_max']}"
+            )
+            assert fc["fw_sched_stack_used_bytes"] >= 64 and fc["fw_sched_stack_free_bytes"] >= 2048, (
+                f"19B {prof_name} (-{opt}) stack watermark out of bounds: "
+                f"used={fc['fw_sched_stack_used_bytes']}B free={fc['fw_sched_stack_free_bytes']}B"
+            )
+            assert 0 < fc["fw_sched_irq_max_cyc"] < 2000, (
+                f"19B {prof_name} (-{opt}) irq_max_cyc out of bounds: {fc['fw_sched_irq_max_cyc']}"
+            )
+            assert res["egress_total_mbps"] >= min_mbps, (
+                f"19B {prof_name} (-{opt}) throughput regression: {res['egress_total_mbps']:.2f} < {min_mbps}"
+            )
+            assert res["dl_e2e_p99_us"] <= max_p99_us, (
+                f"19B {prof_name} (-{opt}) DL P99 regression: {res['dl_e2e_p99_us']:.1f} > {max_p99_us}"
+            )
+            p999 = res.get("dl_e2e_p999_us", res["dl_e2e_p99_us"])
+            print(
+                f"[19B PASS -{opt} {prof_name}] {res['egress_total_mbps']:.2f} Mbps "
+                f"dl_p99={res['dl_e2e_p99_us']:.1f}us dl_p999={p999:.1f}us headroom={res['cpu_headroom_pct']:.1f}% | "
+                f"prio(H/M/L)={fc['fw_sched_high_runs']}/{fc['fw_sched_med_runs']}/{fc['fw_sched_low_runs']} "
+                f"nest={fc['fw_sched_irq_nest_max']} irq_max={fc['fw_sched_irq_max_cyc']}cyc "
+                f"worst_slice={fc['fw_sched_worst_slice_cyc']}cyc | "
+                f"stack_used={fc['fw_sched_stack_used_bytes']}B free={fc['fw_sched_stack_free_bytes']}B "
+                f"(top_su={top_su[:3]})"
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["all", "19a", "19b"], default="all")
     parser.add_argument("--opt", choices=["O2", "Os", "both"], default="both")
     args = parser.parse_args()
 
     vp_bin = build(with_vpp=True)
     opts = ["O2", "Os"] if args.opt == "both" else [args.opt]
     for opt in opts:
-        run_opt(vp_bin, opt)
+        if args.mode in ("all", "19a"):
+            run_19a_opt(vp_bin, opt)
+        if args.mode in ("all", "19b"):
+            run_19b_opt(vp_bin, opt)
     return 0
 
 

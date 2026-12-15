@@ -2334,10 +2334,46 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
     }
 }
 
+/* Bounded incremental stack watermark scanner (256 words ~= 4-5 us per LOW slice)
+ * so LOW diagnostics never inflate HIGH fast-path RTC dispatch latency. */
+static const uint32_t *g_wm_scan_ptr = 0;
+static uint32_t        g_wm_scan_active = 0U;
+static uint32_t        g_wm_tick_div = 0U;
+
 static void sdi1_task_low_diag(uint32_t events, void *arg) {
     (void)events;
     sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
     sdi1_sync_sched_telemetry(ctx->ctrl, 0);
+
+    const uint32_t *bot = (const uint32_t *)__bss_end;
+    const uint32_t *top = (const uint32_t *)__stack_top;
+    if (!g_wm_scan_active) {
+        /* Start an incremental watermark scan on tick #1 and every 4th tick thereafter */
+        if ((g_wm_tick_div++ & 3U) != 1U) {
+            return;
+        }
+        g_wm_scan_ptr = bot;
+        g_wm_scan_active = 1U;
+    }
+
+    uint32_t budget = 256U;
+    while (budget > 0U && g_wm_scan_ptr < top && *g_wm_scan_ptr == N22_STACK_WATERMARK_MAGIC) {
+        ++g_wm_scan_ptr;
+        --budget;
+    }
+
+    if (g_wm_scan_ptr >= top || *g_wm_scan_ptr != N22_STACK_WATERMARK_MAGIC) {
+        uint32_t lowest = (uint32_t)(uintptr_t)g_wm_scan_ptr;
+        uint32_t top_a  = (uint32_t)(uintptr_t)top;
+        uint32_t bot_a  = (uint32_t)(uintptr_t)bot;
+        ctx->ctrl->fw_sched_stack_used_bytes = (top_a >= lowest) ? (top_a - lowest) : 0U;
+        ctx->ctrl->fw_sched_stack_free_bytes = (lowest >= bot_a) ? (lowest - bot_a) : 0U;
+        g_wm_scan_ptr = bot;
+        g_wm_scan_active = 0U;
+    } else {
+        /* More stack words left to scan: yield back to scheduler, resume in next LOW slice */
+        n22_sched_post(&g_n22_sched, SDIO_TID_LOW_DIAG, 1U);
+    }
 }
 
 static int sdi1_allow_sleep(void *arg) {
