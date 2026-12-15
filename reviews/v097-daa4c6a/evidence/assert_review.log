@@ -1,0 +1,11 @@
+PASS original-source scheduler O2 boot and dedicated phases
+PASS mixed USB/SDIO phase conservation O2 bg=0: -0.000000 cycles/frame
+PASS mixed USB/SDIO phase conservation O2 bg=2000: -0.000000 cycles/frame
+FAIL 19B activator frame lookup O2: used=0, emitted=32
+PASS original-source scheduler Os boot and dedicated phases
+FAIL mixed USB/SDIO phase conservation Os bg=0: 30.498522 cycles/frame
+FAIL mixed USB/SDIO phase conservation Os bg=2000: 30.135690 cycles/frame
+FAIL 19B activator frame lookup Os: used=0, emitted=32
+FAIL Suite 16 T4 standard compiler flags: 244.733110 Mbps >=250
+FAIL exclusive CPU busy + in-window trapped WFI <= CPU span: 1304.996+958.394<=2000.910 us
+Unresolved saved-result checks: 6

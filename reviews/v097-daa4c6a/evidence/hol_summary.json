@@ -1,0 +1,34 @@
+[
+  {
+    "opt": "O2",
+    "slow_sdio": false,
+    "usb_p99_us": 23.259031000000007,
+    "yields": 0,
+    "credit_stalls": 0,
+    "bytes_ok": true
+  },
+  {
+    "opt": "O2",
+    "slow_sdio": true,
+    "usb_p99_us": 3031.259031,
+    "yields": 10,
+    "credit_stalls": 3,
+    "bytes_ok": true
+  },
+  {
+    "opt": "Os",
+    "slow_sdio": false,
+    "usb_p99_us": 25.75903099999998,
+    "yields": 0,
+    "credit_stalls": 0,
+    "bytes_ok": true
+  },
+  {
+    "opt": "Os",
+    "slow_sdio": true,
+    "usb_p99_us": 3044.2590309999996,
+    "yields": 10,
+    "credit_stalls": 3,
+    "bytes_ok": true
+  }
+]

@@ -1,0 +1,15 @@
+{
+  "target": "daa4c6aa9c8cb2ba2bf95474e43a61ba56e309fd",
+  "base": "372cba0",
+  "platform": "Windows",
+  "gcc": "Andes GCC 14.2.0",
+  "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "run_all_exit": 1,
+  "suites_completed_before_abort": 15,
+  "failed_suite": 16,
+  "suite17_exit": 0,
+  "suite18_exit": 0,
+  "suite19_exit": 0,
+  "source_overrides": false,
+  "diagnostic_build": "perf non_strict_diagnostic changes compiler alignment flag only; excluded from formal pass results"
+}

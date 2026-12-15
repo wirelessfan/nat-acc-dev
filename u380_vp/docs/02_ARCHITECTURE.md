@@ -18,6 +18,8 @@
 
 ## 2. SoC 硬件拓扑与内存视图
 
+N22 调度器当前分支、Windows 复审证据和 CMD/RSP 后续开发交接见 [10_N22_SCHED_REVIEW_HANDOFF.md](10_N22_SCHED_REVIEW_HANDOFF.md)。
+
 DMA1 通用 CMD/RSP、DMA2 Synopsys AXI DMAC 与 N22 微秒级协作的下一阶段实施入口见 [09_N22_CMD_RSP_DMA_SPEC.md](09_N22_CMD_RSP_DMA_SPEC.md)。U380 驱动快照及来源位于 [reference/dw_axi_dmac_u380](../reference/dw_axi_dmac_u380/README.md)。下图记录现有回归 profile 的拓扑，新增队列和 LLI 的内存预算按新规格核对。
 
 ```text

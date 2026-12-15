@@ -1,0 +1,17 @@
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.4s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[V0.9.6 17A] DMA2 HW-SG SSOT, SDIO Profile Validation & Sweep API Guard PASS
+[V0.9.6 17B] N22->N45 PUNT Ring Backpressure & Tail-Drop (-O2 & -Os) PASS: enq=5 drop=19 peak=3/4 fast_fwd=24/24
+[V0.9.6 17C] PUNT Flood Isolation & Byte-Exact N45 Delivery (12ms D40L 125us Typical) PASS: fast_dl=192/192 fast_ul=48/48 punt_enq=67 (ul=20,dl=47) punt_drop=77 dl_p99=132.7us min_cr=26
+[V0.9.6 17D] Overflow-Chain Head Eviction Preserves Surviving Flows (-O2 & -Os) PASS
+[V0.9.6 17E] Auto-Shutdown Waits for Late-Scheduled ctrl_events (IRQ & WFI) PASS
+[V0.9.6 17F] Legacy 'SDI1' ABI Handshake Rejected Immediately (abi_ok=False) PASS
+[V0.9.6 17G] Bounded PUNT Pool Fast/Slow Isolation (20ms Mixed USB+SDIO, 1ms N45, cap=1/4/32, -O2/-Os) PASS: O2/c1:p99=112us,wait=0.0us,enq=19 | O2/c4:p99=112us,wait=0.0us,enq=23 | O2/c32:p99=112us,wait=0.0us,enq=51 | Os/c1:p99=112us,wait=0.0us,enq=19 | Os/c4:p99=112us,wait=0.0us,enq=23 | Os/c32:p99=112us,wait=0.0us,enq=51
+
+[V0.9.5.3 SDIO Replay] mode=v096_guard ALL PASS

@@ -1,0 +1,2449 @@
+
+=== 1/19 SSOT C11 Verification (SETS=8) ===
+
+=== 1/19 Run SSOT C11 (SETS=8) ===
+V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(8x4=1248 B <= 7680 B DLM) OK!
+
+=== 1/19 SSOT C11 Verification (SETS=16) ===
+
+=== 1/19 Run SSOT C11 (SETS=16) ===
+V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(16x4=2496 B <= 7680 B DLM) OK!
+
+=== 1/19 SSOT C11 Verification (SETS=32) ===
+
+=== 1/19 Run SSOT C11 (SETS=32) ===
+V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(32x4=4992 B <= 7680 B DLM) OK!
+
+=== 2/19 UL Packet Replay Smoke (V0.8.1) ===
+Run directory: <review-checkout>\u380_vp\build\replays\ul-sgg5gl5j
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.2s)
+-- Generating done (0.1s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp
+[100%] Built target u380_vp
+
+        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39
+        Copyright (c) 1996-2025 by all Contributors,
+        ALL RIGHTS RESERVED
+[U380 VP] UL replay 8 packets | N45 chain=3 us | N22=event | N45=614 MHz | N22=200 MHz | HyperRAM x16 32B R/W=150/164 ns | stream=1387 MB/s | DMA1 Out=4
+[U380 VP] Wrote 89 events to u380_trace.json (open in https://ui.perfetto.dev)
+PASS 8 decisions, 5 DTD packets, 969 bytes verified
+{
+  "verified": 8,
+  "actions": {
+    "DMA_HIT": 4,
+    "CACHE_HIT": 1,
+    "PUNT_TTL": 1,
+    "PUNT_TCP_CONTROL": 1,
+    "PUNT_INDEX": 1
+  },
+  "forwarded": 5,
+  "output_l3_bytes": 969,
+  "dma1_kicks": 4,
+  "dma2_kicks": 5,
+  "dtd_packets": 5,
+  "n45_seed_us": 27.717435,
+  "hyperram_bursts": {
+    "read": 9,
+    "write": 5
+  },
+  "hyperram_beats": {
+    "read": 551,
+    "write": 487
+  },
+  "trace_read32_ns": 150.0,
+  "hyperram_busy_us": 3.236,
+  "elapsed_us": 175.794375,
+  "mean_service_us": 4.097,
+  "p99_service_us": 6.584,
+  "max_queue_us": 0.0,
+  "p99_latency_us": 6.584,
+  "output_mbps": 44.097,
+  "output_kpps": 28.442,
+  "n45_chain_budget_pct": 8.533,
+  "dma1_p99_ns": 185.0,
+  "dma2_p99_ns": 537.811,
+  "dma2_done_to_doorbell_p99_ns": 347.189,
+  "buffer_fill_p99_ns": 330.033,
+  "n45_chain_us": 15.0,
+  "n45_budget_cycles_per_forward": 1842,
+  "peak_slots": 1,
+  "credit_stalls": 0,
+  "p99_dtd_queue_us": 0.0,
+  "dma2_dtd_overlap_us": 0.0,
+  "dma2_overlap_pct": 0.0,
+  "n22_mean_cycles": {
+    "ingress": 28.797,
+    "memory": 44.75,
+    "mmio": 21.5,
+    "dma1": 18.0,
+    "dma2": 50.375,
+    "credit": 0.0,
+    "serial": 0.0,
+    "wake": 120.0,
+    "instruction": 0.0,
+    "s1": 35.0,
+    "s2": 25.0,
+    "s3": 68.75,
+    "spin": 0.0,
+    "sleep": 68.375,
+    "active": 315.0
+  },
+  "driver_instructions": 0,
+  "driver_polls": 0,
+  "driver_instructions_by_action": {
+    "DMA_HIT": 0.0,
+    "CACHE_HIT": 0.0,
+    "PUNT_TTL": 0.0,
+    "PUNT_TCP_CONTROL": 0.0,
+    "PUNT_INDEX": 0.0
+  },
+  "n22_p99_active_cycles": 468.0,
+  "n22_active_by_action": {
+    "DMA_HIT": 452.5,
+    "CACHE_HIT": 384.0,
+    "PUNT_TTL": 104.0,
+    "PUNT_TCP_CONTROL": 104.0,
+    "PUNT_INDEX": 118.0
+  },
+  "n22_active_pct": 7.167,
+  "n22_wakes": 16,
+  "n22_idle_us": 159.308
+}
+
+=== 3/19 Bidi UL+DL+Overflow+StaticRule+ProtoGuard Smoke (V0.9.1) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp
+[100%] Built target u380_vp
+PASS [smoke] 15 packets (UL 708 B + DL 1216 B, dtd=3, n45=3, dl_preempt=0, max_q=0.0 us) byte-verified!
+{
+  "verified_packets": 15,
+  "actions": {
+    "DMA_HIT": 2,
+    "DL_DMA_HIT": 3,
+    "DL_CACHE_HIT": 1,
+    "OVERFLOW_DMA_HIT": 1,
+    "PUNT_PORT_RANGE": 1,
+    "PUNT_PORT_GEN": 1,
+    "PUNT_TTL": 1,
+    "PUNT_HEADER": 3,
+    "DL_STATIC_HIT": 2
+  },
+  "overflow_hits": 1,
+  "dtd_events": 3,
+  "n45_events": 3,
+  "dl_preemptions": 0,
+  "max_queue_us": 0.0,
+  "max_dtd_us": 3.331,
+  "ul_bytes": 708,
+  "dl_bytes": 1216,
+  "elapsed_us": 280.22,
+  "ul_mbps": 20.213,
+  "dl_mbps": 34.716,
+  "total_mbps": 54.928,
+  "ul_p99_us": 5.674,
+  "dl_p99_us": 2.528,
+  "tsv_sha256": "bbb798e3fab9cb8c6cc9d1e2947a6c58783c19dfd0970e8e21ea6f6d56e984e6",
+  "mode": "smoke"
+}
+
+=== 4/19 Bidi DTD/N45 Backpressure & DL Preemption Contention (V0.9.1) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp
+[100%] Built target u380_vp
+PASS [contention] 120 packets (UL 87600 B + DL 87600 B, dtd=60, n45=60, dl_preempt=0, max_q=453.119 us) byte-verified!
+{
+  "verified_packets": 120,
+  "actions": {
+    "DMA_HIT": 16,
+    "DL_DMA_HIT": 16,
+    "CACHE_HIT": 44,
+    "DL_CACHE_HIT": 44
+  },
+  "overflow_hits": 0,
+  "dtd_events": 60,
+  "n45_events": 60,
+  "dl_preemptions": 0,
+  "max_queue_us": 453.119,
+  "max_dtd_us": 4.095,
+  "ul_bytes": 87600,
+  "dl_bytes": 87600,
+  "elapsed_us": 574.277,
+  "ul_mbps": 1220.316,
+  "dl_mbps": 1220.316,
+  "total_mbps": 2440.632,
+  "ul_p99_us": 447.797,
+  "dl_p99_us": 448.866,
+  "tsv_sha256": "c313bd02897eebcfd200bd9b17d33ba633a302d637f30025cc4a9e04aff68d40",
+  "mode": "contention",
+  "dtd15_depth1_stress": {
+    "verified_packets": 120,
+    "actions": {
+      "DMA_HIT": 16,
+      "DL_DMA_HIT": 16,
+      "CACHE_HIT": 44,
+      "DL_CACHE_HIT": 44
+    },
+    "overflow_hits": 0,
+    "dtd_events": 60,
+    "n45_events": 60,
+    "dl_preemptions": 48,
+    "max_queue_us": 1194.149,
+    "max_dtd_us": 16.095,
+    "ul_bytes": 87600,
+    "dl_bytes": 87600,
+    "elapsed_us": 1330.491,
+    "ul_mbps": 526.723,
+    "dl_mbps": 526.723,
+    "total_mbps": 1053.446,
+    "ul_p99_us": 1194.149,
+    "dl_p99_us": 252.333,
+    "tsv_sha256": "59dacc4fb2d6515a5ab41b9035ba77d39f07557aee50c320ac8b4d71ba591e91"
+  },
+  "depth65_no_overlap": {
+    "verified_packets": 66,
+    "actions": {
+      "DMA_HIT": 65,
+      "DL_DMA_HIT": 1
+    },
+    "overflow_hits": 0,
+    "dtd_events": 65,
+    "n45_events": 65,
+    "dl_preemptions": 0,
+    "max_queue_us": 142.95,
+    "max_dtd_us": 73.429,
+    "ul_bytes": 15600,
+    "dl_bytes": 240,
+    "elapsed_us": 218.608,
+    "ul_mbps": 570.885,
+    "dl_mbps": 8.783,
+    "total_mbps": 579.668,
+    "ul_p99_us": 215.316,
+    "dl_p99_us": 2.336,
+    "tsv_sha256": "e719e596f98a736024599dcbe1738cb2f41ebcbbe44b6b991750686e30f286f7"
+  }
+}
+
+=== 5/19 Bidi 5G NR RedCap 330 Mbps Peak (3000 pkts, V0.9.1) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp
+[100%] Built target u380_vp
+PASS [redcap330] 3000 packets (UL 1460000 B + DL 2920000 B, dtd=1000, n45=1000, dl_preempt=0, max_q=0.0 us) byte-verified!
+{
+  "verified_packets": 3000,
+  "actions": {
+    "DMA_HIT": 11,
+    "DL_DMA_HIT": 21,
+    "DL_CACHE_HIT": 1979,
+    "CACHE_HIT": 989
+  },
+  "overflow_hits": 0,
+  "dtd_events": 1000,
+  "n45_events": 1000,
+  "dl_preemptions": 0,
+  "max_queue_us": 0.0,
+  "max_dtd_us": 4.095,
+  "ul_bytes": 1460000,
+  "dl_bytes": 2920000,
+  "elapsed_us": 106151.158,
+  "ul_mbps": 110.032,
+  "dl_mbps": 220.064,
+  "total_mbps": 330.095,
+  "ul_p99_us": 8.643,
+  "dl_p99_us": 5.458,
+  "tsv_sha256": "5976205ea8314b8993d141bb735f6b39cb9482488061d136c03b8870835a4f83",
+  "mode": "redcap330"
+}
+
+=== 6/19 VP++ RV32EMAC Boot & Trap Regression (V0.8.1) ===
+Run directory: <review-checkout>\u380_vp\build\n22-uby1f267
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.4s)
+-- Generating done (0.3s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[ 97%] Building CXX object CMakeFiles/u380_vp.dir/src/n22_vp.cpp.obj
+[ 98%] Linking CXX executable u380_vp.exe
+[100%] Built target u380_vp
+
+        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39
+        Copyright (c) 1996-2025 by all Contributors,
+        ALL RIGHTS RESERVED
+[VP++] RV32EMAC hart 2 ELF <review-checkout>\u380_vp\build\n22-uby1f267\n22_boot.elf entry=0x200002 period=5 ns
+
+Info: /OSCI/SystemC: Simulation stopped by user.
+[VP++] halt status=0 fetched=201 minstret=197 model_cycles=201 elapsed=3630822 ps
+SRAM 4e323243 2 40001015 801 4 0 decafbad 50415353 2 200092 2 200096 2 20009a 2 20009e
+PASS N22 boot, data/BSS, 4 illegal-register traps, MRET and shared SRAM signature
+
+=== 7/19 VP++ Real RV32EMAC FW UL Smoke (-O2 + Negative + DMA2 Err, V0.9.1) ===
+Run directory: <review-checkout>\u380_vp\build\n22-fw-smoke-lhjkrw2c
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.3s)
+-- Generating done (0.4s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+PASS [Negative Test] valid natacc_target non-replay ELF ran and rejected with completed=0/N (rc=1)
+PASS [Fault Injection] DMA2 AXI_ERR reported on pkt 0 (no DTD commit), pkts 1..N recovered cleanly!
+[VP++ FW Replay] RV32EMAC hart 2 ELF <review-checkout>\u380_vp\build\n22-fw-smoke-lhjkrw2c\n22_ul_fw_O2.elf | packets=8 | N22=200 MHz | TCM_ILM=0-wait TCM_DLM=1-cyc
+[VP++ FW Boot] ready_at_us=203.717 boot_ilm_fetches=32098 boot_dlm_cycles=8644 boot_mmio_cycles=9.6666
+
+Info: /OSCI/SystemC: Simulation stopped by user.
+[VP++ FW Replay] halt status=0 completed=8/8 dtd=5/5 total_fetched=47126 total_minstret=47126 elapsed=381743896 ps
+PASS [VP++ RV32EMAC FW / smoke (O2)] 8 packets, 969 L3 bytes byte-verified!
+{
+  "mode": "vp++_rv32emac_fw_smoke",
+  "opt": "O2",
+  "n22_mhz": 200.0,
+  "boot_overhead": {
+    "ready_at_us": 203.717,
+    "boot_ilm_fetches": 32098,
+    "boot_dlm_cycles": 8644.0,
+    "boot_mmio_cycles": 9.7
+  },
+  "verified_packets": 8,
+  "verified_l3_bytes": 969,
+  "dma1_kicks": 4,
+  "actions": {
+    "DMA_HIT": 4,
+    "CACHE_HIT": 1,
+    "PUNT_TTL": 1,
+    "PUNT_TCP_CONTROL": 1,
+    "PUNT_INDEX": 1
+  },
+  "mean_minstret_by_action": {
+    "DMA_HIT": 995.2,
+    "CACHE_HIT": 884.0,
+    "PUNT_TTL": 64.0,
+    "PUNT_TCP_CONTROL": 81.0,
+    "PUNT_INDEX": 371.0
+  },
+  "mean_mcycle_by_action": {
+    "DMA_HIT": 997.2,
+    "CACHE_HIT": 886.0,
+    "PUNT_TTL": 66.0,
+    "PUNT_TCP_CONTROL": 83.0,
+    "PUNT_INDEX": 373.0
+  },
+  "mean_ilm_fetches_by_action": {
+    "DMA_HIT": 1011.5,
+    "CACHE_HIT": 900.0,
+    "PUNT_TTL": 78.0,
+    "PUNT_TCP_CONTROL": 96.0,
+    "PUNT_INDEX": 386.0
+  },
+  "mean_dlm_cycles_by_action": {
+    "DMA_HIT": 247.8,
+    "CACHE_HIT": 215.0,
+    "PUNT_TTL": 11.0,
+    "PUNT_TCP_CONTROL": 14.0,
+    "PUNT_INDEX": 90.0
+  },
+  "mean_mmio_cycles_by_action": {
+    "DMA_HIT": 162.5,
+    "CACHE_HIT": 149.7,
+    "PUNT_TTL": 73.7,
+    "PUNT_TCP_CONTROL": 73.7,
+    "PUNT_INDEX": 96.3
+  },
+  "mean_dma_poll_cycles_by_action": {
+    "DMA_HIT": 47.0,
+    "CACHE_HIT": 44.0,
+    "PUNT_TTL": 0.0,
+    "PUNT_TCP_CONTROL": 0.0,
+    "PUNT_INDEX": 0.0
+  }
+}
+
+=== 8/19 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-O2 & -Os, 160 pkts, V0.9.1) ===
+Run directory: <review-checkout>\u380_vp\build\n22-fw-interleaved-7sdt74nd
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[VP++ FW Replay] RV32EMAC hart 2 ELF <review-checkout>\u380_vp\build\n22-fw-interleaved-7sdt74nd\n22_ul_fw_O2.elf | packets=160 | N22=200 MHz | TCM_ILM=0-wait TCM_DLM=1-cyc
+[VP++ FW Boot] ready_at_us=203.712 boot_ilm_fetches=32098 boot_dlm_cycles=8644 boot_mmio_cycles=9.6666
+
+Info: /OSCI/SystemC: Simulation stopped by user.
+[VP++ FW Replay] halt status=0 completed=160/160 dtd=160/160 total_fetched=182222 total_minstret=182222 elapsed=1297038954 ps
+PASS [VP++ RV32EMAC FW / interleaved (O2)] 160 packets, 47520 L3 bytes byte-verified!
+{
+  "mode": "vp++_rv32emac_fw_interleaved",
+  "opt": "O2",
+  "n22_mhz": 200.0,
+  "boot_overhead": {
+    "ready_at_us": 203.712,
+    "boot_ilm_fetches": 32098,
+    "boot_dlm_cycles": 8644.0,
+    "boot_mmio_cycles": 9.7
+  },
+  "verified_packets": 160,
+  "verified_l3_bytes": 47520,
+  "dma1_kicks": 32,
+  "actions": {
+    "DMA_HIT": 32,
+    "CACHE_HIT": 128
+  },
+  "mean_minstret_by_action": {
+    "DMA_HIT": 1077.0,
+    "CACHE_HIT": 884.0
+  },
+  "mean_mcycle_by_action": {
+    "DMA_HIT": 1079.0,
+    "CACHE_HIT": 886.0
+  },
+  "mean_ilm_fetches_by_action": {
+    "DMA_HIT": 1092.1,
+    "CACHE_HIT": 898.2
+  },
+  "mean_dlm_cycles_by_action": {
+    "DMA_HIT": 270.0,
+    "CACHE_HIT": 215.0
+  },
+  "mean_mmio_cycles_by_action": {
+    "DMA_HIT": 163.9,
+    "CACHE_HIT": 149.9
+  },
+  "mean_dma_poll_cycles_by_action": {
+    "DMA_HIT": 60.0,
+    "CACHE_HIT": 44.0
+  }
+}
+
+=== 8/19 VP++ Real RV32EMAC FW 16-Flow UL Interleaved (-Os check, 160 pkts, V0.9.1) ===
+Run directory: <review-checkout>\u380_vp\build\n22-fw-interleaved-hpdiwvev
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[VP++ FW Replay] RV32EMAC hart 2 ELF <review-checkout>\u380_vp\build\n22-fw-interleaved-hpdiwvev\n22_ul_fw_Os.elf | packets=160 | N22=200 MHz | TCM_ILM=0-wait TCM_DLM=1-cyc
+[VP++ FW Boot] ready_at_us=216.212 boot_ilm_fetches=34600 boot_dlm_cycles=8643 boot_mmio_cycles=9.6666
+
+Info: /OSCI/SystemC: Simulation stopped by user.
+[VP++ FW Replay] halt status=0 completed=160/160 dtd=160/160 total_fetched=222202 total_minstret=222202 elapsed=1550998957 ps
+PASS [VP++ RV32EMAC FW / interleaved (Os)] 160 packets, 47520 L3 bytes byte-verified!
+{
+  "mode": "vp++_rv32emac_fw_interleaved",
+  "opt": "Os",
+  "n22_mhz": 200.0,
+  "boot_overhead": {
+    "ready_at_us": 216.212,
+    "boot_ilm_fetches": 34600,
+    "boot_dlm_cycles": 8643.0,
+    "boot_mmio_cycles": 9.7
+  },
+  "verified_packets": 160,
+  "verified_l3_bytes": 47520,
+  "dma1_kicks": 32,
+  "actions": {
+    "DMA_HIT": 32,
+    "CACHE_HIT": 128
+  },
+  "mean_minstret_by_action": {
+    "DMA_HIT": 1402.5,
+    "CACHE_HIT": 1092.0
+  },
+  "mean_mcycle_by_action": {
+    "DMA_HIT": 1404.5,
+    "CACHE_HIT": 1094.0
+  },
+  "mean_ilm_fetches_by_action": {
+    "DMA_HIT": 1419.8,
+    "CACHE_HIT": 1109.1
+  },
+  "mean_dlm_cycles_by_action": {
+    "DMA_HIT": 333.5,
+    "CACHE_HIT": 284.0
+  },
+  "mean_mmio_cycles_by_action": {
+    "DMA_HIT": 163.0,
+    "CACHE_HIT": 149.8
+  },
+  "mean_dma_poll_cycles_by_action": {
+    "DMA_HIT": 60.0,
+    "CACHE_HIT": 44.0
+  }
+}
+
+=== 9/19 VP++ Real RV32EMAC Full Bidi FW Smoke (-O2 + DMA2 Err & -Os) + Contention (V0.9.3) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-smoke-idwhbvd5
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.9s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+PASS [Bidi ABI Handshake Negative Test] UL-only ELF rejected cleanly (rc=1)
+PASS [Bidi FW Fault Injection] DMA2 AXI_ERR on UL pkt 0 recovered cleanly!
+{
+  "tag": "smoke_O2",
+  "packets": 15,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 2,
+    "DL_DMA_HIT": 3,
+    "DL_CACHE_HIT": 1,
+    "OVERFLOW_DMA_HIT": 1,
+    "PUNT_PORT_RANGE": 1,
+    "PUNT_PORT_GEN": 1,
+    "PUNT_TTL": 1,
+    "PUNT_HEADER": 3,
+    "DL_STATIC_HIT": 2
+  },
+  "action_stats": {
+    "DL_CACHE_HIT": {
+      "count": 1,
+      "mean_minstret": 541.0,
+      "mean_mcycle": 541.0,
+      "mean_ilm_fetches": 541.0,
+      "mean_dlm_cycles": 156.0,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 12.0,
+      "mean_cpu_busy_us": 3.828,
+      "mean_total_cycles": 765.7
+    },
+    "DL_DMA_HIT": {
+      "count": 3,
+      "mean_minstret": 734.3,
+      "mean_mcycle": 734.3,
+      "mean_ilm_fetches": 734.3,
+      "mean_dlm_cycles": 201.3,
+      "mean_mmio_cycles": 70.4,
+      "mean_dma_poll_cycles": 24.7,
+      "mean_cpu_busy_us": 5.154,
+      "mean_total_cycles": 1030.8
+    },
+    "DL_STATIC_HIT": {
+      "count": 2,
+      "mean_minstret": 428.0,
+      "mean_mcycle": 428.0,
+      "mean_ilm_fetches": 428.0,
+      "mean_dlm_cycles": 116.0,
+      "mean_mmio_cycles": 34.7,
+      "mean_dma_poll_cycles": 2.0,
+      "mean_cpu_busy_us": 2.903,
+      "mean_total_cycles": 580.7
+    },
+    "DMA_HIT": {
+      "count": 2,
+      "mean_minstret": 1013.0,
+      "mean_mcycle": 1013.0,
+      "mean_ilm_fetches": 1013.0,
+      "mean_dlm_cycles": 295.5,
+      "mean_mmio_cycles": 86.0,
+      "mean_dma_poll_cycles": 23.0,
+      "mean_cpu_busy_us": 7.087,
+      "mean_total_cycles": 1417.5
+    },
+    "OVERFLOW_DMA_HIT": {
+      "count": 1,
+      "mean_minstret": 1329.0,
+      "mean_mcycle": 1329.0,
+      "mean_ilm_fetches": 1329.0,
+      "mean_dlm_cycles": 419.0,
+      "mean_mmio_cycles": 113.0,
+      "mean_dma_poll_cycles": 44.0,
+      "mean_cpu_busy_us": 9.525,
+      "mean_total_cycles": 1905.0
+    },
+    "PUNT_HEADER": {
+      "count": 3,
+      "mean_minstret": 110.3,
+      "mean_mcycle": 110.3,
+      "mean_ilm_fetches": 110.3,
+      "mean_dlm_cycles": 33.7,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 0.72,
+      "mean_total_cycles": 144.0
+    },
+    "PUNT_PORT_GEN": {
+      "count": 1,
+      "mean_minstret": 248.0,
+      "mean_mcycle": 248.0,
+      "mean_ilm_fetches": 248.0,
+      "mean_dlm_cycles": 83.0,
+      "mean_mmio_cycles": 11.3,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 1.712,
+      "mean_total_cycles": 342.3
+    },
+    "PUNT_PORT_RANGE": {
+      "count": 1,
+      "mean_minstret": 152.0,
+      "mean_mcycle": 152.0,
+      "mean_ilm_fetches": 152.0,
+      "mean_dlm_cycles": 43.0,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 0.975,
+      "mean_total_cycles": 195.0
+    },
+    "PUNT_TTL": {
+      "count": 1,
+      "mean_minstret": 102.0,
+      "mean_mcycle": 102.0,
+      "mean_ilm_fetches": 102.0,
+      "mean_dlm_cycles": 33.0,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 0.675,
+      "mean_total_cycles": 135.0
+    }
+  },
+  "overflow_hits": 1,
+  "dtd_events": 3,
+  "n45_events": 3,
+  "dl_preemptions": 0,
+  "ul_bytes": 708,
+  "dl_bytes": 1216,
+  "duration_us": 281.0,
+  "ul_mbps": 20.157,
+  "dl_mbps": 34.619,
+  "total_mbps": 54.776,
+  "ul_p99_us": 10.729,
+  "dl_p99_us": 6.04,
+  "max_queue_us": 0.472,
+  "tail_max_queue_us": 0.472,
+  "cpu_busy_us": 60.828,
+  "sum_pkt_busy_us": 54.318,
+  "scheduler_us": 6.51,
+  "isr_us": 0.0,
+  "dma2_reap_us": 5.935,
+  "compute_us": 59.928,
+  "dma_poll_us": 0.9,
+  "idle_us": 220.04,
+  "span_us": 280.868,
+  "cpu_util_pct": 21.66,
+  "cpu_headroom_pct": 78.34,
+  "dma2_pipelined": 0,
+  "dma2_true_overlap_count": 0,
+  "dma2_overlap_us": 0.0,
+  "dma2_overlap_pct": 0.0,
+  "static_fast_rejects": 6,
+  "static_mask_hits": 2,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 0.414,
+  "dma1_kicks_total": 7,
+  "dma1_kicks_per_pkt": 0.4667,
+  "sw_cache_hit_rate_pct": 14.29,
+  "size_buckets": {
+    "129-512B": {
+      "count": 5,
+      "mean_cycles": 1267.3,
+      "p99_lat_us": 10.729
+    },
+    "<=128B": {
+      "count": 10,
+      "mean_cycles": 452.7,
+      "p99_lat_us": 4.8
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 811.0,
+  "tsv_sha256": "5155f3c637945e52944d493293b9025cdaa8cd6e09ca3ebb9fcd68d956cd66d8",
+  "dma2_err_recovery": {
+    "passed": true,
+    "actions": {
+      "DMA_ERR": 1,
+      "DL_DMA_HIT": 3,
+      "DL_CACHE_HIT": 1,
+      "DMA_HIT": 1,
+      "OVERFLOW_DMA_HIT": 1,
+      "PUNT_PORT_RANGE": 1,
+      "PUNT_PORT_GEN": 1,
+      "PUNT_TTL": 1,
+      "PUNT_HEADER": 3,
+      "DL_STATIC_HIT": 2
+    }
+  }
+}
+PASS [N22 Bidi FW smoke/O2] 15 packets verified byte-for-byte!
+
+=== 9/19 VP++ Real RV32EMAC Full Bidi FW Smoke (-Os check, V0.9.3) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-smoke-g1887mos
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "smoke_Os",
+  "packets": 15,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 2,
+    "DL_DMA_HIT": 3,
+    "DL_CACHE_HIT": 1,
+    "OVERFLOW_DMA_HIT": 1,
+    "PUNT_PORT_RANGE": 1,
+    "PUNT_PORT_GEN": 1,
+    "PUNT_TTL": 1,
+    "PUNT_HEADER": 3,
+    "DL_STATIC_HIT": 2
+  },
+  "action_stats": {
+    "DL_CACHE_HIT": {
+      "count": 1,
+      "mean_minstret": 754.0,
+      "mean_mcycle": 754.0,
+      "mean_ilm_fetches": 754.0,
+      "mean_dlm_cycles": 196.0,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 6.0,
+      "mean_cpu_busy_us": 5.063,
+      "mean_total_cycles": 1012.7
+    },
+    "DL_DMA_HIT": {
+      "count": 3,
+      "mean_minstret": 1076.0,
+      "mean_mcycle": 1076.0,
+      "mean_ilm_fetches": 1076.0,
+      "mean_dlm_cycles": 257.3,
+      "mean_mmio_cycles": 70.4,
+      "mean_dma_poll_cycles": 20.7,
+      "mean_cpu_busy_us": 7.122,
+      "mean_total_cycles": 1424.4
+    },
+    "DL_STATIC_HIT": {
+      "count": 2,
+      "mean_minstret": 592.0,
+      "mean_mcycle": 592.0,
+      "mean_ilm_fetches": 592.0,
+      "mean_dlm_cycles": 152.5,
+      "mean_mmio_cycles": 34.7,
+      "mean_dma_poll_cycles": 2.0,
+      "mean_cpu_busy_us": 3.906,
+      "mean_total_cycles": 781.2
+    },
+    "DMA_HIT": {
+      "count": 2,
+      "mean_minstret": 1389.5,
+      "mean_mcycle": 1389.5,
+      "mean_ilm_fetches": 1389.5,
+      "mean_dlm_cycles": 362.0,
+      "mean_mmio_cycles": 86.0,
+      "mean_dma_poll_cycles": 20.0,
+      "mean_cpu_busy_us": 9.287,
+      "mean_total_cycles": 1857.5
+    },
+    "OVERFLOW_DMA_HIT": {
+      "count": 1,
+      "mean_minstret": 1843.0,
+      "mean_mcycle": 1843.0,
+      "mean_ilm_fetches": 1843.0,
+      "mean_dlm_cycles": 469.0,
+      "mean_mmio_cycles": 113.0,
+      "mean_dma_poll_cycles": 38.0,
+      "mean_cpu_busy_us": 12.315,
+      "mean_total_cycles": 2463.0
+    },
+    "PUNT_HEADER": {
+      "count": 3,
+      "mean_minstret": 129.3,
+      "mean_mcycle": 129.3,
+      "mean_ilm_fetches": 129.3,
+      "mean_dlm_cycles": 40.7,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 0.85,
+      "mean_total_cycles": 170.0
+    },
+    "PUNT_PORT_GEN": {
+      "count": 1,
+      "mean_minstret": 334.0,
+      "mean_mcycle": 334.0,
+      "mean_ilm_fetches": 334.0,
+      "mean_dlm_cycles": 94.0,
+      "mean_mmio_cycles": 11.3,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 2.197,
+      "mean_total_cycles": 439.3
+    },
+    "PUNT_PORT_RANGE": {
+      "count": 1,
+      "mean_minstret": 174.0,
+      "mean_mcycle": 174.0,
+      "mean_ilm_fetches": 174.0,
+      "mean_dlm_cycles": 51.0,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 1.125,
+      "mean_total_cycles": 225.0
+    },
+    "PUNT_TTL": {
+      "count": 1,
+      "mean_minstret": 120.0,
+      "mean_mcycle": 120.0,
+      "mean_ilm_fetches": 120.0,
+      "mean_dlm_cycles": 40.0,
+      "mean_mmio_cycles": 0.0,
+      "mean_dma_poll_cycles": 0.0,
+      "mean_cpu_busy_us": 0.8,
+      "mean_total_cycles": 160.0
+    }
+  },
+  "overflow_hits": 1,
+  "dtd_events": 3,
+  "n45_events": 3,
+  "dl_preemptions": 0,
+  "ul_bytes": 708,
+  "dl_bytes": 1216,
+  "duration_us": 281.24,
+  "ul_mbps": 20.139,
+  "dl_mbps": 34.59,
+  "total_mbps": 54.729,
+  "ul_p99_us": 12.829,
+  "dl_p99_us": 8.4,
+  "max_queue_us": 0.512,
+  "tail_max_queue_us": 0.512,
+  "cpu_busy_us": 80.053,
+  "sum_pkt_busy_us": 71.803,
+  "scheduler_us": 8.25,
+  "isr_us": 0.0,
+  "dma2_reap_us": 6.145,
+  "compute_us": 79.303,
+  "dma_poll_us": 0.75,
+  "idle_us": 201.195,
+  "span_us": 281.248,
+  "cpu_util_pct": 28.46,
+  "cpu_headroom_pct": 71.54,
+  "dma2_pipelined": 0,
+  "dma2_true_overlap_count": 0,
+  "dma2_overlap_us": 0.0,
+  "dma2_overlap_pct": 0.0,
+  "static_fast_rejects": 6,
+  "static_mask_hits": 2,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 0.507,
+  "dma1_kicks_total": 7,
+  "dma1_kicks_per_pkt": 0.4667,
+  "sw_cache_hit_rate_pct": 14.29,
+  "size_buckets": {
+    "129-512B": {
+      "count": 5,
+      "mean_cycles": 1684.9,
+      "p99_lat_us": 12.829
+    },
+    "<=128B": {
+      "count": 10,
+      "mean_cycles": 593.6,
+      "p99_lat_us": 6.5
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1067.4,
+  "tsv_sha256": "184e23b7036d0cb961fd719f871efe0f1aad4ae8c499410b9e2bf264f56a7919"
+}
+PASS [N22 Bidi FW smoke/Os] 15 packets verified byte-for-byte!
+
+=== 9/19 VP++ Real RV32EMAC Full Bidi FW Native Scheduling & DL Preemption Contention (V0.9.3) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-contention-p8a1gcpm
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "dtd3_d2": {
+    "tag": "dtd3_d2",
+    "packets": 120,
+    "n22_mhz": 200.0,
+    "dtd_us": 3.0,
+    "dtd_depth": 2,
+    "actions": {
+      "DMA_HIT": 16,
+      "DL_DMA_HIT": 16,
+      "CACHE_HIT": 44,
+      "DL_CACHE_HIT": 44
+    },
+    "action_stats": {
+      "CACHE_HIT": {
+        "count": 44,
+        "mean_minstret": 922.0,
+        "mean_mcycle": 922.0,
+        "mean_ilm_fetches": 922.0,
+        "mean_dlm_cycles": 299.0,
+        "mean_mmio_cycles": 76.0,
+        "mean_dma_poll_cycles": 2.0,
+        "mean_cpu_busy_us": 6.495,
+        "mean_total_cycles": 1299.0
+      },
+      "DL_CACHE_HIT": {
+        "count": 44,
+        "mean_minstret": 550.8,
+        "mean_mcycle": 550.8,
+        "mean_ilm_fetches": 550.8,
+        "mean_dlm_cycles": 171.6,
+        "mean_mmio_cycles": 56.7,
+        "mean_dma_poll_cycles": 5.0,
+        "mean_cpu_busy_us": 3.92,
+        "mean_total_cycles": 784.1
+      },
+      "DL_DMA_HIT": {
+        "count": 16,
+        "mean_minstret": 764.0,
+        "mean_mcycle": 764.0,
+        "mean_ilm_fetches": 764.0,
+        "mean_dlm_cycles": 209.5,
+        "mean_mmio_cycles": 69.5,
+        "mean_dma_poll_cycles": 36.0,
+        "mean_cpu_busy_us": 5.395,
+        "mean_total_cycles": 1079.0
+      },
+      "DMA_HIT": {
+        "count": 16,
+        "mean_minstret": 1102.4,
+        "mean_mcycle": 1102.4,
+        "mean_ilm_fetches": 1102.4,
+        "mean_dlm_cycles": 333.9,
+        "mean_mmio_cycles": 88.8,
+        "mean_dma_poll_cycles": 18.0,
+        "mean_cpu_busy_us": 7.716,
+        "mean_total_cycles": 1543.1
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 60,
+    "n45_events": 60,
+    "dl_preemptions": 29,
+    "ul_bytes": 87600,
+    "dl_bytes": 87600,
+    "duration_us": 717.02,
+    "ul_mbps": 977.379,
+    "dl_mbps": 977.379,
+    "total_mbps": 1954.757,
+    "ul_p99_us": 593.38,
+    "dl_p99_us": 598.16,
+    "max_queue_us": 594.818,
+    "tail_max_queue_us": 594.818,
+    "cpu_busy_us": 716.848,
+    "sum_pkt_busy_us": 668.043,
+    "scheduler_us": 48.805,
+    "isr_us": 0.0,
+    "dma2_reap_us": 101.305,
+    "compute_us": 710.998,
+    "dma_poll_us": 5.85,
+    "idle_us": 0.0,
+    "span_us": 716.848,
+    "cpu_util_pct": 100.0,
+    "cpu_headroom_pct": 0.0,
+    "dma2_pipelined": 119,
+    "dma2_true_overlap_count": 119,
+    "dma2_overlap_us": 175.592,
+    "dma2_overlap_pct": 72.39,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40100800",
+    "min_dl_ddr_slot": "0x40101000",
+    "p999_queue_us": 590.495,
+    "dma1_kicks_total": 32,
+    "dma1_kicks_per_pkt": 0.2667,
+    "sw_cache_hit_rate_pct": 73.33,
+    "size_buckets": {
+      ">1024B": {
+        "count": 120,
+        "mean_cycles": 1113.4,
+        "p99_lat_us": 597.718
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 1194.7,
+    "tsv_sha256": "96ac15c8f9d3184a419dc5da540e4831321978b82b13fc9ec961dc159f25e33f"
+  },
+  "dtd15_d1": {
+    "tag": "dtd15_d1",
+    "packets": 120,
+    "n22_mhz": 200.0,
+    "dtd_us": 15.0,
+    "dtd_depth": 1,
+    "actions": {
+      "DMA_HIT": 16,
+      "DL_DMA_HIT": 16,
+      "CACHE_HIT": 44,
+      "DL_CACHE_HIT": 44
+    },
+    "action_stats": {
+      "CACHE_HIT": {
+        "count": 44,
+        "mean_minstret": 1078.1,
+        "mean_mcycle": 1078.1,
+        "mean_ilm_fetches": 1078.1,
+        "mean_dlm_cycles": 280.0,
+        "mean_mmio_cycles": 76.0,
+        "mean_dma_poll_cycles": 130.0,
+        "mean_cpu_busy_us": 7.821,
+        "mean_total_cycles": 1564.1
+      },
+      "DL_CACHE_HIT": {
+        "count": 44,
+        "mean_minstret": 550.8,
+        "mean_mcycle": 550.8,
+        "mean_ilm_fetches": 550.8,
+        "mean_dlm_cycles": 171.6,
+        "mean_mmio_cycles": 56.7,
+        "mean_dma_poll_cycles": 4.9,
+        "mean_cpu_busy_us": 3.92,
+        "mean_total_cycles": 783.9
+      },
+      "DL_DMA_HIT": {
+        "count": 16,
+        "mean_minstret": 764.0,
+        "mean_mcycle": 764.0,
+        "mean_ilm_fetches": 764.0,
+        "mean_dlm_cycles": 209.5,
+        "mean_mmio_cycles": 69.5,
+        "mean_dma_poll_cycles": 36.0,
+        "mean_cpu_busy_us": 5.395,
+        "mean_total_cycles": 1079.0
+      },
+      "DMA_HIT": {
+        "count": 16,
+        "mean_minstret": 1131.7,
+        "mean_mcycle": 1131.7,
+        "mean_ilm_fetches": 1131.7,
+        "mean_dlm_cycles": 330.3,
+        "mean_mmio_cycles": 88.8,
+        "mean_dma_poll_cycles": 42.0,
+        "mean_cpu_busy_us": 7.964,
+        "mean_total_cycles": 1592.8
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 60,
+    "n45_events": 60,
+    "dl_preemptions": 60,
+    "ul_bytes": 87600,
+    "dl_bytes": 87600,
+    "duration_us": 1521.891,
+    "ul_mbps": 460.48,
+    "dl_mbps": 460.48,
+    "total_mbps": 920.959,
+    "ul_p99_us": 1381.891,
+    "dl_p99_us": 269.12,
+    "max_queue_us": 1382.162,
+    "tail_max_queue_us": 1382.162,
+    "cpu_busy_us": 785.178,
+    "sum_pkt_busy_us": 730.318,
+    "scheduler_us": 54.86,
+    "isr_us": 0.0,
+    "dma2_reap_us": 166.165,
+    "compute_us": 749.248,
+    "dma_poll_us": 35.93,
+    "idle_us": 720.8,
+    "span_us": 1505.978,
+    "cpu_util_pct": 52.14,
+    "cpu_headroom_pct": 47.86,
+    "dma2_pipelined": 72,
+    "dma2_true_overlap_count": 72,
+    "dma2_overlap_us": 105.989,
+    "dma2_overlap_pct": 43.7,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40100000",
+    "min_dl_ddr_slot": "0x40100800",
+    "p999_queue_us": 1358.162,
+    "dma1_kicks_total": 32,
+    "dma1_kicks_per_pkt": 0.2667,
+    "sw_cache_hit_rate_pct": 73.33,
+    "size_buckets": {
+      ">1024B": {
+        "count": 120,
+        "mean_cycles": 1217.2,
+        "p99_lat_us": 1361.891
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 1308.6,
+    "tsv_sha256": "82aa7bd0a29763115c75d68a70efec568996510ef9977b8c9c7c94c2895c0c0a"
+  },
+  "dtd3_d65_slot64": {
+    "tag": "dtd3_d65_slot64",
+    "packets": 76,
+    "n22_mhz": 200.0,
+    "dtd_us": 3.0,
+    "dtd_depth": 65,
+    "actions": {
+      "DMA_HIT": 66,
+      "DL_DMA_HIT": 10
+    },
+    "action_stats": {
+      "DL_DMA_HIT": {
+        "count": 10,
+        "mean_minstret": 664.9,
+        "mean_mcycle": 664.9,
+        "mean_ilm_fetches": 664.9,
+        "mean_dlm_cycles": 182.3,
+        "mean_mmio_cycles": 66.7,
+        "mean_dma_poll_cycles": 18.4,
+        "mean_cpu_busy_us": 4.661,
+        "mean_total_cycles": 932.3
+      },
+      "DMA_HIT": {
+        "count": 66,
+        "mean_minstret": 1037.9,
+        "mean_mcycle": 1037.9,
+        "mean_ilm_fetches": 1037.9,
+        "mean_dlm_cycles": 314.0,
+        "mean_mmio_cycles": 86.0,
+        "mean_dma_poll_cycles": 18.0,
+        "mean_cpu_busy_us": 7.279,
+        "mean_total_cycles": 1455.8
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 66,
+    "n45_events": 66,
+    "dl_preemptions": 0,
+    "ul_bytes": 15840,
+    "dl_bytes": 2400,
+    "duration_us": 559.554,
+    "ul_mbps": 226.466,
+    "dl_mbps": 34.313,
+    "total_mbps": 260.779,
+    "ul_p99_us": 408.425,
+    "dl_p99_us": 394.12,
+    "max_queue_us": 402.343,
+    "tail_max_queue_us": 402.343,
+    "cpu_busy_us": 557.723,
+    "sum_pkt_busy_us": 527.038,
+    "scheduler_us": 30.685,
+    "isr_us": 0.0,
+    "dma2_reap_us": 66.88,
+    "compute_us": 550.863,
+    "dma_poll_us": 6.86,
+    "idle_us": 0.0,
+    "span_us": 557.723,
+    "cpu_util_pct": 100.0,
+    "cpu_headroom_pct": 0.0,
+    "dma2_pipelined": 75,
+    "dma2_true_overlap_count": 1,
+    "dma2_overlap_us": 0.024,
+    "dma2_overlap_pct": 0.07,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40120000",
+    "min_dl_ddr_slot": "0x40120800",
+    "p999_queue_us": 396.763,
+    "dma1_kicks_total": 76,
+    "dma1_kicks_per_pkt": 1.0,
+    "sw_cache_hit_rate_pct": 0.0,
+    "size_buckets": {
+      "129-512B": {
+        "count": 76,
+        "mean_cycles": 1386.9,
+        "p99_lat_us": 408.425
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 1467.7,
+    "tsv_sha256": "e66682cf89ba6a78edb9959ead65818321165adba63d882fea6b33c982893a19"
+  },
+  "ul_burst32_dl_unblocked": {
+    "tag": "ul_burst32_dl_unblocked",
+    "packets": 33,
+    "n22_mhz": 200.0,
+    "dtd_us": 30.0,
+    "dtd_depth": 1,
+    "actions": {
+      "DMA_HIT": 32,
+      "DL_DMA_HIT": 1
+    },
+    "action_stats": {
+      "DL_DMA_HIT": {
+        "count": 1,
+        "mean_minstret": 643.0,
+        "mean_mcycle": 643.0,
+        "mean_ilm_fetches": 643.0,
+        "mean_dlm_cycles": 167.0,
+        "mean_mmio_cycles": 66.7,
+        "mean_dma_poll_cycles": 20.0,
+        "mean_cpu_busy_us": 4.483,
+        "mean_total_cycles": 896.7
+      },
+      "DMA_HIT": {
+        "count": 32,
+        "mean_minstret": 1005.8,
+        "mean_mcycle": 1005.8,
+        "mean_ilm_fetches": 1005.8,
+        "mean_dlm_cycles": 295.5,
+        "mean_mmio_cycles": 86.0,
+        "mean_dma_poll_cycles": 20.0,
+        "mean_cpu_busy_us": 7.037,
+        "mean_total_cycles": 1407.4
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 32,
+    "n45_events": 32,
+    "dl_preemptions": 1,
+    "ul_bytes": 7680,
+    "dl_bytes": 240,
+    "duration_us": 1204.114,
+    "ul_mbps": 51.025,
+    "dl_mbps": 1.595,
+    "total_mbps": 52.62,
+    "ul_p99_us": 1166.504,
+    "dl_p99_us": 11.76,
+    "max_queue_us": 1166.977,
+    "tail_max_queue_us": 1166.977,
+    "cpu_busy_us": 246.953,
+    "sum_pkt_busy_us": 229.663,
+    "scheduler_us": 17.29,
+    "isr_us": 0.0,
+    "dma2_reap_us": 23.35,
+    "compute_us": 243.653,
+    "dma_poll_us": 3.3,
+    "idle_us": 927.05,
+    "span_us": 1174.003,
+    "cpu_util_pct": 21.04,
+    "cpu_headroom_pct": 78.97,
+    "dma2_pipelined": 1,
+    "dma2_true_overlap_count": 0,
+    "dma2_overlap_us": 0.0,
+    "dma2_overlap_pct": 0.0,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40100000",
+    "min_dl_ddr_slot": "0x40100800",
+    "p999_queue_us": 1129.367,
+    "dma1_kicks_total": 33,
+    "dma1_kicks_per_pkt": 1.0,
+    "sw_cache_hit_rate_pct": 0.0,
+    "size_buckets": {
+      "129-512B": {
+        "count": 33,
+        "mean_cycles": 1391.9,
+        "p99_lat_us": 1166.504
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 1496.7,
+    "tsv_sha256": "1cad7aa4fab2c7fd2b0fafafd005b6660b77a070ae0c7b8924eb4ce26d566d8e"
+  },
+  "punt_ttl_gap0": {
+    "tag": "punt_ttl_gap0",
+    "packets": 2,
+    "n22_mhz": 200.0,
+    "dtd_us": 3.0,
+    "dtd_depth": 2,
+    "actions": {
+      "DMA_HIT": 1,
+      "PUNT_TTL": 1
+    },
+    "action_stats": {
+      "DMA_HIT": {
+        "count": 1,
+        "mean_minstret": 1011.0,
+        "mean_mcycle": 1011.0,
+        "mean_ilm_fetches": 1011.0,
+        "mean_dlm_cycles": 304.0,
+        "mean_mmio_cycles": 86.0,
+        "mean_dma_poll_cycles": 18.0,
+        "mean_cpu_busy_us": 7.095,
+        "mean_total_cycles": 1419.0
+      },
+      "PUNT_TTL": {
+        "count": 1,
+        "mean_minstret": 102.0,
+        "mean_mcycle": 102.0,
+        "mean_ilm_fetches": 102.0,
+        "mean_dlm_cycles": 33.0,
+        "mean_mmio_cycles": 0.0,
+        "mean_dma_poll_cycles": 0.0,
+        "mean_cpu_busy_us": 0.675,
+        "mean_total_cycles": 135.0
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 1,
+    "n45_events": 1,
+    "dl_preemptions": 0,
+    "ul_bytes": 240,
+    "dl_bytes": 0,
+    "duration_us": 11.227,
+    "ul_mbps": 171.018,
+    "dl_mbps": 0.0,
+    "total_mbps": 171.018,
+    "ul_p99_us": 11.227,
+    "dl_p99_us": 8.66,
+    "max_queue_us": 7.18,
+    "tail_max_queue_us": 7.18,
+    "cpu_busy_us": 8.485,
+    "sum_pkt_busy_us": 7.77,
+    "scheduler_us": 0.715,
+    "isr_us": 0.0,
+    "dma2_reap_us": 0.77,
+    "compute_us": 8.395,
+    "dma_poll_us": 0.09,
+    "idle_us": 0.0,
+    "span_us": 8.485,
+    "cpu_util_pct": 100.0,
+    "cpu_headroom_pct": 0.0,
+    "dma2_pipelined": 0,
+    "dma2_true_overlap_count": 1,
+    "dma2_overlap_us": 0.024,
+    "dma2_overlap_pct": 5.26,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40100000",
+    "min_dl_ddr_slot": "0x00000000",
+    "p999_queue_us": 0.555,
+    "dma1_kicks_total": 1,
+    "dma1_kicks_per_pkt": 0.5,
+    "sw_cache_hit_rate_pct": 0.0,
+    "size_buckets": {
+      "129-512B": {
+        "count": 1,
+        "mean_cycles": 1419.0,
+        "p99_lat_us": 11.227
+      },
+      "<=128B": {
+        "count": 1,
+        "mean_cycles": 135.0,
+        "p99_lat_us": 8.66
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 848.5,
+    "tsv_sha256": "f973aabb43fa8b3df8facd85a05a1d2b070ae4f07d3733c021a089a481bdeced"
+  },
+  "punt_ttl_gap50": {
+    "tag": "punt_ttl_gap50",
+    "packets": 2,
+    "n22_mhz": 200.0,
+    "dtd_us": 3.0,
+    "dtd_depth": 2,
+    "actions": {
+      "DMA_HIT": 1,
+      "PUNT_TTL": 1
+    },
+    "action_stats": {
+      "DMA_HIT": {
+        "count": 1,
+        "mean_minstret": 1008.0,
+        "mean_mcycle": 1008.0,
+        "mean_ilm_fetches": 1008.0,
+        "mean_dlm_cycles": 295.0,
+        "mean_mmio_cycles": 86.0,
+        "mean_dma_poll_cycles": 22.0,
+        "mean_cpu_busy_us": 7.055,
+        "mean_total_cycles": 1411.0
+      },
+      "PUNT_TTL": {
+        "count": 1,
+        "mean_minstret": 102.0,
+        "mean_mcycle": 102.0,
+        "mean_ilm_fetches": 102.0,
+        "mean_dlm_cycles": 33.0,
+        "mean_mmio_cycles": 0.0,
+        "mean_dma_poll_cycles": 0.0,
+        "mean_cpu_busy_us": 0.675,
+        "mean_total_cycles": 135.0
+      }
+    },
+    "overflow_hits": 0,
+    "dtd_events": 1,
+    "n45_events": 1,
+    "dl_preemptions": 0,
+    "ul_bytes": 240,
+    "dl_bytes": 0,
+    "duration_us": 51.06,
+    "ul_mbps": 37.603,
+    "dl_mbps": 0.0,
+    "total_mbps": 37.603,
+    "ul_p99_us": 10.612,
+    "dl_p99_us": 1.06,
+    "max_queue_us": 0.475,
+    "tail_max_queue_us": 0.475,
+    "cpu_busy_us": 8.555,
+    "sum_pkt_busy_us": 7.73,
+    "scheduler_us": 0.825,
+    "isr_us": 0.0,
+    "dma2_reap_us": 0.73,
+    "compute_us": 8.445,
+    "dma_poll_us": 0.11,
+    "idle_us": 42.35,
+    "span_us": 50.905,
+    "cpu_util_pct": 16.81,
+    "cpu_headroom_pct": 83.19,
+    "dma2_pipelined": 0,
+    "dma2_true_overlap_count": 0,
+    "dma2_overlap_us": 0.0,
+    "dma2_overlap_pct": 0.0,
+    "static_fast_rejects": 0,
+    "static_mask_hits": 0,
+    "max_ul_ddr_slot": "0x40100000",
+    "min_dl_ddr_slot": "0x00000000",
+    "p999_queue_us": 0.365,
+    "dma1_kicks_total": 1,
+    "dma1_kicks_per_pkt": 0.5,
+    "sw_cache_hit_rate_pct": 0.0,
+    "size_buckets": {
+      "129-512B": {
+        "count": 1,
+        "mean_cycles": 1411.0,
+        "p99_lat_us": 10.612
+      },
+      "<=128B": {
+        "count": 1,
+        "mean_cycles": 135.0,
+        "p99_lat_us": 1.06
+      }
+    },
+    "irq_mode": "poll",
+    "tick_us": 0.0,
+    "bg_cycles": 0,
+    "wfi_count": 0,
+    "ext_irq_count": 0,
+    "timer_irq_count": 0,
+    "fw_isr_cycles": 0,
+    "mean_total_cycles_per_pkt": 855.5,
+    "tsv_sha256": "04b8bdd840289fb7a73f6a6ef3c42aafb9eaa90b59c600642b3414a055bc9040"
+  }
+}
+PASS [N22 Bidi FW contention/O2] dtd15_d1 max_queue=1382.162us dl_preemptions=60 d65_slot64=0x40120000/0x40120800 ul_burst32_dl_p99=11.76us punt_ttl_gap0/50=0.675/0.675us dma2_ovlp=119/119(72.39%)!
+
+=== 10/19 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-O2, V0.9.3) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-redcap330-v73rc7p7
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "redcap330_297B_200MHz_O2",
+  "packets": 480,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 11,
+    "DL_DMA_HIT": 21,
+    "DL_CACHE_HIT": 299,
+    "CACHE_HIT": 149
+  },
+  "action_stats": {
+    "CACHE_HIT": {
+      "count": 149,
+      "mean_minstret": 901.0,
+      "mean_mcycle": 901.0,
+      "mean_ilm_fetches": 901.0,
+      "mean_dlm_cycles": 280.0,
+      "mean_mmio_cycles": 76.0,
+      "mean_dma_poll_cycles": 12.0,
+      "mean_cpu_busy_us": 6.345,
+      "mean_total_cycles": 1269.0
+    },
+    "DL_CACHE_HIT": {
+      "count": 299,
+      "mean_minstret": 549.3,
+      "mean_mcycle": 549.3,
+      "mean_ilm_fetches": 549.3,
+      "mean_dlm_cycles": 158.2,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 12.0,
+      "mean_cpu_busy_us": 3.881,
+      "mean_total_cycles": 776.2
+    },
+    "DL_DMA_HIT": {
+      "count": 21,
+      "mean_minstret": 744.0,
+      "mean_mcycle": 744.0,
+      "mean_ilm_fetches": 744.0,
+      "mean_dlm_cycles": 197.7,
+      "mean_mmio_cycles": 69.6,
+      "mean_dma_poll_cycles": 27.5,
+      "mean_cpu_busy_us": 5.194,
+      "mean_total_cycles": 1038.8
+    },
+    "DMA_HIT": {
+      "count": 11,
+      "mean_minstret": 1081.6,
+      "mean_mcycle": 1081.6,
+      "mean_ilm_fetches": 1081.6,
+      "mean_dlm_cycles": 320.9,
+      "mean_mmio_cycles": 88.6,
+      "mean_dma_poll_cycles": 23.5,
+      "mean_cpu_busy_us": 7.573,
+      "mean_total_cycles": 1514.6
+    }
+  },
+  "overflow_hits": 0,
+  "dtd_events": 160,
+  "n45_events": 160,
+  "dl_preemptions": 0,
+  "ul_bytes": 47520,
+  "dl_bytes": 95040,
+  "duration_us": 3453.28,
+  "ul_mbps": 110.087,
+  "dl_mbps": 220.173,
+  "total_mbps": 330.26,
+  "ul_p99_us": 16.222,
+  "dl_p99_us": 7.4,
+  "max_queue_us": 0.975,
+  "tail_max_queue_us": 0.411,
+  "cpu_busy_us": 2524.129,
+  "sum_pkt_busy_us": 2298.129,
+  "scheduler_us": 226.0,
+  "isr_us": 0.0,
+  "dma2_reap_us": 343.77,
+  "compute_us": 2493.069,
+  "dma_poll_us": 31.06,
+  "idle_us": 929.11,
+  "span_us": 3453.239,
+  "cpu_util_pct": 73.09,
+  "cpu_headroom_pct": 26.91,
+  "dma2_pipelined": 6,
+  "dma2_true_overlap_count": 6,
+  "dma2_overlap_us": 0.587,
+  "dma2_overlap_pct": 0.23,
+  "static_fast_rejects": 300,
+  "static_mask_hits": 20,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 0.968,
+  "dma1_kicks_total": 32,
+  "dma1_kicks_per_pkt": 0.0667,
+  "sw_cache_hit_rate_pct": 93.33,
+  "size_buckets": {
+    "129-512B": {
+      "count": 480,
+      "mean_cycles": 957.6,
+      "p99_lat_us": 13.04
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1051.7,
+  "tsv_sha256": "be5addf831f779ab1a6c2626f38ae4927b02d551b90eb04a9de8ac4e878ce76e",
+  "pkt_bytes": 297,
+  "target_pps": 138888.9,
+  "budget_cycles_per_pkt": 1440.0,
+  "sustains_330mbps": true
+}
+PASS [N22 Bidi FW redcap330/O2] 297B @ 200MHz: total=330.26 Mbps (UL=110.09, DL=220.17), cpu_util=73.1%, headroom=26.9%, maxQ=1.0us, tailQ=0.4us, cycles/pkt=1051.7/1440.0
+
+=== 10/19 VP++ Real RV32EMAC Full Bidi FW 5G NR RedCap 330 Mbps @ 297B 200MHz, 16 Static Rules (-Os, V0.9.3) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-redcap330-rj5m3mz5
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "redcap330_297B_200MHz_Os",
+  "packets": 480,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 11,
+    "DL_DMA_HIT": 21,
+    "DL_CACHE_HIT": 299,
+    "CACHE_HIT": 149
+  },
+  "action_stats": {
+    "CACHE_HIT": {
+      "count": 149,
+      "mean_minstret": 1177.4,
+      "mean_mcycle": 1177.4,
+      "mean_ilm_fetches": 1177.4,
+      "mean_dlm_cycles": 350.5,
+      "mean_mmio_cycles": 76.0,
+      "mean_dma_poll_cycles": 2.3,
+      "mean_cpu_busy_us": 8.031,
+      "mean_total_cycles": 1606.2
+    },
+    "DL_CACHE_HIT": {
+      "count": 299,
+      "mean_minstret": 772.2,
+      "mean_mcycle": 772.2,
+      "mean_ilm_fetches": 772.2,
+      "mean_dlm_cycles": 203.8,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 3.5,
+      "mean_cpu_busy_us": 5.181,
+      "mean_total_cycles": 1036.1
+    },
+    "DL_DMA_HIT": {
+      "count": 21,
+      "mean_minstret": 1121.4,
+      "mean_mcycle": 1121.4,
+      "mean_ilm_fetches": 1121.4,
+      "mean_dlm_cycles": 273.5,
+      "mean_mmio_cycles": 69.6,
+      "mean_dma_poll_cycles": 18.0,
+      "mean_cpu_busy_us": 7.413,
+      "mean_total_cycles": 1482.5
+    },
+    "DMA_HIT": {
+      "count": 11,
+      "mean_minstret": 1493.5,
+      "mean_mcycle": 1493.5,
+      "mean_ilm_fetches": 1493.5,
+      "mean_dlm_cycles": 400.5,
+      "mean_mmio_cycles": 88.6,
+      "mean_dma_poll_cycles": 18.0,
+      "mean_cpu_busy_us": 10.003,
+      "mean_total_cycles": 2000.6
+    }
+  },
+  "overflow_hits": 0,
+  "dtd_events": 160,
+  "n45_events": 160,
+  "dl_preemptions": 0,
+  "ul_bytes": 47520,
+  "dl_bytes": 95040,
+  "duration_us": 3454.7,
+  "ul_mbps": 110.041,
+  "dl_mbps": 220.083,
+  "total_mbps": 330.124,
+  "ul_p99_us": 63.967,
+  "dl_p99_us": 60.56,
+  "max_queue_us": 50.608,
+  "tail_max_queue_us": 1.028,
+  "cpu_busy_us": 3273.784,
+  "sum_pkt_busy_us": 3011.339,
+  "scheduler_us": 262.445,
+  "isr_us": 0.0,
+  "dma2_reap_us": 362.98,
+  "compute_us": 3263.984,
+  "dma_poll_us": 9.8,
+  "idle_us": 180.975,
+  "span_us": 3454.759,
+  "cpu_util_pct": 94.76,
+  "cpu_headroom_pct": 5.24,
+  "dma2_pipelined": 236,
+  "dma2_true_overlap_count": 0,
+  "dma2_overlap_us": 0.0,
+  "dma2_overlap_pct": 0.0,
+  "static_fast_rejects": 300,
+  "static_mask_hits": 20,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 49.907,
+  "dma1_kicks_total": 32,
+  "dma1_kicks_per_pkt": 0.0667,
+  "sw_cache_hit_rate_pct": 93.33,
+  "size_buckets": {
+    "129-512B": {
+      "count": 480,
+      "mean_cycles": 1254.7,
+      "p99_lat_us": 62.183
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1364.1,
+  "tsv_sha256": "095d874d901b113f6226e852123a4760a26eedafcde9764083d3c99b7b6288b4",
+  "pkt_bytes": 297,
+  "target_pps": 138888.9,
+  "budget_cycles_per_pkt": 1440.0,
+  "sustains_330mbps": true
+}
+PASS [N22 Bidi FW redcap330/Os] 297B @ 200MHz: total=330.12 Mbps (UL=110.04, DL=220.08), cpu_util=94.8%, headroom=5.2%, maxQ=50.6us, tailQ=1.0us, cycles/pkt=1364.1/1440.0
+
+=== 11/19 V0.9.4 Real PCAP Round-Trip & IMIX Micro-Burst + 256-bit Collision Boundary (-O2) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-pcap-n2_i0fmg
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "pcap_O2",
+  "packets": 480,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 13,
+    "DL_DMA_HIT": 25,
+    "DL_CACHE_HIT": 295,
+    "CACHE_HIT": 147
+  },
+  "action_stats": {
+    "CACHE_HIT": {
+      "count": 147,
+      "mean_minstret": 971.2,
+      "mean_mcycle": 971.2,
+      "mean_ilm_fetches": 971.2,
+      "mean_dlm_cycles": 291.7,
+      "mean_mmio_cycles": 76.0,
+      "mean_dma_poll_cycles": 44.3,
+      "mean_cpu_busy_us": 6.916,
+      "mean_total_cycles": 1383.1
+    },
+    "DL_CACHE_HIT": {
+      "count": 295,
+      "mean_minstret": 620.0,
+      "mean_mcycle": 620.0,
+      "mean_ilm_fetches": 620.0,
+      "mean_dlm_cycles": 169.8,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 44.1,
+      "mean_cpu_busy_us": 4.453,
+      "mean_total_cycles": 890.5
+    },
+    "DL_DMA_HIT": {
+      "count": 25,
+      "mean_minstret": 806.0,
+      "mean_mcycle": 806.0,
+      "mean_ilm_fetches": 806.0,
+      "mean_dlm_cycles": 202.6,
+      "mean_mmio_cycles": 69.2,
+      "mean_dma_poll_cycles": 67.8,
+      "mean_cpu_busy_us": 5.728,
+      "mean_total_cycles": 1145.6
+    },
+    "DMA_HIT": {
+      "count": 13,
+      "mean_minstret": 1139.1,
+      "mean_mcycle": 1139.1,
+      "mean_ilm_fetches": 1139.1,
+      "mean_dlm_cycles": 322.2,
+      "mean_mmio_cycles": 88.2,
+      "mean_dma_poll_cycles": 60.9,
+      "mean_cpu_busy_us": 8.052,
+      "mean_total_cycles": 1610.3
+    }
+  },
+  "overflow_hits": 0,
+  "dtd_events": 160,
+  "n45_events": 160,
+  "dl_preemptions": 0,
+  "ul_bytes": 97360,
+  "dl_bytes": 194720,
+  "duration_us": 7086.84,
+  "ul_mbps": 109.905,
+  "dl_mbps": 219.81,
+  "total_mbps": 329.715,
+  "ul_p99_us": 30.051,
+  "dl_p99_us": 26.58,
+  "max_queue_us": 19.235,
+  "tail_max_queue_us": 17.146,
+  "cpu_busy_us": 2774.969,
+  "sum_pkt_busy_us": 2578.034,
+  "scheduler_us": 196.935,
+  "isr_us": 0.0,
+  "dma2_reap_us": 602.595,
+  "compute_us": 2664.979,
+  "dma_poll_us": 109.99,
+  "idle_us": 4311.82,
+  "span_us": 7086.789,
+  "cpu_util_pct": 39.16,
+  "cpu_headroom_pct": 60.84,
+  "dma2_pipelined": 291,
+  "dma2_true_overlap_count": 85,
+  "dma2_overlap_us": 25.788,
+  "dma2_overlap_pct": 5.75,
+  "static_fast_rejects": 300,
+  "static_mask_hits": 20,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 19.137,
+  "dma1_kicks_total": 38,
+  "dma1_kicks_per_pkt": 0.0792,
+  "sw_cache_hit_rate_pct": 92.08,
+  "size_buckets": {
+    "129-512B": {
+      "count": 48,
+      "mean_cycles": 966.4,
+      "p99_lat_us": 28.731
+    },
+    "513-1024B": {
+      "count": 96,
+      "mean_cycles": 1018.4,
+      "p99_lat_us": 30.598
+    },
+    "<=128B": {
+      "count": 192,
+      "mean_cycles": 980.8,
+      "p99_lat_us": 25.343
+    },
+    ">1024B": {
+      "count": 144,
+      "mean_cycles": 1271.9,
+      "p99_lat_us": 14.0
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1156.2,
+  "tsv_sha256": "6fd738e6dc9f0d4f1f5a3bb2b74361634f96282bdfa82ea898c196116c1894b8",
+  "pcap_meta": {
+    "source_pcap": "<review-checkout>\\u380_vp\\build\\n22-bidi-fw-pcap-n2_i0fmg\\synthetic_imix.pcap",
+    "framing": "eth_raw",
+    "flows": 16,
+    "packets": 480,
+    "total_l3_bytes": 292080,
+    "mean_l3_bytes": 608.5,
+    "target_mbps": 330.0,
+    "is_synthetic": true
+  },
+  "pcap_fidelity_check": {
+    "pcapng_ns_delta_us": 10.0,
+    "pcapng_bin_delta_us": 100.136,
+    "dl_tcp_opts_len": 169,
+    "dl_udp_zero_csum_preserved": true
+  }
+}
+PASS [N22 Bidi FW pcap/O2] 480 pkts (16 flows, mean=608.5B): out=329.71 Mbps, cyc/pkt=1156.2, headroom=60.8%, sw_hit=92.1%, maxQ=19.2us
+
+=== 11/19 V0.9.4 IMIX Mixed-Size + 16-Pkt Micro-Burst (-O2) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-imix-ivtgjrv9
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "imix_O2",
+  "packets": 600,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 13,
+    "DL_DMA_HIT": 26,
+    "CACHE_HIT": 187,
+    "DL_CACHE_HIT": 374
+  },
+  "action_stats": {
+    "CACHE_HIT": {
+      "count": 187,
+      "mean_minstret": 962.9,
+      "mean_mcycle": 962.9,
+      "mean_ilm_fetches": 962.9,
+      "mean_dlm_cycles": 290.7,
+      "mean_mmio_cycles": 76.0,
+      "mean_dma_poll_cycles": 39.8,
+      "mean_cpu_busy_us": 6.847,
+      "mean_total_cycles": 1369.4
+    },
+    "DL_CACHE_HIT": {
+      "count": 374,
+      "mean_minstret": 610.9,
+      "mean_mcycle": 610.9,
+      "mean_ilm_fetches": 610.9,
+      "mean_dlm_cycles": 168.4,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 39.9,
+      "mean_cpu_busy_us": 4.379,
+      "mean_total_cycles": 875.9
+    },
+    "DL_DMA_HIT": {
+      "count": 26,
+      "mean_minstret": 800.4,
+      "mean_mcycle": 800.4,
+      "mean_ilm_fetches": 800.4,
+      "mean_dlm_cycles": 197.3,
+      "mean_mmio_cycles": 68.8,
+      "mean_dma_poll_cycles": 69.7,
+      "mean_cpu_busy_us": 5.681,
+      "mean_total_cycles": 1136.3
+    },
+    "DMA_HIT": {
+      "count": 13,
+      "mean_minstret": 1172.5,
+      "mean_mcycle": 1172.5,
+      "mean_ilm_fetches": 1172.5,
+      "mean_dlm_cycles": 315.4,
+      "mean_mmio_cycles": 88.6,
+      "mean_dma_poll_cycles": 88.5,
+      "mean_cpu_busy_us": 8.325,
+      "mean_total_cycles": 1665.0
+    }
+  },
+  "overflow_hits": 0,
+  "dtd_events": 200,
+  "n45_events": 200,
+  "dl_preemptions": 18,
+  "ul_bytes": 136680,
+  "dl_bytes": 262052,
+  "duration_us": 9664.76,
+  "ul_mbps": 113.137,
+  "dl_mbps": 216.913,
+  "total_mbps": 330.05,
+  "ul_p99_us": 70.731,
+  "dl_p99_us": 102.8,
+  "max_queue_us": 112.196,
+  "tail_max_queue_us": 79.653,
+  "cpu_busy_us": 3418.076,
+  "sum_pkt_busy_us": 3174.226,
+  "scheduler_us": 243.85,
+  "isr_us": 0.0,
+  "dma2_reap_us": 718.545,
+  "compute_us": 3291.386,
+  "dma_poll_us": 126.69,
+  "idle_us": 6246.63,
+  "span_us": 9664.706,
+  "cpu_util_pct": 35.37,
+  "cpu_headroom_pct": 64.63,
+  "dma2_pipelined": 321,
+  "dma2_true_overlap_count": 100,
+  "dma2_overlap_us": 96.019,
+  "dma2_overlap_pct": 15.85,
+  "static_fast_rejects": 376,
+  "static_mask_hits": 24,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 107.913,
+  "dma1_kicks_total": 39,
+  "dma1_kicks_per_pkt": 0.065,
+  "sw_cache_hit_rate_pct": 93.5,
+  "size_buckets": {
+    "513-1024B": {
+      "count": 183,
+      "mean_cycles": 1023.7,
+      "p99_lat_us": 89.94
+    },
+    "<=128B": {
+      "count": 226,
+      "mean_cycles": 965.1,
+      "p99_lat_us": 84.34
+    },
+    ">1024B": {
+      "count": 191,
+      "mean_cycles": 1201.1,
+      "p99_lat_us": 89.396
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1139.4,
+  "tsv_sha256": "7fb4574e4710670a80ec9b1426d07bc32a0e3b9902b597596a39c0636f8170e0",
+  "imix_meta": {
+    "profile": "imix_burst",
+    "framing": "eth_raw",
+    "flows": 16,
+    "packets": 600,
+    "target_mbps": 330.0,
+    "burst_size": 16,
+    "burst_every": 64,
+    "static_rules": 16,
+    "static_collision": false,
+    "mean_l3_bytes": 664.6
+  }
+}
+PASS [N22 Bidi FW imix/O2] 600 pkts (mean=664.6B, burst=16/64, collision=False): out=330.05 Mbps, cyc/pkt=1139.4, headroom=64.6%, sw_hit=93.5%, maxQ=112.2us, p999Q=107.9us
+
+=== 11/19 V0.9.4 IMIX + 256-bit Static-Rule All-Collision Boundary (-O2) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-imix-on9_zaug
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.7s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+{
+  "tag": "imix_O2",
+  "packets": 600,
+  "n22_mhz": 200.0,
+  "dtd_us": 3.0,
+  "dtd_depth": 2,
+  "actions": {
+    "DMA_HIT": 13,
+    "DL_DMA_HIT": 26,
+    "CACHE_HIT": 187,
+    "DL_CACHE_HIT": 374
+  },
+  "action_stats": {
+    "CACHE_HIT": {
+      "count": 187,
+      "mean_minstret": 962.9,
+      "mean_mcycle": 962.9,
+      "mean_ilm_fetches": 962.9,
+      "mean_dlm_cycles": 290.7,
+      "mean_mmio_cycles": 76.0,
+      "mean_dma_poll_cycles": 39.8,
+      "mean_cpu_busy_us": 6.847,
+      "mean_total_cycles": 1369.4
+    },
+    "DL_CACHE_HIT": {
+      "count": 374,
+      "mean_minstret": 733.7,
+      "mean_mcycle": 733.7,
+      "mean_ilm_fetches": 733.7,
+      "mean_dlm_cycles": 200.5,
+      "mean_mmio_cycles": 56.7,
+      "mean_dma_poll_cycles": 39.5,
+      "mean_cpu_busy_us": 5.152,
+      "mean_total_cycles": 1030.3
+    },
+    "DL_DMA_HIT": {
+      "count": 26,
+      "mean_minstret": 921.3,
+      "mean_mcycle": 921.3,
+      "mean_ilm_fetches": 921.3,
+      "mean_dlm_cycles": 228.7,
+      "mean_mmio_cycles": 68.8,
+      "mean_dma_poll_cycles": 69.7,
+      "mean_cpu_busy_us": 6.443,
+      "mean_total_cycles": 1288.6
+    },
+    "DMA_HIT": {
+      "count": 13,
+      "mean_minstret": 1172.5,
+      "mean_mcycle": 1172.5,
+      "mean_ilm_fetches": 1172.5,
+      "mean_dlm_cycles": 315.4,
+      "mean_mmio_cycles": 88.6,
+      "mean_dma_poll_cycles": 88.5,
+      "mean_cpu_busy_us": 8.325,
+      "mean_total_cycles": 1665.0
+    }
+  },
+  "overflow_hits": 0,
+  "dtd_events": 200,
+  "n45_events": 200,
+  "dl_preemptions": 18,
+  "ul_bytes": 136680,
+  "dl_bytes": 262052,
+  "duration_us": 9666.4,
+  "ul_mbps": 113.118,
+  "dl_mbps": 216.877,
+  "total_mbps": 329.994,
+  "ul_p99_us": 78.136,
+  "dl_p99_us": 114.28,
+  "max_queue_us": 125.376,
+  "tail_max_queue_us": 87.148,
+  "cpu_busy_us": 3726.846,
+  "sum_pkt_busy_us": 3482.886,
+  "scheduler_us": 243.96,
+  "isr_us": 0.0,
+  "dma2_reap_us": 716.885,
+  "compute_us": 3600.996,
+  "dma_poll_us": 125.85,
+  "idle_us": 5939.53,
+  "span_us": 9666.376,
+  "cpu_util_pct": 38.55,
+  "cpu_headroom_pct": 61.45,
+  "dma2_pipelined": 323,
+  "dma2_true_overlap_count": 103,
+  "dma2_overlap_us": 98.113,
+  "dma2_overlap_pct": 16.18,
+  "static_fast_rejects": 0,
+  "static_mask_hits": 400,
+  "max_ul_ddr_slot": "0x40100800",
+  "min_dl_ddr_slot": "0x40101000",
+  "p999_queue_us": 120.268,
+  "dma1_kicks_total": 39,
+  "dma1_kicks_per_pkt": 0.065,
+  "sw_cache_hit_rate_pct": 93.5,
+  "size_buckets": {
+    "513-1024B": {
+      "count": 183,
+      "mean_cycles": 1128.0,
+      "p99_lat_us": 98.98
+    },
+    "<=128B": {
+      "count": 226,
+      "mean_cycles": 1070.2,
+      "p99_lat_us": 92.54
+    },
+    ">1024B": {
+      "count": 191,
+      "mean_cycles": 1299.9,
+      "p99_lat_us": 97.626
+    }
+  },
+  "irq_mode": "poll",
+  "tick_us": 0.0,
+  "bg_cycles": 0,
+  "wfi_count": 0,
+  "ext_irq_count": 0,
+  "timer_irq_count": 0,
+  "fw_isr_cycles": 0,
+  "mean_total_cycles_per_pkt": 1242.3,
+  "tsv_sha256": "d2482968537a9161a0696b3fb99304503bd544e5bd52c5391919aed1b434c1e4",
+  "imix_meta": {
+    "profile": "imix_burst",
+    "framing": "eth_raw",
+    "flows": 16,
+    "packets": 600,
+    "target_mbps": 330.0,
+    "burst_size": 16,
+    "burst_every": 64,
+    "static_rules": 16,
+    "static_collision": true,
+    "mean_l3_bytes": 664.6
+  }
+}
+PASS [N22 Bidi FW imix/O2] 600 pkts (mean=664.6B, burst=16/64, collision=True): out=329.99 Mbps, cyc/pkt=1242.3, headroom=61.5%, sw_hit=93.5%, maxQ=125.4us, p999Q=120.3us
+
+=== 12/19 V0.9.4 Large Concurrent Flow Scale (16..1024 Zipf/Uniform) & WFI/IRQ/Tick Eval (-O2) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-flow_scale-6cdr0sso
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.4s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+Full run: 256 warmup + 600 measured packets. Only steady_* metrics exclude warmup.
+  [flows=  16 zipf    touched=  16/16  ] steady_touched=  16 | out=329.86 Mbps | steady_sw_hit= 99.8% | steady_dma1/pkt=0.002 | cyc/pkt=1039.8 | headroom= 27.8% | maxQ=   1.0us
+  [flows=  64 zipf    touched=  61/64  ] steady_touched=  56 | out=329.86 Mbps | steady_sw_hit= 94.3% | steady_dma1/pkt=0.057 | cyc/pkt=1066.1 | headroom= 26.0% | maxQ=   1.2us
+  [flows= 256 zipf    touched= 137/256 ] steady_touched= 118 | out=329.86 Mbps | steady_sw_hit= 82.0% | steady_dma1/pkt=0.180 | cyc/pkt=1101.7 | headroom= 23.5% | maxQ=   1.6us
+  [flows= 512 zipf    touched= 174/512 ] steady_touched= 146 | out=329.85 Mbps | steady_sw_hit= 75.8% | steady_dma1/pkt=0.242 | cyc/pkt=1118.3 | headroom= 22.3% | maxQ=   1.8us
+  [flows=1024 zipf    touched= 211/1024] steady_touched= 167 | out=329.86 Mbps | steady_sw_hit= 70.2% | steady_dma1/pkt=0.298 | cyc/pkt=1126.9 | headroom= 21.7% | maxQ=   1.6us
+  [flows=  16 uniform touched=  16/16  ] steady_touched=  16 | out=329.86 Mbps | steady_sw_hit=100.0% | steady_dma1/pkt=0.000 | cyc/pkt=1045.6 | headroom= 27.4% | maxQ=   1.0us
+  [flows=  64 uniform touched=  64/64  ] steady_touched=  64 | out=329.85 Mbps | steady_sw_hit= 99.2% | steady_dma1/pkt=0.008 | cyc/pkt=1096.0 | headroom= 23.9% | maxQ=   1.3us
+  [flows= 256 uniform touched= 244/256 ] steady_touched= 232 | out=329.73 Mbps | steady_sw_hit= 24.5% | steady_dma1/pkt=0.755 | cyc/pkt=1314.4 | headroom=  8.8% | maxQ=   3.9us
+  [flows= 512 uniform touched= 408/512 ] steady_touched= 357 | out=329.75 Mbps | steady_sw_hit= 11.2% | steady_dma1/pkt=0.888 | cyc/pkt=1310.6 | headroom=  9.0% | maxQ=   3.5us
+  [flows=1024 uniform touched= 570/1024] steady_touched= 448 | out=329.81 Mbps | steady_sw_hit=  5.8% | steady_dma1/pkt=0.942 | cyc/pkt=1280.4 | headroom= 11.1% | maxQ=   2.8us
+PASS [N22 Bidi FW flow_scale/O2] 10 points saved -> <review-checkout>\u380_vp\build\n22-bidi-fw-flow_scale-6cdr0sso\flow_scale_report.json
+
+=== 12/19 V0.9.4 WFI Idle Yield, Doorbell IRQ & 1 ms Tick Overhead Eval (-O2) ===
+Run directory: <review-checkout>\u380_vp\build\n22-bidi-fw-irq_eval-qz6r0k9k
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.3s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+  [poll          ] out=330.26 Mbps | cyc/pkt=1051.7 | headroom= 26.9% | isr_us=  0.00 | wfi=   0 ext_irq=   0 tmr_irq= 0 | maxQ=   1.0us
+  [wfi           ] out=330.25 Mbps | cyc/pkt=1051.7 | headroom= 26.9% | isr_us=  0.00 | wfi= 345 ext_irq=   0 tmr_irq= 0 | maxQ=   1.2us
+  [irq_notick    ] out=330.22 Mbps | cyc/pkt=1168.2 | headroom= 18.8% | isr_us=281.60 | wfi= 337 ext_irq= 639 tmr_irq= 0 | maxQ=   5.9us
+  [irq_1ms_bg0   ] out=330.22 Mbps | cyc/pkt=1168.7 | headroom= 18.8% | isr_us=282.92 | wfi= 339 ext_irq= 639 tmr_irq= 3 | maxQ=   5.9us
+  [irq_1ms_bg2k  ] out=330.22 Mbps | cyc/pkt=1180.6 | headroom= 18.0% | isr_us=311.22 | wfi= 325 ext_irq= 635 tmr_irq= 3 | maxQ=  10.5us
+  [irq_1ms_bg10k ] out=330.22 Mbps | cyc/pkt=1230.8 | headroom= 14.5% | isr_us=424.62 | wfi= 264 ext_irq= 620 tmr_irq= 3 | maxQ=  51.0us
+PASS [N22 Bidi FW irq_eval/O2] 6 scheduling/IRQ modes verified -> <review-checkout>\u380_vp\build\n22-bidi-fw-irq_eval-qz6r0k9k\irq_eval_report.json
+
+=== 13/19 V0.9.4 N22 Real-Board vs. VP++ mcycle/minstret Calibration Suite (-O2 + Board ELF & -Os) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+
+=== N22 Board Calibration Baseline (VP++ -O2 @ 200 MHz) ===
+Kernel                     minstret     mcycle      CPI  Description
+k0_alu_hash                   64.23      64.25    1.000  ALU/ILM 5-tuple FNV-1a hash
+k1_csum_snat                 164.14     164.16    1.000  DLM SNAT + RFC1624 IP/TCP csum
+k2_csum_dnat                 162.12     162.14    1.000  DLM DNAT + RFC1624 IP/TCP csum
+k3_sw_cache_hit               32.16      32.17    1.000  DLM SW Elephant Cache lookup hit
+k4_static_fast_reject         30.17      30.19    1.001  DLM 256-bit static fast-reject
+k5_static_collision_16       117.12     117.14    1.000  DLM 256-bit static 16-rule collision
+k6_sram_read32               135.06     135.08    1.000  AXI+SRAM 32-word sequential read
+k7_dlm_memcpy297            1791.09    1791.11    1.000  DLM 297-byte packet copy
+
+Verified u380_silicon board ELF (0x00200000/0x00208000 + UART2): <review-checkout>\u380_vp\build\n22-board-cal-twiwqc84\n22_board_cal_O2_u380_silicon_uart.elf
+
+PASS [N22 Board Calibration -O2] 8/8 micro-kernels verified -> <review-checkout>\u380_vp\build\n22-board-cal-twiwqc84\vp_cal.json
+
+=== 13/19 V0.9.4 N22 Real-Board vs. VP++ Calibration Suite (-Os) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+
+=== N22 Board Calibration Baseline (VP++ -Os @ 200 MHz) ===
+Kernel                     minstret     mcycle      CPI  Description
+k0_alu_hash                   69.09      69.11    1.000  ALU/ILM 5-tuple FNV-1a hash
+k1_csum_snat                 269.06     269.08    1.000  DLM SNAT + RFC1624 IP/TCP csum
+k2_csum_dnat                 270.06     270.08    1.000  DLM DNAT + RFC1624 IP/TCP csum
+k3_sw_cache_hit               46.03      46.05    1.000  DLM SW Elephant Cache lookup hit
+k4_static_fast_reject         33.05      33.06    1.000  DLM 256-bit static fast-reject
+k5_static_collision_16       135.05     135.06    1.000  DLM 256-bit static 16-rule collision
+k6_sram_read32               134.06     134.08    1.000  AXI+SRAM 32-word sequential read
+k7_dlm_memcpy297            1809.03    1809.05    1.000  DLM 297-byte packet copy
+
+Verified u380_silicon board ELF (0x00200000/0x00208000 + UART2): <review-checkout>\u380_vp\build\n22-board-cal-3rlvw8zn\n22_board_cal_Os_u380_silicon_uart.elf
+
+PASS [N22 Board Calibration -Os] 8/8 micro-kernels verified -> <review-checkout>\u380_vp\build\n22-board-cal-3rlvw8zn\vp_cal.json
+
+=== 14/19 V0.9.5.1 Patch 2 RNDIS Golden, Backpressure, P0/P1 Guards, T1-T4 Tiers & Batch/IRQ (-O2) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+Run directory: <review-checkout>\u380_vp\build\n22-rndis-all-avin3zjj
+PASS [V0.9.5.1 Golden/O2] 478B RX + 482B TX-SG + DataOffset=40/0 + Trunc + PPI + DL 482B & 513B(USB-term) byte-verified! owners_rel=6/6 free_owners=8/8
+PASS [V0.9.5.1 Backpressure/O2] 16-frame agg in dtd_depth=2: dl_preemptions=2, dma_err=1 recovered, 15 UL + 8 DL byte-verified, free_owners=8/8
+PASS [V0.9.5.1 P0/P1 Guard/O2] P0-1(80-frm bp + DL DMA2 hdr/pay->715B + 512B USB-term abort) + P0-2(16x1460B split->15198B+9118B) + P0-3(12.44us WFI no-tick) + P1-1(DL punt=0.0) + P1-2(timer=50/150us) + P1-3(17/16, 17+15/16+16, 0+0/16+16 rejected)!
+
+=== V0.9.5.1 Patch 2 Graded Tiers (480 frms, 200 MHz, 16 static rules, IRQ+1ms+1%bg, -O2) ===
+Tier        DL/UL Mbps USB MB/s    kpps  Cyc/Frm  Headrm  UL E2E  DL E2E   AggW  SW Hit DMA1/f
+T1         219.2/110.8    43.64   40.97   1968.9   59.7%    86.2    76.8   44.9   96.6%  0.034
+T1_ack1    220.8/110.9    44.71   55.29   1870.3   48.3%    86.9    76.1   42.7   96.7%  0.033
+T2           99.9/75.0    23.48   27.42   1926.0   73.6%    89.4    80.0   44.5   93.3%  0.067
+T3           80.4/50.5    17.57   20.45   2194.8   77.6%    95.7    80.0   42.6   26.5%  0.735
+T4         200.6/100.3    45.39  126.62   1570.5    0.6%  1046.9   286.7  108.0   96.7%  0.033
+
+PASS [V0.9.5.1 Tiers/O2] All 5 tiers (T1/T1_ack1/T2/T3/T4) byte-verified, <=16 KiB, zero leaks!
+
+=== V0.9.5.1 RNDIS Batch Scheduling & IRQ Coalescing (480 pkts, 297 B, 330 Mbps, 200 MHz, -O2) ===
+Case             L3 Mbps USB MB/s  Cyc/Frm  Headrm Unwrap    NAT  Encap    DMA  Sched    ISR ExtIRQ
+poll_b1           286.68    42.83   1657.6    0.0%  126.7  718.9  113.3  411.0  287.7    0.0      0
+poll_b8           301.34    45.43   1571.2    0.4%  130.8  718.9  115.1  497.3  109.1    0.0      0
+poll_b16          301.19    45.44   1565.2    0.8%  131.0  718.9  115.2  503.5   96.5    0.0      0
+wfi_b16           301.18    45.44   1565.2    0.8%  131.0  718.9  115.2  503.5   96.5    0.0      0
+irq_pkt_b1        269.55    40.27   1761.8    0.1%  126.7  718.9  113.3  407.4  287.7  107.8    595
+irq_batch_b4      296.78    44.69   1598.2    0.2%  130.2  718.9  114.8  483.5  134.2   16.7     92
+irq_batch_b8      299.72    45.19   1578.8    0.4%  130.8  718.9  115.1  497.3  109.1    7.6     42
+irq_batch_b16     300.27    45.30   1569.1    0.8%  131.0  718.9  115.2  503.4   96.6    4.0     22
+irq_b16_1ms2k     296.98    44.80   1586.7    0.8%  131.0  718.9  115.2  503.5   96.5   21.5     22
+
+PASS [V0.9.5.1 Batch/IRQ/O2] irq_batch_b16 saved 103.8 ISR cyc/frame (192.7 total cyc/frame) vs irq_pkt_b1; ext_irq 595 -> 22
+
+=== 14/19 V0.9.5.1 Patch 2 RNDIS Golden, P0/P1 Guards & T1-T4 Tiers (-Os check) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.4s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+Run directory: <review-checkout>\u380_vp\build\n22-rndis-golden-beudiqge
+PASS [V0.9.5.1 Golden/Os] 478B RX + 482B TX-SG + DataOffset=40/0 + Trunc + PPI + DL 482B & 513B(USB-term) byte-verified! owners_rel=6/6 free_owners=8/8
+
+=== 14/19 V0.9.5.1 Patch 2 RNDIS P0/P1 Guards (-Os check) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+Run directory: <review-checkout>\u380_vp\build\n22-rndis-p0_p1_guard-jx9gded4
+PASS [V0.9.5.1 P0/P1 Guard/Os] P0-1(80-frm bp + DL DMA2 hdr/pay->715B + 512B USB-term abort) + P0-2(16x1460B split->15198B+9118B) + P0-3(12.44us WFI no-tick) + P1-1(DL punt=0.0) + P1-2(timer=50/150us) + P1-3(17/16, 17+15/16+16, 0+0/16+16 rejected)!
+
+=== 14/19 V0.9.5.1 Patch 2 RNDIS T1-T4 Graded Tiers (-Os check) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.3s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+Run directory: <review-checkout>\u380_vp\build\n22-rndis-tiers-_p2wcwk7
+
+=== V0.9.5.1 Patch 2 Graded Tiers (480 frms, 200 MHz, 16 static rules, IRQ+1ms+1%bg, -Os) ===
+Tier        DL/UL Mbps USB MB/s    kpps  Cyc/Frm  Headrm  UL E2E  DL E2E   AggW  SW Hit DMA1/f
+T1         219.2/110.8    43.64   40.96   2132.7   56.3%    89.0    78.8   44.9   96.6%  0.034
+T1_ack1    220.8/110.9    44.70   55.28   2028.0   44.0%    89.0    78.4   42.7   96.7%  0.033
+T2           99.9/75.0    23.48   27.42   2082.7   71.5%    92.8    82.8   44.5   93.3%  0.067
+T3           80.4/50.4    17.57   20.45   2291.3   76.6%    96.9    81.5   42.6   26.5%  0.735
+T4          183.0/91.5    41.42  115.56   1726.1    0.3%  1814.6   301.5  108.0   96.7%  0.033
+
+PASS [V0.9.5.1 Tiers/Os] All 5 tiers (T1/T1_ack1/T2/T3/T4) byte-verified, <=16 KiB, zero leaks!
+
+=== 15/19 V0.9.5.2 SDIO Python Models & ADMA Golden/Negative Self-Tests ===
+PASS [sdio_models.py] RX 576B (24e49778e228...) + TX DW (4C 01 01 00, 436B/512B) + TX D40L (4C 01 01 6E CRC-8, 436B/512B) + ADMA 136-desc & negative guards OK!
+
+=== 15/19 V0.9.5.2 SDIO Wi-Fi ADMA (DW & D40L), 3-Stage Lifecycle, Credit BP & Multi-Port Golden (-O2 & -Os) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (1.2s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[SDIO Golden] Python independent golden & negative tests PASS
+[SDIO Golden] aic_dw_adma (-O2): RX 576B + 0x12 + TX ADMA 436B/512B + IF-HyperRAM PASS
+[SDIO Golden] aic_d40l_adma (-O2): RX 576B + 0x12 + TX ADMA 436B/512B + IF-HyperRAM PASS
+[SDIO Golden] ADMA split + 2-credit BP (-O2): splits=4 cred_stalls=4 min_cred=2 PASS
+[SDIO Golden] Simultaneous USB+SDIO+PureL3 routing (-O2): PASS
+[SDIO Golden] P1-1 IRQ + P1-5 0x92 mask (-O2): ext_irq=4 timer_irq=1 isr_cyc=2308 PASS
+[SDIO Golden] P0-3 Credit Split (4/2, 8f) (-O2): batches=4 peak_inflight=2 min_cred=2 PASS
+[SDIO Golden] P0-2 Shared TX Slot (1 USB + 8 SDIO) (-O2): slot_stalls=0 tx_slot_err=False PASS
+[SDIO Golden] P2 Pure ADMA 136-Desc Split (70x64B -> 67+3) (-O2): descs=[135, 7] PASS
+[SDIO Golden] P1-4 DMA2 Fault Injection (SDIO tail-pad abort + Pure L3 err) (-O2): PASS
+[SDIO Golden] aic_dw_adma (-Os): RX 576B + 0x12 + TX ADMA 436B/512B + IF-HyperRAM PASS
+[SDIO Golden] aic_d40l_adma (-Os): RX 576B + 0x12 + TX ADMA 436B/512B + IF-HyperRAM PASS
+[SDIO Golden] ADMA split + 2-credit BP (-Os): splits=4 cred_stalls=4 min_cred=2 PASS
+[SDIO Golden] Simultaneous USB+SDIO+PureL3 routing (-Os): PASS
+[SDIO Golden] P1-1 IRQ + P1-5 0x92 mask (-Os): ext_irq=4 timer_irq=1 isr_cyc=2381 PASS
+[SDIO Golden] P0-3 Credit Split (4/2, 8f) (-Os): batches=4 peak_inflight=2 min_cred=2 PASS
+[SDIO Golden] P0-2 Shared TX Slot (1 USB + 8 SDIO) (-Os): slot_stalls=0 tx_slot_err=False PASS
+[SDIO Golden] P2 Pure ADMA 136-Desc Split (70x64B -> 67+3) (-Os): descs=[135, 7] PASS
+[SDIO Golden] P1-4 DMA2 Fault Injection (SDIO tail-pad abort + Pure L3 err) (-Os): PASS
+[SDIO Golden] P1-2 Causal TCP ACK (48 ACKs) + First-Frame Timer (74 timeout batches): PASS
+[SDIO Golden] P2-2A V0.9.2 15-Pkt Smoke (USB/SDIO/L3, DL fwd=6, pkts 11/12/15 PUNT_HEADER) (-O2): PASS
+[SDIO Golden] P2-2B Invalid Client UL+DL Dynamic+Static (flags=0 & client_gen mismatch -> PUNT_CLIENT_GEN) (-O2): PASS
+[SDIO Golden] P2-2C Mid-Batch hostid=[1, 2] Exact Match + Tail-Pad Abort Closure (-O2): PASS
+[SDIO Golden] P3-2D Strict Per-Hostid RX 0x12 (Zero/1B/Unknown/Dup Rejected + OOO [2,1] OK) (-O2): PASS
+[SDIO Golden] P3-2G Egress-Window Bus Util Invariance (win=26.48us/37.45%, total=52.96us) (-O2): PASS
+[SDIO Golden] P2-2E Credit Wait (119.0us) & 3-Span Split (egress +125.0us, cpu_delta=0.0us, drain=25.0us) (-O2): PASS
+[SDIO Golden] P2-2A V0.9.2 15-Pkt Smoke (USB/SDIO/L3, DL fwd=6, pkts 11/12/15 PUNT_HEADER) (-Os): PASS
+[SDIO Golden] P2-2B Invalid Client UL+DL Dynamic+Static (flags=0 & client_gen mismatch -> PUNT_CLIENT_GEN) (-Os): PASS
+[SDIO Golden] P2-2C Mid-Batch hostid=[1, 2] Exact Match + Tail-Pad Abort Closure (-Os): PASS
+[SDIO Golden] P3-2D Strict Per-Hostid RX 0x12 (Zero/1B/Unknown/Dup Rejected + OOO [2,1] OK) (-Os): PASS
+[SDIO Golden] P3-2G Egress-Window Bus Util Invariance (win=26.48us/35.21%, total=52.96us) (-Os): PASS
+[SDIO Golden] P2-2E Credit Wait (118.8us) & 3-Span Split (egress +125.0us, cpu_delta=0.0us, drain=25.0us) (-Os): PASS
+[SDIO Golden] P2-2F T2 (4u/32f D40L 50us IRQ): 173.40 Mbps headroom=55.2% ram=8.6% dl_p99=146.3us PASS
+[SDIO Golden] P2-2F T3 (16u/128f D40L 50us IRQ): 131.22 Mbps headroom=66.3% ram=6.6% dl_p99=136.5us PASS
+
+[V0.9.5.3 SDIO Replay] mode=golden ALL PASS
+
+=== 16/19 V0.9.5.3 Real SDIO Timing + In-Band 0x12, Async/HW-SG DMA2 Parity & Unified Window Guards (-O2 & -Os) ===
+-- SystemC include: <review-checkout>/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: <review-checkout>/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.9s)
+-- Build files have been written to: <review-checkout>/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[V0.9.5.3 3A] P2 Unified Window Invariance PASS: sdio_busy=28.35% sdio_mb_s=10.96 ram=6.53% if_ram=2.22% (total_ram 3.05->3.89us)
+[V0.9.5.3 3B] P0 Real SDIO Timing + In-Band 0x12 PASS: egress=172.83Mbps sdio=77.7% ta=50x/150.0us 0x12=25msgs/529.0us
+[V0.9.5.3 3C] P1 DMA2 Parity, P1-1 Prefetch Isolation & TX Fault Recovery (-O2) PASS: kicks sync=327 async=327 hw_sg=220
+[V0.9.5.3 3C] P1 DMA2 Parity, P1-1 Prefetch Isolation & TX Fault Recovery (-Os) PASS: kicks sync=327 async=327 hw_sg=220
+[V0.9.5.3 3D] T1_D40L_125us    egress=321.27Mbps headrm= 57.2% sdio= 93.6% dl_p99= 316.2us dl_p999= 325.0us PASS
+[V0.9.5.3 3D] T1_ack1_125us    egress=323.09Mbps headrm= 43.6% sdio= 95.6% dl_p99= 305.1us dl_p999= 305.1us PASS
+[V0.9.5.3 3D] T2_4u32f_125us   egress=171.90Mbps headrm= 67.6% sdio= 55.2% dl_p99= 250.7us dl_p999= 250.7us PASS
+[V0.9.5.3 3D] T3_16u128f_125us egress=128.62Mbps headrm= 74.5% sdio= 43.2% dl_p99= 246.2us dl_p999= 246.2us PASS
+Traceback (most recent call last):
+  File "<review-checkout>\u380_vp\scripts\n22_sdio_replay.py", line 3287, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "<review-checkout>\u380_vp\scripts\n22_sdio_replay.py", line 3235, in main
+    run_v0953_guard(vp_bin, out_dir)
+  File "<review-checkout>\u380_vp\scripts\n22_sdio_replay.py", line 1544, in run_v0953_guard
+    assert r_st["egress_total_mbps"] >= min_mbps, (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Guard 3D T4_297B_125us: egress 244.73 < 250.0 Mbps
+Traceback (most recent call last):
+  File "<review-checkout>\u380_vp\test\run_all.py", line 137, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "<review-checkout>\u380_vp\test\run_all.py", line 120, in main
+    run_step("16/19 V0.9.5.3 Real SDIO Timing + In-Band 0x12, Async/HW-SG DMA2 Parity & Unified Window Guards (-O2 & -Os)",
+  File "<review-checkout>\u380_vp\test\run_all.py", line 16, in run_step
+    subprocess.run(cmd, check=True, cwd=cwd)
+  File "<python>\Lib\subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['<python>\\python.exe', '<review-checkout>\\u380_vp\\scripts\\n22_sdio_replay.py', '--mode', 'v0953_guard']' returned non-zero exit status 1.
