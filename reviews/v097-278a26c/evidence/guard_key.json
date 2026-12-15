@@ -1,0 +1,38 @@
+[
+  {
+    "opt": "O2",
+    "corrected": false,
+    "actual_cfm_us": 15.0,
+    "fw_wait": 484.471214,
+    "stalls": 13,
+    "headroom": 55.65972393473737,
+    "lifecycle_ok": true
+  },
+  {
+    "opt": "O2",
+    "corrected": true,
+    "actual_cfm_us": 400.0,
+    "fw_wait": 12664.980069999996,
+    "stalls": 61,
+    "headroom": 85.9449490201532,
+    "lifecycle_ok": true
+  },
+  {
+    "opt": "Os",
+    "corrected": false,
+    "actual_cfm_us": 15.0,
+    "fw_wait": 469.32596399999994,
+    "stalls": 13,
+    "headroom": 46.62652133259056,
+    "lifecycle_ok": true
+  },
+  {
+    "opt": "Os",
+    "corrected": true,
+    "actual_cfm_us": 400.0,
+    "fw_wait": 12527.650070000009,
+    "stalls": 61,
+    "headroom": 82.9071382189913,
+    "lifecycle_ok": true
+  }
+]

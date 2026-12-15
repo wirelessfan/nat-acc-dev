@@ -1,0 +1,28 @@
+{
+  "target": "278a26c4ceb81902f52b0ac0c89b96dfe82b8ce7",
+  "baseline": "daa4c6aa9c8cb2ba2bf95474e43a61ba56e309fd",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "profile": "natacc_target",
+  "mhz": 200,
+  "source_overrides": false,
+  "run_all_exit": 0,
+  "run_all_suites": "19/19 PASS",
+  "previous_independent_checks_exit": 0,
+  "new_control_matrix": {
+    "total": 24,
+    "failed": 15,
+    "exit": 1
+  },
+  "baseline_firmware_control_matrix": {
+    "total": 24,
+    "failed": 0,
+    "exit": 0,
+    "host": "same 278a26c VP as target tests"
+  },
+  "new_findings": {
+    "P1": "pending invalidation can execute after new DL cache lookup",
+    "P2": "19B sets ignored sdio_cfm_delay_us instead of sdio_cfm_us"
+  },
+  "acceptance": "hold merge"
+}
