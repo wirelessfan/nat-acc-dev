@@ -44,13 +44,19 @@ int main(void) {
     memset(&cache, 0, sizeof(cache));
     memset(&inv, 0, sizeof(inv));
 
+#if (NAT_SW_ELEPHANT_SETS <= 32U)
     assert((0x0200U + sizeof(cache)) <= 0x2000U);
+#else
+    assert(sizeof(cache) <= 10240U);
+#endif
 #if (NAT_SW_ELEPHANT_SETS == 8U) && (NAT_SW_ELEPHANT_WAYS == 4U)
     assert(sizeof(cache) == 1248U);
 #elif (NAT_SW_ELEPHANT_SETS == 16U) && (NAT_SW_ELEPHANT_WAYS == 4U)
     assert(sizeof(cache) == 2496U);
 #elif (NAT_SW_ELEPHANT_SETS == 32U) && (NAT_SW_ELEPHANT_WAYS == 4U)
     assert(sizeof(cache) == 4992U);
+#elif (NAT_SW_ELEPHANT_SETS == 64U) && (NAT_SW_ELEPHANT_WAYS == 4U)
+    assert(sizeof(cache) == 9984U);
 #endif
 
     /* 4. Dual Admission + 1-bit Clock eviction */
@@ -94,7 +100,8 @@ int main(void) {
     nat_sw_cache_insert(&cache, &inv, 0U, inv.set_inv_gen[0] - 1U, &e4);
     assert(nat_sw_cache_lookup(&cache, &inv, 0U)->client_gen == 2U);
 
-    printf("V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(%ux%u=%zu B <= 7680 B DLM) OK!\n",
-           NAT_SW_ELEPHANT_SETS, NAT_SW_ELEPHANT_WAYS, sizeof(cache));
+    printf("V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(%ux%u=%zu B <= %u B DLM) OK!\n",
+           NAT_SW_ELEPHANT_SETS, NAT_SW_ELEPHANT_WAYS, sizeof(cache),
+           (NAT_SW_ELEPHANT_SETS <= 32U) ? 7680U : 10240U);
     return 0;
 }

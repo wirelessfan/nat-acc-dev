@@ -31,7 +31,7 @@ def main() -> int:
         print("\n[FAIL] Host gcc not found for C11 SSOT verification.", file=sys.stderr)
         return 1
 
-    for sets in (8, 16, 32):
+    for sets in (8, 16, 32, 64):
         out_bin = ROOT / "build" / f"test_ssot_{sets}{'.exe' if os.name == 'nt' else ''}"
         out_bin.parent.mkdir(parents=True, exist_ok=True)
         run_step(

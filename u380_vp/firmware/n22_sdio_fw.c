@@ -589,6 +589,8 @@ static __attribute__((noinline)) void drain_ctrl_inv_ring(
     }
 }
 
+static nat_sw_cache_thrash_t g_sdio_thrash;
+
 static inline int sw_cache_lookup(nat_sw_elephant_cache_t *c, uint16_t idx, uint32_t now_tick, nat_hot_entry_t *out) {
     (void)now_tick;
     uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
@@ -597,9 +599,11 @@ static inline int sw_cache_lookup(nat_sw_elephant_cache_t *c, uint16_t idx, uint
         if ((vm & (1U << w)) && c->tag_idx[set][w] == idx) {
             c->ref_mask[set] |= (uint8_t)(1U << w);
             *out = c->data[set][w];
+            nat_sw_cache_thrash_note(&g_sdio_thrash, 1);
             return 1;
         }
     }
+    nat_sw_cache_thrash_note(&g_sdio_thrash, 0);
     return 0;
 }
 
@@ -607,6 +611,9 @@ static inline void sw_cache_insert(nat_sw_elephant_cache_t *c, uint16_t idx, uin
     (void)now_tick;
     uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
     uint8_t vm = c->valid_mask[set];
+    if (!nat_sw_cache_thrash_allow_insert(&g_sdio_thrash, vm, 0)) {
+        return;
+    }
     uint32_t victim = 0U;
     int found = 0;
     for (uint32_t w = 0; w < NAT_SW_ELEPHANT_WAYS; ++w) {
@@ -2568,7 +2575,12 @@ int main(void) {
     uint8_t *zpad = (uint8_t *)(uintptr_t)SDI1_DLM_ZERO_PAD_ADDR;
     for (uint32_t i = 0; i < 64U; ++i) zpad[i] = 0U;
 
+#if NAT_SW_ELEPHANT_SETS > 32U
+    static nat_sw_elephant_cache_t g_sw_cache_10k;
+    nat_sw_elephant_cache_t *sw_cache_ptr = &g_sw_cache_10k;
+#else
     nat_sw_elephant_cache_t *sw_cache_ptr = (nat_sw_elephant_cache_t *)(uintptr_t)N22_SW_CACHE_ADDR;
+#endif
     for (uint32_t s = 0; s < NAT_SW_ELEPHANT_SETS; ++s) {
         sw_cache_ptr->valid_mask[s] = 0U;
         sw_cache_ptr->ref_mask[s]   = 0U;

@@ -522,6 +522,8 @@ typedef struct {
     uint32_t overflow_hit;
 } pkt_exec_res_t;
 
+static nat_sw_cache_thrash_t g_bidi_thrash;
+
 static int try_ul_entry(nat_sw_elephant_cache_t *sw_cache,
                         const nat_sw_cache_inv_ctrl_t *inv_ctrl,
                         uint16_t idx, uint32_t hkey,
@@ -534,6 +536,7 @@ static int try_ul_entry(nat_sw_elephant_cache_t *sw_cache,
     const uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
     const uint32_t gen = inv_ctrl->set_inv_gen[set];
     const nat_hot_entry_t *cached = nat_sw_cache_lookup(sw_cache, inv_ctrl, idx);
+    nat_sw_cache_thrash_note(&g_bidi_thrash, cached != NULL);
     nat_hot_entry_t entry;
     if (cached) {
         entry = *cached;
@@ -563,7 +566,8 @@ static int try_ul_entry(nat_sw_elephant_cache_t *sw_cache,
 
     volatile uint16_t *flt = (volatile uint16_t *)SRAM_FLT_ADDR;
     uint16_t last = flt[idx];
-    if (!cached && nat_sw_cache_should_promote(1U, last, now_tick, length)) {
+    if (!cached && nat_sw_cache_should_promote(1U, last, now_tick, length) &&
+        nat_sw_cache_thrash_allow_insert(&g_bidi_thrash, sw_cache->valid_mask[set], 0)) {
         nat_sw_cache_insert(sw_cache, inv_ctrl, idx, gen, &entry);
     }
     flt[idx] = now_tick;
@@ -759,6 +763,7 @@ static void process_dl(nat_sw_elephant_cache_t *sw_cache,
     const uint32_t set = idx & (NAT_SW_ELEPHANT_SETS - 1U);
     const uint32_t gen = inv_ctrl->set_inv_gen[set];
     const nat_hot_entry_t *cached = nat_sw_cache_lookup(sw_cache, inv_ctrl, idx);
+    nat_sw_cache_thrash_note(&g_bidi_thrash, cached != NULL);
     nat_hot_entry_t entry;
     if (cached) {
         entry = *cached;
@@ -788,7 +793,8 @@ static void process_dl(nat_sw_elephant_cache_t *sw_cache,
 
     volatile uint16_t *flt = (volatile uint16_t *)SRAM_FLT_ADDR;
     uint16_t last = flt[idx];
-    if (!cached && nat_sw_cache_should_promote(1U, last, now_tick, length)) {
+    if (!cached && nat_sw_cache_should_promote(1U, last, now_tick, length) &&
+        nat_sw_cache_thrash_allow_insert(&g_bidi_thrash, sw_cache->valid_mask[set], 0)) {
         nat_sw_cache_insert(sw_cache, inv_ctrl, idx, gen, &entry);
     }
     flt[idx] = now_tick;
@@ -809,7 +815,12 @@ int main(void) {
     dma1->ctrl = 0U;
 
     /* Zero shared UL/DL SW Elephant Cache & Static Fast-Reject Cache in DLM */
+#if NAT_SW_ELEPHANT_SETS > 32U
+    static nat_sw_elephant_cache_t g_sw_cache_10k;
+    nat_sw_elephant_cache_t *sw_cache = &g_sw_cache_10k;
+#else
     nat_sw_elephant_cache_t *sw_cache = (nat_sw_elephant_cache_t *)N22_SW_CACHE_ADDR;
+#endif
     memset(sw_cache, 0, sizeof(*sw_cache));
 
     nat_static_fast_cache_t *static_cache = (nat_static_fast_cache_t *)N22_STATIC_CACHE_ADDR;

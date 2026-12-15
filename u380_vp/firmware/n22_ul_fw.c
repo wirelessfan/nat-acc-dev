@@ -267,8 +267,12 @@ int main(void) {
     dma1->hot_table_base = DDR_NAT_HOT_BASE;
     dma1->ctrl = 0U;
 
-    /* Zero SW Elephant Cache in DLM 0x1000_0200 (strict-aliasing safe) */
+#if NAT_SW_ELEPHANT_SETS > 32U
+    static nat_sw_elephant_cache_t g_sw_cache_10k;
+    nat_sw_elephant_cache_t *sw_cache = &g_sw_cache_10k;
+#else
     nat_sw_elephant_cache_t *sw_cache = (nat_sw_elephant_cache_t *)N22_SW_CACHE_ADDR;
+#endif
     memset(sw_cache, 0, sizeof(*sw_cache));
 
     n22_fw_mailbox_t *mb = (n22_fw_mailbox_t *)SRAM_FW_MAILBOX_ADDR;

@@ -1163,7 +1163,12 @@ static void step_ul_aggregate(n22_rndis_ctrl_t *ctrl, nat_sw_elephant_cache_t *c
 
 int main(void) {
     n22_rndis_ctrl_t *ctrl = (n22_rndis_ctrl_t *)RND1_DLM_CTRL_ADDR;
+#if NAT_SW_ELEPHANT_SETS > 32U
+    static nat_sw_elephant_cache_t g_sw_cache_10k;
+    nat_sw_elephant_cache_t *cache = &g_sw_cache_10k;
+#else
     nat_sw_elephant_cache_t *cache = (nat_sw_elephant_cache_t *)N22_SW_CACHE_ADDR;
+#endif
     n22_static_cache_t *sc = (n22_static_cache_t *)N22_STATIC_CACHE_ADDR;
     volatile uint32_t *active_flag = (volatile uint32_t *)N22_FW_ACTIVE_FLAG_ADDR;
 

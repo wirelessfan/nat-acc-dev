@@ -28,7 +28,7 @@
 #define LOCAL_IRQ_ACK_MMIO      0x100015FCU
 #define DDR_NAT_HOT_BASE_ADDR   0x40000000U
 #define SRAM_CLIENT_TABLE_ADDR  0x2000C000U
-#define DLM_SW_CACHE_ADDR       0x10000200U
+#define DLM_SW_CACHE_ADDR       0x10002800U /* Dedicated 10 KiB region [0x2800..0x5000) for 64x4=256-slot SW Cache */
 #define FAULT_UNMAPPED_ADDR     0x30000000U
 
 #define PIPE_TID_HIGH_RSP       0U
@@ -41,23 +41,20 @@
 
 #define PIPE_QUEUE_EPOCH        1U
 
-/* ---- Simple 16-set x 4-way SW Elephant Cache in DLM (single writer: HIGH_DATA) ---- */
-#define PIPE_CACHE_SETS         16U
+/* ---- Compact SoA 64-set x 4-way (256-slot) SW Elephant Cache in DLM (single writer: HIGH_DATA) ---- */
+#define PIPE_CACHE_SETS         64U
 #define PIPE_CACHE_WAYS         4U
 
-typedef struct {
-    uint32_t valid;
-    uint32_t entry_idx;
-    nat_hot_entry_t entry;
-} pipe_cache_way_t;
-
-typedef struct {
-    pipe_cache_way_t ways[PIPE_CACHE_SETS][PIPE_CACHE_WAYS];
-    uint32_t rr_way[PIPE_CACHE_SETS];
+typedef struct __attribute__((aligned(32))) {
+    uint16_t        tag_idx[PIPE_CACHE_SETS][PIPE_CACHE_WAYS];
+    uint8_t         valid_mask[PIPE_CACHE_SETS];
+    uint8_t         rr_way[PIPE_CACHE_SETS];
+    uint16_t        rsvd_pad[PIPE_CACHE_SETS];
+    nat_hot_entry_t entry[PIPE_CACHE_SETS][PIPE_CACHE_WAYS];
 } pipe_sw_cache_t;
 
-_Static_assert(sizeof(pipe_sw_cache_t) <= (0x2000U - 0x0200U),
-               "pipe_sw_cache_t must fit inside DLM [0x0200..0x2000)");
+_Static_assert(sizeof(pipe_sw_cache_t) <= 10240U,
+               "pipe_sw_cache_t (64x4=256 slots) must fit within 10 KiB DLM [0x2800..0x5000)");
 
 /* ---- Per-Entry-Slot In-Flight State (16 slots) ---- */
 typedef struct {
@@ -93,6 +90,7 @@ static uint32_t          g_completed_pkts;
 static volatile uint32_t g_ctrl_inv_flagged;
 static volatile uint32_t g_pipe_done;
 static uint32_t          g_med_punt_pending;
+static nat_sw_cache_thrash_t g_pipe_thrash;
 
 static inline u380_cmdq_mmio_t *cmdq_mmio(void) {
     return (u380_cmdq_mmio_t *)(uintptr_t)DMA1_CMDQ_BASE;
@@ -182,56 +180,66 @@ static inline uint16_t csum16_update_u32(uint16_t old_csum, uint32_t old_val, ui
     return csum16_update_u16(c, (uint16_t)(old_val & 0xFFFFU), (uint16_t)(new_val & 0xFFFFU));
 }
 
-/* ---- SW Elephant Cache (Single Writer: HIGH_DATA) ---- */
+/* ---- SW Elephant Cache (64x4 = 256-slot SoA, Single Writer: HIGH_DATA) ---- */
 static const nat_hot_entry_t *cache_lookup(uint32_t entry_idx) {
     pipe_sw_cache_t *c = sw_cache();
     uint32_t set = entry_idx & (PIPE_CACHE_SETS - 1U);
+    uint8_t vm = c->valid_mask[set];
     for (uint32_t w = 0U; w < PIPE_CACHE_WAYS; ++w) {
-        pipe_cache_way_t *way = &c->ways[set][w];
-        if (way->valid && way->entry_idx == entry_idx) {
-            uint8_t cidx = way->entry.client_idx;
+        if ((vm & (1U << w)) && c->tag_idx[set][w] == (uint16_t)entry_idx) {
+            const nat_hot_entry_t *ent = &c->entry[set][w];
+            uint8_t cidx = ent->client_idx;
             if (cidx < NAT_MAX_CLIENTS) {
                 volatile nat_client_entry_t *cl = &client_table()[cidx];
-                if ((cl->flags & 1U) && cl->client_gen == way->entry.client_gen) {
-                    return &way->entry;
+                if ((cl->flags & 1U) && cl->client_gen == ent->client_gen) {
+                    nat_sw_cache_thrash_note(&g_pipe_thrash, 1);
+                    return ent;
                 }
             }
             /* Stale client_gen -> evict lazily */
-            way->valid = 0U;
+            c->valid_mask[set] &= (uint8_t)~(1U << w);
+            nat_sw_cache_thrash_note(&g_pipe_thrash, 0);
             return (const nat_hot_entry_t *)0;
         }
     }
+    nat_sw_cache_thrash_note(&g_pipe_thrash, 0);
     return (const nat_hot_entry_t *)0;
 }
 
-static void cache_insert(uint32_t entry_idx, const nat_hot_entry_t *e) {
+static int cache_insert(uint32_t entry_idx, const nat_hot_entry_t *e, int force_admit) {
     pipe_sw_cache_t *c = sw_cache();
     uint32_t set = entry_idx & (PIPE_CACHE_SETS - 1U);
+    uint8_t vm = c->valid_mask[set];
+    if (!nat_sw_cache_thrash_allow_insert(&g_pipe_thrash, vm, force_admit)) {
+        return 0;
+    }
     uint32_t target = PIPE_CACHE_WAYS;
     for (uint32_t w = 0U; w < PIPE_CACHE_WAYS; ++w) {
-        if (c->ways[set][w].valid && c->ways[set][w].entry_idx == entry_idx) {
+        if ((vm & (1U << w)) && c->tag_idx[set][w] == (uint16_t)entry_idx) {
             target = w;
             break;
         }
-        if (!c->ways[set][w].valid && target == PIPE_CACHE_WAYS) {
+        if ((vm & (1U << w)) == 0U && target == PIPE_CACHE_WAYS) {
             target = w;
         }
     }
     if (target == PIPE_CACHE_WAYS) {
         target = c->rr_way[set] & (PIPE_CACHE_WAYS - 1U);
-        c->rr_way[set] = (target + 1U) & (PIPE_CACHE_WAYS - 1U);
+        c->rr_way[set] = (uint8_t)((target + 1U) & (PIPE_CACHE_WAYS - 1U));
     }
-    c->ways[set][target].valid = 1U;
-    c->ways[set][target].entry_idx = entry_idx;
-    copy_entry_32b(&c->ways[set][target].entry, e);
+    c->valid_mask[set] |= (uint8_t)(1U << target);
+    c->tag_idx[set][target] = (uint16_t)entry_idx;
+    copy_entry_32b(&c->entry[set][target], e);
+    return 1;
 }
 
 static void cache_evict_entry(uint32_t entry_idx) {
     pipe_sw_cache_t *c = sw_cache();
     uint32_t set = entry_idx & (PIPE_CACHE_SETS - 1U);
+    uint8_t vm = c->valid_mask[set];
     for (uint32_t w = 0U; w < PIPE_CACHE_WAYS; ++w) {
-        if (c->ways[set][w].valid && c->ways[set][w].entry_idx == entry_idx) {
-            c->ways[set][w].valid = 0U;
+        if ((vm & (1U << w)) && c->tag_idx[set][w] == (uint16_t)entry_idx) {
+            c->valid_mask[set] &= (uint8_t)~(1U << w);
         }
     }
 }
@@ -239,20 +247,21 @@ static void cache_evict_entry(uint32_t entry_idx) {
 static void cache_evict_client(uint32_t client_idx) {
     pipe_sw_cache_t *c = sw_cache();
     for (uint32_t s = 0U; s < PIPE_CACHE_SETS; ++s) {
+        uint8_t vm = c->valid_mask[s];
+        if (!vm) continue;
         for (uint32_t w = 0U; w < PIPE_CACHE_WAYS; ++w) {
-            if (c->ways[s][w].valid && c->ways[s][w].entry.client_idx == client_idx) {
-                c->ways[s][w].valid = 0U;
+            if ((vm & (1U << w)) && c->entry[s][w].client_idx == client_idx) {
+                vm &= (uint8_t)~(1U << w);
             }
         }
+        c->valid_mask[s] = vm;
     }
 }
 
 static void cache_evict_all(void) {
     pipe_sw_cache_t *c = sw_cache();
     for (uint32_t s = 0U; s < PIPE_CACHE_SETS; ++s) {
-        for (uint32_t w = 0U; w < PIPE_CACHE_WAYS; ++w) {
-            c->ways[s][w].valid = 0U;
-        }
+        c->valid_mask[s] = 0U;
     }
 }
 
@@ -430,7 +439,7 @@ static void task_high_rsp(uint32_t events, void *arg) {
     if (rsp_prod != g_rsp_cons) {
         u380_dma_acquire_barrier();
         uint32_t reaped = 0U;
-        while (g_rsp_cons != rsp_prod && reaped < 8U) {
+        while (g_rsp_cons != rsp_prod && reaped < 16U) {
             uint32_t ridx = g_rsp_cons & (U380_CMDQ_DEFAULT_DEPTH - 1U);
             u380_rsp_desc_t r = rsp_ring()[ridx];
             g_rsp_cons++;
@@ -592,11 +601,13 @@ static void task_high_data(uint32_t events, void *arg) {
             continue;
         }
 
-        /* Valid fresh entry: single writer fills SW Elephant Cache once per entry slot */
+        /* Valid fresh entry: single writer fills SW Elephant Cache once per entry slot
+         * (with thrash-aware bypass; deduped flows with refcnt > 1 are always admitted). */
         if (!es->filled_cache) {
-            cache_insert(ctx->entry_idx, e);
+            if (cache_insert(ctx->entry_idx, e, (es->refcnt > 1U) ? 1 : 0)) {
+                ctrl->cache_fills++;
+            }
             es->filled_cache = 1U;
-            ctrl->cache_fills++;
         }
 
         submit_dnat_dma2_egress(best_cid, e, N22_PIPE_ACT_FWD_MISS);
