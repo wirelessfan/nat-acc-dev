@@ -2,6 +2,8 @@
 
 Draft 1，2026-12-15。实施基线为 master@8628651。面向 ASIC、N22 固件及 VP++ 共同实现。本文将 CMD/RSQ 统一记为 CMD/RSP，RSP 表示完成队列。
 
+2026-12-15执行更新：上述为规格发起时基线；V0.9.7已验收并于master@a54ce3e合并。V0.9.8从包含该合并及任务书的最新master启动，具体分步交付和门禁见 [11_V098_IMPLEMENTATION_PLAN.md](11_V098_IMPLEMENTATION_PLAN.md)。本次仅更新执行基线与回归数量，候选接口和性能目标仍待实现验证。
+
 本文给出首版默认值、接口候选布局及验收要求。队列深度和周期预算属于设计取值，实际能力由模型和实板数据校准。ASIC 确定后的寄存器与描述符由同一份 C11/C++17 SSOT 头承载。
 
 ## 1. 架构决定
@@ -278,7 +280,7 @@ N22 用固定池、平台屏障、短临界区和 RTC 事件承接相应机制�
 
 模型输出 t_publish、t_accept、t_engine_start、t_engine_done、t_rsp_ready、t_reap、t_resume。引擎与 CPU 时钟独立配置。报告 P50/P99/P99.9、最大值、队列峰值、末段增长、CPU idle、IRQ 次数、DMA/计算重叠及 HyperRAM 争用。满队列和 CPU 饱和时报告实际资源限制。
 
-静态栈由 Gate G7 预算，最坏运行栈以 -fstack-usage、调用关系及水位验证。一级 ISR 与共享栈 RTC 任务间协作调度分别计量。
+静态栈由 Gate G7 预算，最坏运行栈以 -fstack-usage、调用关系及水位验证。一级 ISR 与共享栈 RTC 任务的严格LIFO抢占分别计量，任务必须在WAIT时返回调度器。
 
 ## 11. Gemini 实施顺序
 
@@ -308,7 +310,7 @@ N22 用固定池、平台屏障、短临界区和 RTC 事件承接相应机制�
 | Q10 | DW 64 B LLI 与对齐、LAST/VALID/IOC、宽度/长度、分半地址、CFG 变体 |
 | Q11 | 单传输/SG 字节一致、混合 USB/SDIO、header/payload/pad/term 故障隔离 |
 | Q12 | 有界 PUNT cap1/4/32、N45 1 ms、源池回绕、原包字节、DL P99/等待 |
-| Q13 | 18 组基线按对应 profile 通过，新队列独立套件，Andes -O2/-Os 与 C++ 布局一致 |
+| Q13 | 已冻结19组基线按对应profile通过，新队列独立套件，Andes -O2/-Os与C++布局一致 |
 | Q14 | Gate G7、队列/上下文/LLI 静态预算、运行栈水位及 IRQ 轨迹 |
 
 Q1 的20 µs 为测试注入值。性能报告使用实际平台参数，DMA/计算吞吐、CPU 周期及接口带宽分别给出依据。

@@ -1,5 +1,7 @@
 # 2124871 Windows 验收通过
 
+后续执行状态：V0.9.7已于master@a54ce3e合并。下一阶段从 [V0.9.8开发任务书](../../u380_vp/docs/11_V098_IMPLEMENTATION_PLAN.md) 开始；下文保留本次验收时的结果与边界。
+
 2026-12-15。目标提交 [2124871e07a47deec1ceeeb2b479ddcd92c77d6b](https://github.com/wirelessfan/nat-acc-dev/commit/2124871)，增量 278a26c..2124871。Windows + Andes GCC 14.2.0，Python 3.12.10，RV32EMAC / ILP32E / 200 MHz，使用原始源码和标准 strict-align 参数，无诊断覆盖。
 
 **结论：本轮 V0.9.7 验收通过，上轮 P1 控制失效顺序与 P2 参数问题均闭环。未发现本轮新增合并阻塞问题，可合并开发分支。**
