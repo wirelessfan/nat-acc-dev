@@ -1088,7 +1088,8 @@ public:
 
                     /* V0.9.6 Batch 2: Event-driven first-packet PUNT -> N45 conntrack flow_add -> fast-path cutover */
                     if (sc.punt_auto_install && is_dl == 0U &&
-                        (act == SDI1_ACT_PUNT_INDEX || act == SDI1_ACT_PUNT_TCP_CTRL || act == SDI1_ACT_PUNT_ENTRY) &&
+                        (act == SDI1_ACT_PUNT_INDEX || act == SDI1_ACT_PUNT_TCP_CTRL ||
+                         act == SDI1_ACT_PUNT_ENTRY || act == SDI1_ACT_PUNT_CLIENT_GEN) &&
                         plen >= 28U && ((pkt[0] >> 4) == 4U)) {
                         const uint32_t ihl = uint32_t(pkt[0] & 0x0FU) * 4U;
                         const uint8_t ip_ttl = pkt[8];
@@ -1113,18 +1114,38 @@ public:
                                 }
                             }
                             if (match_cidx >= 0) {
+                                const uint8_t live_cgen = clients[match_cidx].client_gen;
+                                const uint32_t exp_h1 = rnd1_hash_tuple(src_ip, dst_ip, src_port, dst_port, nat_proto, 2166136261U);
                                 const N45FlowKey fkey{src_ip, dst_ip, src_port, dst_port, nat_proto};
                                 auto it = n45_installed_flows.find(fkey);
-                                if (it != n45_installed_flows.end() &&
-                                    (hot[it->second].flags & NAT_FLAG_VALID) != 0U) {
-                                    /* Concurrent duplicate PUNT while flow is already active */
+
+                                bool slot_valid = false;
+                                bool same_tuple = false;
+                                bool same_live_flow = false;
+                                if (it != n45_installed_flows.end()) {
+                                    const nat_hot_entry_t& cur = hot[it->second];
+                                    slot_valid = (cur.flags & NAT_FLAG_VALID) != 0U;
+                                    const uint8_t cur_proto = uint8_t((cur.flags >> NAT_FLAG_PROTO_SHIFT) & 0x3U);
+                                    same_tuple = slot_valid &&
+                                                 cur.ul_hash_key == exp_h1 &&
+                                                 cur_proto == nat_proto &&
+                                                 cur.client_idx == uint8_t(match_cidx) &&
+                                                 cur.lan_port == src_port &&
+                                                 cur.remote_port == dst_port &&
+                                                 cur.remote_ip == dst_ip;
+                                    same_live_flow = same_tuple && (cur.client_gen == live_cgen);
+                                }
+
+                                if (same_live_flow) {
+                                    /* Concurrent duplicate PUNT while this exact flow+lease is already active */
                                     ++n45_flows_dedup;
                                 } else {
                                     uint16_t alloc_idx = 0xFFFFU;
-                                    if (it != n45_installed_flows.end()) {
-                                        /* Re-establishing a previously evicted flow on its original slot */
+                                    if (it != n45_installed_flows.end() && (!slot_valid || same_tuple)) {
+                                        /* Re-establishing an evicted flow or refreshing stale client_gen on its original slot */
                                         alloc_idx = it->second;
                                     } else {
+                                        /* First install, or original slot was reused by another flow -> allocate a fresh free slot */
                                         for (uint32_t probe = 0U; probe < NAT_MAX_FLOWS; ++probe) {
                                             uint32_t cand = (n45_next_flow_idx + probe) % NAT_MAX_FLOWS;
                                             if ((hot[cand].flags & NAT_FLAG_VALID) == 0U) {
@@ -1135,9 +1156,8 @@ public:
                                         }
                                     }
                                     if (alloc_idx != 0xFFFFU) {
-                                        const uint8_t cgen = clients[match_cidx].client_gen;
                                         if (install_flow_entry(ctrl, alloc_idx, nat_proto,
-                                                               uint8_t(match_cidx), cgen, 0U,
+                                                               uint8_t(match_cidx), live_cgen, 0U,
                                                                src_ip, dst_ip, src_port, dst_port)) {
                                             n45_installed_flows[fkey] = alloc_idx;
                                             ++n45_flows_installed;

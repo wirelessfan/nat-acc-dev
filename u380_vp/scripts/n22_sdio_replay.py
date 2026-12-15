@@ -2932,7 +2932,58 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
         assert r_a2["ul_fwd_frames"] == 2, f"18A-2 ({opt_lbl}) expected 2 fast-path UL forwards (6003 & 6005): {r_a2['ul_fwd_frames']}"
         assert r_a2["dtd_l3_hex"].get("6003") == expected_snat(data_b1, WAN_IP_STR, encode_wan_port(10, 0)).hex()
         assert r_a2["dtd_l3_hex"].get("6005") == expected_snat(data_b3, WAN_IP_STR, encode_wan_port(10, 0)).hex()
-    print("[V0.9.6 18A] Event-Driven PUNT->N45 Flow-Install Cutover, Dedup, Tail-Drop Retry & Evict/Re-Establish (-O2 & -Os) PASS")
+
+        # 18A-3: Client lease gen bump (PUNT_CLIENT_GEN) + original slot reused by another flow -> must NOT falsely dedup
+        syn_c   = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"", ttl=64, flags=0x02)
+        data_c1 = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"FLOW_C_GEN1_FAST", ttl=64, flags=0x10)
+        data_c2 = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"FLOW_C_GEN2_PUNT", ttl=64, flags=0x10)
+        data_c3 = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"FLOW_C_GEN2_FAST", ttl=64, flags=0x10)
+        data_c4 = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"FLOW_C_SLOT_REUSED_PUNT", ttl=64, flags=0x10)
+        data_c5 = tcp_packet(lan_ip_0, 43000, rem_ip_b, 443, b"FLOW_C_NEW_SLOT_FAST", ttl=64, flags=0x10)
+        data_d1 = tcp_packet(lan_ip_0, 44000, "198.51.100.77", 8080, b"FLOW_D_OCCUPIED_SLOT10", ttl=64, flags=0x10)
+        ul_aggs_3 = [
+            {"batch_id": 0, "arrival_us": 20.0,   "first_frame_id": 6100, "expected_frames": 1, "now_tick": 1,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([syn_c]).hex()},
+            {"batch_id": 1, "arrival_us": 200.0,  "first_frame_id": 6101, "expected_frames": 1, "now_tick": 2,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_c1]).hex()},
+            {"batch_id": 2, "arrival_us": 450.0,  "first_frame_id": 6102, "expected_frames": 1, "now_tick": 3,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_c2]).hex()},
+            {"batch_id": 3, "arrival_us": 650.0,  "first_frame_id": 6103, "expected_frames": 1, "now_tick": 4,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_c3]).hex()},
+            {"batch_id": 4, "arrival_us": 950.0,  "first_frame_id": 6104, "expected_frames": 1, "now_tick": 5,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_c4]).hex()},
+            {"batch_id": 5, "arrival_us": 1200.0, "first_frame_id": 6105, "expected_frames": 2, "now_tick": 6,
+             "src_port": DP_PORT_WIFI_SDIO, "wire_hex": _pack_sdio_rx_l3_list([data_c5, data_d1]).hex()},
+        ]
+        sc_a3 = dict(
+            base_a,
+            punt_ring_cap=4,
+            punt_n45_service_us=40.0,
+            ul_aggregates=ul_aggs_3,
+            dl_batches=[],
+            ctrl_events=[
+                {"time_us": 320.0, "type": "client_update", "idx": 0, "client_gen": 2},
+                {"time_us": 780.0, "type": "flow_evict", "idx": 10},
+                {"time_us": 820.0, "type": "flow_add", "flow": {
+                    "idx": 10, "proto": 1, "client_idx": 0, "client_gen": 2, "port_gen": 0,
+                    "lan_ip": int(ipaddress.IPv4Address(lan_ip_0)),
+                    "remote_ip": int(ipaddress.IPv4Address("198.51.100.77")),
+                    "lan_port": 44000, "remote_port": 8080,
+                }},
+            ],
+        )
+        r_a3 = run_vp_sdio(vp_bin, opt_elf, sc_a3, out_dir, f"v096_18a3_lease_reuse_{opt_lbl}", irq_mode="irq", sim_us=25000.0)
+        assert r_a3["abi_ok"] and r_a3["sim_done"] and r_a3["lifecycle_ok"] and not r_a3["punt_err"], r_a3["fw_counters"]
+        fw_a3 = r_a3["fw_counters"]
+        assert fw_a3["n45_flows_installed"] == 3 and fw_a3["n45_flows_dedup"] == 0, (
+            f"18A-3 ({opt_lbl}) expected 3 installs (init + lease refresh + fresh slot after reuse) & 0 dedup: {fw_a3}"
+        )
+        assert r_a3["ul_fwd_frames"] == 4, f"18A-3 ({opt_lbl}) expected 4 UL forwards (6101, 6103, 6105, 6106): {r_a3['ul_fwd_frames']}"
+        assert r_a3["dtd_l3_hex"].get("6101") == expected_snat(data_c1, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+        assert r_a3["dtd_l3_hex"].get("6103") == expected_snat(data_c3, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+        assert r_a3["dtd_l3_hex"].get("6105") == expected_snat(data_c5, WAN_IP_STR, encode_wan_port(11, 0)).hex()
+        assert r_a3["dtd_l3_hex"].get("6106") == expected_snat(data_d1, WAN_IP_STR, encode_wan_port(10, 0)).hex()
+    print("[V0.9.6 18A] Event-Driven PUNT->N45 Flow-Install Cutover, Dedup, Tail-Drop Retry, Lease Refresh & Slot Reuse (-O2 & -Os) PASS")
 
     # 18B: SDIO Lost-0x12 Watchdog Credit Reclamation & Mixed 0x11/0x13/Malformed RX Resilience (-O2 & -Os)
     clients_b, flows_b = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_WIFI_SDIO], n_flows=2)
@@ -3044,7 +3095,12 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
     tools_dir = str(ROOT / "tools")
     if tools_dir not in sys.path:
         sys.path.insert(0, tools_dir)
-    from sdio_capture_cal import audit_elf_gate_g7, run_self_test as run_capture_cal_self_test
+    from sdio_capture_cal import (
+        audit_elf_gate_g7,
+        calibrate_profile_from_samples,
+        predict_cmd53_dur_us,
+        run_self_test as run_capture_cal_self_test,
+    )
 
     cal_res = run_capture_cal_self_test()
     assert cal_res["rx"]["ok"] and cal_res["tx_dw"]["ok"] and cal_res["tx_d40l"]["ok"], cal_res
@@ -3052,8 +3108,81 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
     g7_os = audit_elf_gate_g7(elf_os)
     assert g7_o2["gate_g7_ok"], f"18C Gate G7 failed for -O2: {g7_o2}"
     assert g7_os["gate_g7_ok"], f"18C Gate G7 failed for -Os: {g7_os}"
+
+    # 18C Negative Guard 1: Synthetic out-of-bounds ELF32 binaries (SRAM OOB, reserved DLM gap, PT_LOAD LMA overflow)
+    def _mk_synth_elf(sec_specs: list[tuple[str, int, int]], ph_specs: list[tuple[int, int, int, int]] | None = None) -> bytes:
+        shstr = bytearray(b"\x00")
+        sh_entries = [struct.pack("<IIIIIIIIII", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)]
+        for sname, saddr, ssize in sec_specs:
+            noff = len(shstr)
+            shstr += sname.encode("ascii") + b"\x00"
+            sh_entries.append(struct.pack("<IIIIIIIIII", noff, 1, 0x2, saddr, 0, ssize, 0, 0, 4, 0))
+        shstr_name_off = len(shstr)
+        shstr += b".shstrtab\x00"
+        ph_list = ph_specs or []
+        ph_off = 52 if ph_list else 0
+        shstr_file_off = 52 + len(ph_list) * 32
+        sh_off = shstr_file_off + len(shstr)
+        sh_entries.append(struct.pack("<IIIIIIIIII", shstr_name_off, 3, 0, 0, shstr_file_off, len(shstr), 0, 0, 1, 0))
+        ehdr = struct.pack(
+            "<16sHHIIIIIHHHHHH",
+            b"\x7fELF\x01\x01\x01" + b"\x00" * 9,
+            2, 243, 1, 0, ph_off, sh_off, 0, 52, 32, len(ph_list), 40, len(sh_entries), len(sh_entries) - 1,
+        )
+        ph_bytes = b"".join(struct.pack("<IIIIIIII", 1, 0, va, pa, fsz, msz, 5, 4) for va, pa, fsz, msz in ph_list)
+        return ehdr + ph_bytes + bytes(shstr) + b"".join(sh_entries)
+
+    oob_cases = [
+        ("sram_oob.elf", [(".text", 0x00000000, 0x1000), (".oob", 0x20000000, 0x100)], []),
+        ("dlm_gap_oob.elf", [(".text", 0x00000000, 0x1000), (".gap", 0x10008000, 0x100)], []),
+        ("ilm_lma_overflow.elf", [(".text", 0x00000000, 0xF800), (".data", 0x1000A000, 0x1000)],
+         [(0x00000000, 0x00000000, 0xF800, 0xF800), (0x1000A000, 0x0000F800, 0x1000, 0x1000)]),
+    ]
+    cal_tool = ROOT / "tools" / "sdio_capture_cal.py"
+    for fname, secs, phs in oob_cases:
+        ef = out_dir / fname
+        ef.write_bytes(_mk_synth_elf(secs, phs))
+        g7_neg = audit_elf_gate_g7(ef)
+        assert not g7_neg["gate_g7_ok"], f"18C OOB ELF {fname} was wrongly accepted: {g7_neg}"
+
+    # 18C Negative Guard 2: Corrupted RX & TX captures must return non-zero exit code from CLI
+    bad_rx = out_dir / "bad_rx.bin"
+    bad_rx.write_bytes(b"\xFF" * 100)
+    cp_rx = subprocess.run([sys.executable, str(cal_tool), "--rx-bin", str(bad_rx)], capture_output=True, text=True)
+    assert cp_rx.returncode != 0 and json.loads(cp_rx.stdout)["rx"]["ok"] is False, (cp_rx.returncode, cp_rx.stdout)
+    bad_tx = out_dir / "bad_tx.bin"
+    bad_tx.write_bytes(b"\xAA" * 512)
+    cp_tx = subprocess.run([sys.executable, str(cal_tool), "--tx-bin", str(bad_tx)], capture_output=True, text=True)
+    assert cp_tx.returncode != 0 and json.loads(cp_tx.stdout)["tx"]["ok"] is False, (cp_tx.returncode, cp_tx.stdout)
+
+    # 18C Replay Parity Guard: Calibrated profile replayed in real VP matches predicted CMD53 bus busy duration
+    cal_prof = cal_res["profile"]
+    ul_cal_pkt = tcp_packet(lan_b0, fl_b0["lan_port"], rem_b0, fl_b0["remote_port"], b"C" * 180, ttl=64, flags=0x10)
+    ul_cal_wire = _pack_sdio_rx_l3_list([ul_cal_pkt])
+    ul_cal_blks = (len(ul_cal_wire) + 511) // 512
+    sc_cal = dict(
+        sc_b2,
+        ul_aggregates=[{
+            "batch_id": 0, "arrival_us": 20.0, "first_frame_id": 8500, "expected_frames": 1, "now_tick": 1,
+            "src_port": DP_PORT_WIFI_SDIO, "wire_hex": ul_cal_wire.hex(),
+        }],
+        dl_batches=[],
+        sdio_rate_mb_s=cal_prof["sdio_rate_mb_s"],
+        sdio_cmd53_us=cal_prof["sdio_cmd53_us"],
+        sdio_block_gap_us=cal_prof["sdio_block_gap_us"],
+        sdio_chip_sched_us=cal_prof["sdio_chip_sched_us"],
+        sdio_turnaround_us=cal_prof["sdio_turnaround_us"],
+        sdio_cfm_us=cal_prof["sdio_cfm_us"],
+        sdio_cfm_policy=cal_prof["sdio_cfm_policy"],
+    )
+    r_cal = run_vp_sdio(vp_bin, elf_o2, sc_cal, out_dir, "v096_18c_cal_replay", irq_mode="irq", sim_us=5000.0)
+    exp_bus_us = predict_cmd53_dur_us(cal_prof, ul_cal_blks, turnaround=False)
+    got_bus_us = float(r_cal["sdio_total_busy_us"])
+    assert abs(got_bus_us - exp_bus_us) < 0.05, f"18C calibration replay deviation: got={got_bus_us}, exp={exp_bus_us}"
+
     print(
-        f"[V0.9.6 18C] Real-Board CMD53 Capture Calibrator & Gate G7 ELF Budget PASS: "
+        f"[V0.9.6 18C] Real-Board CMD53 Capture Calibrator (VP replay={got_bus_us:.2f}us vs {exp_bus_us:.2f}us), "
+        f"Bad-Capture RC!=0 & Gate G7 ELF Budget (+3 OOB Neg) PASS: "
         f"-O2 ILM={g7_o2['ilm_span']}B/{g7_o2['ilm_limit']}B ({g7_o2['ilm_util_pct']}%) stack_hdrm={g7_o2['stack_headroom_bytes']}B | "
         f"-Os ILM={g7_os['ilm_span']}B/{g7_os['ilm_limit']}B ({g7_os['ilm_util_pct']}%) stack_hdrm={g7_os['stack_headroom_bytes']}B"
     )
