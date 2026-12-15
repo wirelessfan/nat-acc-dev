@@ -31,7 +31,7 @@ def n22_toolchain():
     if not compiler:
         raise RuntimeError("Set N22_GCC to the RISC-V cross compiler")
     cpu = ["-mcpu=n22"] if "mculib-v5e" in str(compiler).lower() else []
-    return compiler, [*cpu, "-march=rv32emac_zicsr_zifencei", "-mabi=ilp32e", "-nostdlib"]
+    return compiler, [*cpu, "-march=rv32emac_zicsr_zifencei", "-mabi=ilp32e", "-mstrict-align", "-nostdlib"]
 
 
 def build_driver(folder):

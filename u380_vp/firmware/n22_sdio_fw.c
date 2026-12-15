@@ -355,6 +355,7 @@ static n22_sched_t g_n22_sched;
 
 void n22_sched_irq_tail(void);
 void n22_sched_irq_tail(void) {
+    set_phase(SDI1_PHASE_TAIL_ENTER);
     n22_sched_on_trap_tail(&g_n22_sched);
 }
 
@@ -362,6 +363,11 @@ void n22_irq_handler(uint32_t mcause) {
     n22_sdio_ctrl_t *ctrl = (n22_sdio_ctrl_t *)(uintptr_t)SDI1_DLM_CTRL_ADDR;
     uint32_t c0 = n22_sched_irq_enter(&g_n22_sched);
     uint32_t code = mcause & 0x7FFFFFFFU;
+    if ((mcause & 0x80000000U) == 0U) {
+        /* Fail fast on unexpected synchronous exception instead of looping mret */
+        REG32(TRACE_MMIO_BASE) = 0xDEAD0000U | (code & 0xFFFFU);
+        for (;;) { __asm__ volatile("nop"); }
+    }
     if ((mcause & 0x80000000U) != 0U) {
         if (code == 11U) {
             ctrl->fw_ext_irq_count++;

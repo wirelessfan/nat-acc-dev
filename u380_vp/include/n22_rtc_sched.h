@@ -38,23 +38,24 @@ typedef void (*n22_task_fn_t)(uint32_t events, void *ctx);
 typedef struct {
     n22_task_fn_t fn;
     void         *ctx;
-    uint8_t       prio;        /* 0=HIGH, 1=MED, 2=LOW */
-    uint8_t       budget;      /* advisory max work items per RTC slice */
-    uint16_t      rsvd;
+    uint32_t      prio;        /* 0=HIGH, 1=MED, 2=LOW (word-aligned) */
+    uint32_t      budget;      /* advisory max work items per RTC slice */
 } n22_task_desc_t;
 
 typedef struct {
-    /* Static task table (fixed at init) */
+    /* Static task table (fixed at init). All state fields are uint32_t so
+     * strict-align / Andes -mcpu=n22 toolchains never coalesce adjacent byte
+     * writes into unaligned odd-address halfword stores. */
     n22_task_desc_t tasks[N22_SCHED_MAX_TASKS];
-    uint8_t         num_tasks;
-    uint8_t         current_task;   /* 0xFF when idle/scheduler */
-    uint8_t         current_prio;   /* 0xFF when idle/scheduler (lowest sentinel) */
-    uint8_t         sched_lock_cnt; /* >0 defers task preemption (hardware ISR still runs) */
+    uint32_t        num_tasks;
+    uint32_t        current_task;   /* 0xFF when idle/scheduler */
+    uint32_t        current_prio;   /* 0xFF when idle/scheduler (lowest sentinel) */
+    uint32_t        sched_lock_cnt; /* >0 defers task preemption (hardware ISR still runs) */
 
     /* Event & ready bitmaps — ALWAYS accessed under n22_irq_save/restore */
     volatile uint32_t prio_ready_mask[N22_SCHED_PRIOS];
     volatile uint32_t pending_events[N22_SCHED_MAX_TASKS];
-    uint8_t           rr_cursor[N22_SCHED_PRIOS];
+    uint32_t          rr_cursor[N22_SCHED_PRIOS];
 
     /* 1-level non-nested hardware ISR tracking */
     volatile uint32_t irq_nest_depth;
@@ -205,32 +206,32 @@ static inline int n22_sched_activate_locked(n22_sched_t *s, int allow_mie, int m
 #endif
     if (s->sched_lock_cnt != 0U) return 0;
 
-    uint8_t prev_prio = s->current_prio;
-    uint8_t prev_task = s->current_task;
+    uint32_t prev_prio = s->current_prio;
+    uint32_t prev_task = s->current_task;
     int ran_any = 0;
 
     for (;;) {
         if (s->sched_lock_cnt != 0U) break;
 
-        uint8_t chosen = 0xFFU;
-        uint8_t chosen_prio = 0xFFU;
+        uint32_t chosen = 0xFFU;
+        uint32_t chosen_prio = 0xFFU;
         uint32_t events = 0U;
 
-        uint8_t limit = (prev_prio < N22_SCHED_PRIOS) ? prev_prio : N22_SCHED_PRIOS;
-        for (uint8_t p = 0U; p < limit; ++p) {
+        uint32_t limit = (prev_prio < N22_SCHED_PRIOS) ? prev_prio : N22_SCHED_PRIOS;
+        for (uint32_t p = 0U; p < limit; ++p) {
             uint32_t mask = s->prio_ready_mask[p];
             if (mask != 0U) {
-                uint8_t start = s->rr_cursor[p];
-                uint32_t hi   = mask >> start;
-                uint32_t m    = hi ? hi : mask;
-                uint8_t  base = hi ? start : 0U;
-                uint8_t  bit  = 0U;
-                if ((m & 0x0FU) == 0U) { m >>= 4; bit = (uint8_t)(bit + 4U); }
-                if ((m & 0x03U) == 0U) { m >>= 2; bit = (uint8_t)(bit + 2U); }
-                if ((m & 0x01U) == 0U) { bit = (uint8_t)(bit + 1U); }
-                chosen = (uint8_t)(base + bit);
+                uint32_t start = s->rr_cursor[p];
+                uint32_t hi    = mask >> start;
+                uint32_t m     = hi ? hi : mask;
+                uint32_t base  = hi ? start : 0U;
+                uint32_t bit   = 0U;
+                if ((m & 0x0FU) == 0U) { m >>= 4; bit += 4U; }
+                if ((m & 0x03U) == 0U) { m >>= 2; bit += 2U; }
+                if ((m & 0x01U) == 0U) { bit += 1U; }
+                chosen = base + bit;
                 chosen_prio = p;
-                s->rr_cursor[p] = (uint8_t)((chosen + 1U) & (N22_SCHED_MAX_TASKS - 1U));
+                s->rr_cursor[p] = (chosen + 1U) & (N22_SCHED_MAX_TASKS - 1U);
                 events = s->pending_events[chosen];
                 s->pending_events[chosen] = 0U;
                 s->prio_ready_mask[p] &= ~(1U << chosen);
@@ -284,7 +285,7 @@ static inline int n22_sched_activate_locked(n22_sched_t *s, int allow_mie, int m
  * on the shared stack and returns after draining strictly higher priorities. */
 static inline void n22_sched_post(n22_sched_t *s, uint8_t task_id, uint32_t event_bits) {
     if (task_id >= N22_SCHED_MAX_TASKS || event_bits == 0U) return;
-    uint8_t prio = s->tasks[task_id].prio;
+    uint32_t prio = s->tasks[task_id].prio;
     uint32_t flags = n22_irq_save();
     s->pending_events[task_id] |= event_bits;
     s->prio_ready_mask[prio]   |= (1U << task_id);
@@ -300,7 +301,7 @@ static inline void n22_sched_post(n22_sched_t *s, uint8_t task_id, uint32_t even
  * Actual task preemption occurs cleanly in n22_sched_on_trap_tail() after ISR completes. */
 static inline void n22_sched_post_from_isr(n22_sched_t *s, uint8_t task_id, uint32_t event_bits) {
     if (task_id >= N22_SCHED_MAX_TASKS || event_bits == 0U) return;
-    uint8_t prio = s->tasks[task_id].prio;
+    uint32_t prio = s->tasks[task_id].prio;
     uint32_t flags = n22_irq_save();
     s->pending_events[task_id] |= event_bits;
     s->prio_ready_mask[prio]   |= (1U << task_id);
@@ -379,23 +380,23 @@ static inline void n22_sched_on_trap_tail(n22_sched_t *s) {
 static inline int n22_sched_run_once(n22_sched_t *s) {
     if (n22_sched_any_ready_nolock(s) == 0U) return 0;
     uint32_t flags = n22_irq_save();
-    uint8_t chosen = 0xFFU;
-    uint8_t chosen_prio = 0xFFU;
+    uint32_t chosen = 0xFFU;
+    uint32_t chosen_prio = 0xFFU;
     uint32_t events = 0U;
-    for (uint8_t p = 0U; p < N22_SCHED_PRIOS; ++p) {
+    for (uint32_t p = 0U; p < N22_SCHED_PRIOS; ++p) {
         uint32_t mask = s->prio_ready_mask[p];
         if (mask != 0U) {
-            uint8_t start = s->rr_cursor[p];
-            uint32_t hi   = mask >> start;
-            uint32_t m    = hi ? hi : mask;
-            uint8_t  base = hi ? start : 0U;
-            uint8_t  bit  = 0U;
-            if ((m & 0x0FU) == 0U) { m >>= 4; bit = (uint8_t)(bit + 4U); }
-            if ((m & 0x03U) == 0U) { m >>= 2; bit = (uint8_t)(bit + 2U); }
-            if ((m & 0x01U) == 0U) { bit = (uint8_t)(bit + 1U); }
-            chosen = (uint8_t)(base + bit);
+            uint32_t start = s->rr_cursor[p];
+            uint32_t hi    = mask >> start;
+            uint32_t m     = hi ? hi : mask;
+            uint32_t base  = hi ? start : 0U;
+            uint32_t bit   = 0U;
+            if ((m & 0x0FU) == 0U) { m >>= 4; bit += 4U; }
+            if ((m & 0x03U) == 0U) { m >>= 2; bit += 2U; }
+            if ((m & 0x01U) == 0U) { bit += 1U; }
+            chosen = base + bit;
             chosen_prio = p;
-            s->rr_cursor[p] = (uint8_t)((chosen + 1U) & (N22_SCHED_MAX_TASKS - 1U));
+            s->rr_cursor[p] = (chosen + 1U) & (N22_SCHED_MAX_TASKS - 1U);
             events = s->pending_events[chosen];
             s->pending_events[chosen] = 0U;
             s->prio_ready_mask[p] &= ~(1U << chosen);

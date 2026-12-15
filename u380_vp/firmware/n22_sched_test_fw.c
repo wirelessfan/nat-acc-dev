@@ -111,6 +111,10 @@ void n22_irq_handler(uint32_t mcause) {
     n22_sched_verify_ctrl_t *c = CTRL_PTR;
     uint32_t code = mcause & 0x7FFFFFFFU;
     uint32_t is_irq = (mcause & 0x80000000U) != 0U;
+    if (!is_irq) {
+        *(volatile uint32_t *)0x50050000U = 0xDEAD0000U | (code & 0xFFFFU);
+        for (;;) { __asm__ volatile("nop"); }
+    }
 
     if (is_irq && code == 11U) {
         IRQ_ACK_REG = 1U;

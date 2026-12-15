@@ -97,6 +97,7 @@ extern "C" {
 #define SDI1_PHASE_DMA             4U
 #define SDI1_PHASE_CREDIT_WAIT     6U
 #define SDI1_PHASE_CREDIT_DONE     7U
+#define SDI1_PHASE_TAIL_ENTER      9U /* End hardware ISR billing, enter QK/SRP tail dispatch */
 
 /* Flag set in sdi1_tx_comp_t.egress_port when a partially-built TX batch aborts during finalize */
 #define SDI1_TX_ABORT_FLAG         0x80000000U

@@ -42,13 +42,14 @@ def compile_fw_with_su(work: Path, src_c: str, tag: str, opt: str) -> tuple[Path
     obj_c = work / f"{tag}_{opt}.o"
     elf = work / f"{tag}_{opt}.elf"
 
+    safe_flags = ["-msmall-data-limit=0", "-mno-relax", "-mno-save-restore"]
     subprocess.run(
-        [compiler, *base_flags, f"-{opt}", "-c", str(fw_dir / "n22_ul_start.S"), "-o", str(obj_s)],
+        [compiler, *base_flags, *safe_flags, f"-{opt}", "-c", str(fw_dir / "n22_ul_start.S"), "-o", str(obj_s)],
         check=True,
     )
     subprocess.run(
         [
-            compiler, *base_flags, f"-{opt}", "-ffreestanding", "-Wall", "-Wextra", "-Werror",
+            compiler, *base_flags, *safe_flags, f"-{opt}", "-ffreestanding", "-Wall", "-Wextra", "-Werror",
             "-fstack-usage", f"-I{inc_dir}",
             "-c", str(fw_dir / src_c), "-o", str(obj_c),
         ],
@@ -56,8 +57,8 @@ def compile_fw_with_su(work: Path, src_c: str, tag: str, opt: str) -> tuple[Path
     )
     subprocess.run(
         [
-            compiler, *base_flags, f"-{opt}",
-            "-Wl,-T", str(fw_dir / "n22_ul_fw.ld"), "-Wl,--gc-sections",
+            compiler, *base_flags, *safe_flags, f"-{opt}",
+            "-Wl,-T", str(fw_dir / "n22_ul_fw.ld"), "-Wl,--gc-sections", "-Wl,--no-relax",
             str(obj_s), str(obj_c), "-o", str(elf),
         ],
         check=True,
@@ -177,10 +178,26 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
         assert g7["gate_g7_ok"], f"Gate G7 failed for n22_sdio_fw -{opt}: {g7}"
 
         top_su = sorted(su.items(), key=lambda kv: kv[1], reverse=True)[:5]
-        max_fn_su = top_su[0][1] if top_su else 0
-        isr_su = 48 + su.get("n22_irq_handler", 0)
-        assert max_fn_su + isr_su < g7["stack_headroom_bytes"], (
-            f"Static stack bound ({max_fn_su + isr_su}B) exceeds Gate G7 headroom ({g7['stack_headroom_bytes']}B)"
+        trap_frame = 64  # _n22_trap_entry saves 10 caller-saved regs + mepc + mstatus (64 B)
+        act_su = su.get("n22_sched_activate_locked", 0)
+        low_su = su.get("sdi1_task_low_diag", 0) + su.get("sdi1_sync_sched_telemetry", 0)
+        med_su = (
+            su.get("sdi1_task_med_ul", 0)
+            + su.get("step_ul_aggregate", 0)
+            + su.get("ul_process_l3_and_dtd", 0)
+        )
+        high_su = (
+            su.get("sdi1_task_high_dl", 0)
+            + su.get("process_dl_batch", 0)
+            + max(su.get("finalize_sdio_tx", 0), su.get("finalize_usb_tx", 0), su.get("dl_punt_frame", 0))
+        )
+        isr_su = trap_frame + su.get("n22_irq_handler", 0)
+        # Conservative 3-level QK/SRP nested upper bound: main -> LOW -> trap+act -> MED -> trap+act -> HIGH -> ISR
+        static_stack_bound = (
+            su.get("main", 0) + low_su + (trap_frame + act_su) + med_su + (trap_frame + act_su) + high_su + isr_su
+        )
+        assert static_stack_bound < g7["stack_headroom_bytes"], (
+            f"Static QK/SRP nested stack bound ({static_stack_bound}B) exceeds Gate G7 headroom ({g7['stack_headroom_bytes']}B)"
         )
 
         # T1 (1u/8f), T2 (4u/32f), T3 (16u/128f) regression under real IRQ + 1ms tick
@@ -209,9 +226,9 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
             assert fc["fw_sched_irq_nest_max"] == 1, (
                 f"19B {prof_name} (-{opt}) non-nested ISR violated: {fc['fw_sched_irq_nest_max']}"
             )
-            assert fc["fw_sched_stack_used_bytes"] >= 64 and fc["fw_sched_stack_free_bytes"] >= 2048, (
+            assert 64 <= fc["fw_sched_stack_used_bytes"] <= static_stack_bound and fc["fw_sched_stack_free_bytes"] >= 2048, (
                 f"19B {prof_name} (-{opt}) stack watermark out of bounds: "
-                f"used={fc['fw_sched_stack_used_bytes']}B free={fc['fw_sched_stack_free_bytes']}B"
+                f"used={fc['fw_sched_stack_used_bytes']}B bound={static_stack_bound}B free={fc['fw_sched_stack_free_bytes']}B"
             )
             assert 0 < fc["fw_sched_irq_max_cyc"] < 2000, (
                 f"19B {prof_name} (-{opt}) irq_max_cyc out of bounds: {fc['fw_sched_irq_max_cyc']}"
@@ -222,6 +239,12 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
             assert res["dl_e2e_p99_us"] <= max_p99_us, (
                 f"19B {prof_name} (-{opt}) DL P99 regression: {res['dl_e2e_p99_us']:.1f} > {max_p99_us}"
             )
+            pc = res["phase_cycles_per_frame"]
+            phase_sum = pc["unwrap"] + pc["nat"] + pc["encap"] + pc["dma"] + pc["sched"] + pc["isr"]
+            phase_err = abs(phase_sum - pc["total"])
+            assert phase_err < 0.05, (
+                f"19B {prof_name} (-{opt}) phase conservation violated: sum={phase_sum:.3f} vs total={pc['total']:.3f}"
+            )
             p999 = res.get("dl_e2e_p999_us", res["dl_e2e_p99_us"])
             print(
                 f"[19B PASS -{opt} {prof_name}] {res['egress_total_mbps']:.2f} Mbps "
@@ -229,7 +252,7 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
                 f"prio(H/M/L)={fc['fw_sched_high_runs']}/{fc['fw_sched_med_runs']}/{fc['fw_sched_low_runs']} "
                 f"nest={fc['fw_sched_irq_nest_max']} irq_max={fc['fw_sched_irq_max_cyc']}cyc "
                 f"worst_slice={fc['fw_sched_worst_slice_cyc']}cyc | "
-                f"stack_used={fc['fw_sched_stack_used_bytes']}B free={fc['fw_sched_stack_free_bytes']}B "
+                f"stack_used={fc['fw_sched_stack_used_bytes']}B/{static_stack_bound}B free={fc['fw_sched_stack_free_bytes']}B "
                 f"(top_su={top_su[:3]})"
             )
 

@@ -590,8 +590,14 @@ public:
     enum class Phase { IDLE, UNWRAP, NAT, ENCAP, DMA, SCHED, ISR };
     bool is_active = false;
     Phase phase = Phase::IDLE;
-    Phase saved_phase = Phase::IDLE;
-    bool isr_woke_from_idle = false;
+    struct TrapFrame {
+        bool     woke_from_idle = false;
+        Phase    saved_phase    = Phase::IDLE;
+        uint64_t isr_start_cyc  = 0;
+        bool     in_hw_isr      = true;
+    };
+    std::vector<TrapFrame> trap_stack;
+    bool fw_active_requested = false;
     sc_core::sc_time phase_ts;
     sc_core::sc_time active_enter_ts;
     bool have_first_activity = false;
@@ -609,7 +615,6 @@ public:
     double dma_ns    = 0.0;
     double sched_ns  = 0.0;
     double isr_ns    = 0.0;
-    uint64_t isr_enter_mcycle = 0;
     uint64_t total_isr_mcycle = 0;
 
     /* Captured outputs */
@@ -742,21 +747,30 @@ public:
         phase_ts = ts;
     }
 
-    void handle_active_flag(uint32_t flag, sc_core::sc_time ts) {
-        if (!boot_done) return;
-        if (flag != 0U && !is_active) {
+    void set_active_internal(bool on, sc_core::sc_time ts) {
+        if (on && !is_active) {
             is_active = true;
             active_enter_ts = ts;
             phase = Phase::SCHED;
             phase_ts = ts;
             note_activity(ts.to_seconds() * 1e6);
-        } else if (flag == 0U && is_active) {
+        } else if (!on && is_active) {
             flush_phase(ts);
             total_active_ns += (ts > active_enter_ts) ? (ts - active_enter_ts).to_seconds() * 1e9 : 0.0;
             last_active_exit_us = ts.to_seconds() * 1e6;
             if (!sim_done) last_work_active_exit_us = last_active_exit_us;
             is_active = false;
             phase = Phase::IDLE;
+        }
+    }
+
+    void handle_active_flag(uint32_t flag, sc_core::sc_time ts) {
+        if (!boot_done) return;
+        fw_active_requested = (flag != 0U);
+        if (flag != 0U) {
+            set_active_internal(true, ts);
+        } else if (trap_stack.empty()) {
+            set_active_internal(false, ts);
         }
     }
 
@@ -777,6 +791,22 @@ public:
             }
             return;
         }
+        if (val == SDI1_PHASE_TAIL_ENTER) {
+            /* End pure hardware-ISR billing before QK/SRP tail task dispatch */
+            if (!trap_stack.empty() && trap_stack.back().in_hw_isr) {
+                const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
+                if (now_cyc >= trap_stack.back().isr_start_cyc) {
+                    total_isr_mcycle += (now_cyc - trap_stack.back().isr_start_cyc);
+                }
+                trap_stack.back().in_hw_isr = false;
+                if (is_active) {
+                    flush_phase(ts);
+                    phase = Phase::SCHED;
+                    phase_ts = ts;
+                }
+            }
+            return;
+        }
         if (!is_active) return;
         flush_phase(ts);
         if (val == SDI1_PHASE_UNWRAP)     phase = Phase::UNWRAP;
@@ -786,36 +816,36 @@ public:
         else                              phase = Phase::SCHED;
     }
 
-    uint32_t host_trap_depth = 0;
-
     void handle_trap_enter(sc_core::sc_time ts) {
         if (!boot_done) return;
-        if (host_trap_depth++ > 0U) return;
-        isr_enter_mcycle = cpu._compute_and_get_current_cycles();
+        TrapFrame f;
+        f.woke_from_idle = !is_active;
+        f.saved_phase    = is_active ? phase : Phase::IDLE;
+        f.isr_start_cyc  = cpu._compute_and_get_current_cycles();
+        f.in_hw_isr      = true;
+        trap_stack.push_back(f);
         if (!is_active) {
-            isr_woke_from_idle = true;
-            handle_active_flag(1U, ts);
-            saved_phase = Phase::IDLE;
+            set_active_internal(true, ts);
         } else {
-            isr_woke_from_idle = false;
             flush_phase(ts);
-            saved_phase = phase;
         }
         phase = Phase::ISR;
         phase_ts = ts;
     }
 
     void handle_trap_exit(sc_core::sc_time ts) {
-        if (!boot_done) return;
-        if (host_trap_depth == 0U || --host_trap_depth > 0U) return;
-        const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
-        if (now_cyc >= isr_enter_mcycle) total_isr_mcycle += (now_cyc - isr_enter_mcycle);
+        if (!boot_done || trap_stack.empty()) return;
+        TrapFrame f = trap_stack.back();
+        trap_stack.pop_back();
+        if (f.in_hw_isr) {
+            const uint64_t now_cyc = cpu._compute_and_get_current_cycles();
+            if (now_cyc >= f.isr_start_cyc) total_isr_mcycle += (now_cyc - f.isr_start_cyc);
+        }
         if (is_active) flush_phase(ts);
-        if (isr_woke_from_idle) {
-            isr_woke_from_idle = false;
-            handle_active_flag(0U, ts);
+        if (trap_stack.empty() && f.woke_from_idle && !fw_active_requested) {
+            set_active_internal(false, ts);
         } else if (is_active) {
-            phase = saved_phase;
+            phase = (f.saved_phase != Phase::IDLE) ? f.saved_phase : Phase::SCHED;
             phase_ts = ts;
         }
     }
