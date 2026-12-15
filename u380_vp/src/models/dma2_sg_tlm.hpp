@@ -49,6 +49,8 @@ public:
 
     SC_HAS_PROCESS(Dma2SgTlm);
 
+    const std::vector<double>& job_done_ns() const { return job_done_ns_; }
+
     explicit Dma2SgTlm(sc_core::sc_module_name name, double burst_chunk_bytes = 256.0)
         : sc_core::sc_module(name),
           cfg_sock("cfg_sock"),
@@ -245,6 +247,7 @@ private:
 
             in_flight_ = false;
             ++regs_.completed_cnt;
+            job_done_ns_.push_back(t_end_ns);
             regs_.queue_depth = uint32_t(job_queue_.size());
             if (axi_err) {
                 regs_.status |= STAT_AXI_ERR;
@@ -267,6 +270,7 @@ private:
     bool                in_flight_ = false;
     std::deque<Dma2Job> job_queue_;
     sc_core::sc_event   start_ev_;
+    std::vector<double> job_done_ns_;
 };
 
 }  // namespace u380

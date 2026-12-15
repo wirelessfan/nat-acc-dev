@@ -12,6 +12,7 @@ struct UlReplay;
 struct BidiReplay;
 class CellularDtdTlm;
 class CmdRspDma1Tlm;
+class Dma2SgTlm;
 
 struct N22Boot {
     std::string elf;
@@ -58,4 +59,14 @@ int run_n22_elf_cmdq_verify(const N22Boot& boot, const std::string& trace,
                             AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
                             sc_core::sc_signal<bool>& sig_irq1_dma1,
                             const CmdRspDma1Tlm* cmdq_dma1);
+
+int run_n22_elf_pipe_verify(const N22Boot& boot, const std::string& trace,
+                            const std::string& scenario, const std::string& out_json_path,
+                            double mhz, double sim_us,
+                            AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                            HyperRamTlm& hyperram,
+                            sc_core::sc_signal<bool>& sig_irq1_dma1,
+                            sc_core::sc_signal<bool>& sig_irq2_dma2,
+                            const CmdRspDma1Tlm* cmdq_dma1,
+                            const Dma2SgTlm* dma2_sg);
 }

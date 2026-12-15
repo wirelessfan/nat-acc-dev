@@ -290,7 +290,44 @@ static inline int dma2_fence_tag(uint32_t tag) {
     return dma2_consume_tag_err(tag);
 }
 
-/* V0.9.5.3 Patch 1 (P0-1): defer fw_dl_frames_consumed until DMA2 completes reading dl_ddr */
+/* V0.9.5.3 Patch 1 (P0-1): defer fw_dl_frames_consumed until DMA2 completes reading dl_ddr.
+ * V0.9.8 Step 3: when a DL batch suspends on SDIO credit/TX-slot WAIT, newer independent
+ * batches (e.g., USB RNDIS) may complete out-of-order; defer their consumed count until
+ * the oldest suspended DL batch completes so host slot reclamation stays strictly in-order. */
+#define DL_WAIT_Q_MAX  4U
+#define DL_WAIT_Q_MASK (DL_WAIT_Q_MAX - 1U)
+
+typedef struct {
+    uint32_t first_slot;
+    uint32_t frame_count;
+    uint32_t first_frame_id;
+    uint32_t now_tick;
+    uint32_t batch_id;
+    uint32_t wait_reason; /* 1=SDIO_CREDIT, 2=TX_SLOT */
+} dl_wait_ctx_t;
+
+static dl_wait_ctx_t g_dl_wait_q[DL_WAIT_Q_MAX];
+static uint32_t      g_dl_wait_head         = 0U;
+static uint32_t      g_dl_wait_tail         = 0U;
+static uint32_t      g_dl_defer_consume     = 0U;
+static uint32_t      g_dl_deferred_consumed = 0U;
+static uint32_t      g_dl_ring_rd           = 0U;
+
+static inline void dl_account_consumed(n22_sdio_ctrl_t *ctrl, uint32_t cnt) {
+    if (g_dl_defer_consume) {
+        g_dl_deferred_consumed += cnt;
+    } else {
+        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + cnt;
+    }
+}
+
+static inline void dl_flush_deferred_consumed(n22_sdio_ctrl_t *ctrl) {
+    if (g_dl_wait_head == g_dl_wait_tail && g_dl_deferred_consumed != 0U) {
+        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + g_dl_deferred_consumed;
+        g_dl_deferred_consumed = 0U;
+    }
+}
+
 typedef struct {
     uint32_t seq;
     uint32_t cnt;
@@ -301,7 +338,7 @@ static inline void dl_drain_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
     uint32_t done = dma2->completed_cnt;
     while (*head != *tail && q[*head & 31U].seq <= done) {
-        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + q[*head & 31U].cnt;
+        dl_account_consumed(ctrl, q[*head & 31U].cnt);
         (*head)++;
     }
 }
@@ -313,7 +350,7 @@ static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     dl_drain_consumed(ctrl, q, head, tail);
     sdi1_dma2_ext_regs_t *dma2 = (sdi1_dma2_ext_regs_t *)DMA2_SG_MMIO_BASE;
     if (*head == *tail && dma2->completed_cnt >= seq) {
-        ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + cnt;
+        dl_account_consumed(ctrl, cnt);
         return;
     }
     if (*head != *tail) {
@@ -379,7 +416,7 @@ void n22_irq_handler(uint32_t mcause) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
             posted = 1U;
         }
-        if (!inv_pending && ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        if (!inv_pending && g_dl_ring_rd != ctrl->dl_batch_prod) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
             posted = 1U;
         }
@@ -815,6 +852,26 @@ static inline uint32_t sdio_usable_credits(n22_sdio_ctrl_t *ctrl, const tx_pool_
     return (free_c > res_c) ? (free_c - res_c) : 0U;
 }
 
+static inline int tx_slot_has_free(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {
+    tx_slot_drain_releases(ctrl, pool);
+    return (pool->busy_mask & ((1U << SDI1_AGG_OWNER_COUNT) - 1U)) != ((1U << SDI1_AGG_OWNER_COUNT) - 1U);
+}
+
+static inline int dl_wait_head_ready(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {
+    if (g_dl_wait_head == g_dl_wait_tail) return 0;
+    const dl_wait_ctx_t *w = &g_dl_wait_q[g_dl_wait_head & DL_WAIT_Q_MASK];
+    if (w->wait_reason == 1U) return sdio_usable_credits(ctrl, pool) > 0U;
+    if (w->wait_reason == 2U) return tx_slot_has_free(ctrl, pool);
+    return 1;
+}
+
+static inline int dl_has_runnable_work(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {
+    if (dl_wait_head_ready(ctrl, pool)) return 1;
+    if (g_dl_ring_rd != ctrl->dl_batch_prod &&
+        (uint32_t)(g_dl_wait_tail - g_dl_wait_head) < DL_WAIT_Q_MAX) return 1;
+    return 0;
+}
+
 /* ==================== Per-Port DL TX Aggregate Builders ==================== */
 typedef struct {
     uint32_t has_slot;
@@ -1002,14 +1059,37 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                              sdi1_static_cache_t *sc, tx_pool_state_t *pool,
                              ul_parser_state_t *ul_st,
                              uint32_t *dtd_slot_cursor, uint32_t *dtd_submitted) {
-    if (ctrl->dl_batch_cons == ctrl->dl_batch_prod) return;
+    int from_wait_q = 0;
+    uint32_t first_slot, count, first_fid, now_tick, batch_id;
 
-    uint32_t bidx = ctrl->dl_batch_cons & SDI1_DL_BATCH_RING_MASK;
-    uint32_t first_slot = ctrl->dl_batch_ring[bidx].first_slot;
-    uint32_t count      = ctrl->dl_batch_ring[bidx].frame_count;
-    uint32_t first_fid  = ctrl->dl_batch_ring[bidx].first_frame_id;
-    uint32_t now_tick   = ctrl->dl_batch_ring[bidx].now_tick;
-    uint32_t batch_id   = ctrl->dl_batch_ring[bidx].batch_id;
+    if (dl_wait_head_ready(ctrl, pool)) {
+        const dl_wait_ctx_t *wp = &g_dl_wait_q[g_dl_wait_head & DL_WAIT_Q_MASK];
+        first_slot = wp->first_slot;
+        count      = wp->frame_count;
+        first_fid  = wp->first_frame_id;
+        now_tick   = wp->now_tick;
+        batch_id   = wp->batch_id;
+        uint32_t wreason = wp->wait_reason;
+        g_dl_wait_head++;
+        from_wait_q = 1;
+        g_dl_defer_consume = 0U;
+        if (wreason == 1U) {
+            set_phase(SDI1_PHASE_CREDIT_DONE);
+        }
+    } else if (g_dl_ring_rd != ctrl->dl_batch_prod &&
+               (uint32_t)(g_dl_wait_tail - g_dl_wait_head) < DL_WAIT_Q_MAX) {
+        uint32_t bidx = g_dl_ring_rd & SDI1_DL_BATCH_RING_MASK;
+        g_dl_ring_rd++;
+        first_slot = ctrl->dl_batch_ring[bidx].first_slot;
+        count      = ctrl->dl_batch_ring[bidx].frame_count;
+        first_fid  = ctrl->dl_batch_ring[bidx].first_frame_id;
+        now_tick   = ctrl->dl_batch_ring[bidx].now_tick;
+        batch_id   = ctrl->dl_batch_ring[bidx].batch_id;
+        from_wait_q = 0;
+        g_dl_defer_consume = (g_dl_wait_head != g_dl_wait_tail) ? 1U : 0U;
+    } else {
+        return;
+    }
 
     const uint32_t dmode = ctrl->dma2_mode;
     uint8_t *rx_scratch = (uint8_t *)(uintptr_t)SDI1_DLM_RX_SCRATCH_ADDR;
@@ -1090,7 +1170,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
         if (dmode == SDI1_DMA2_MODE_SYNC) {
             if (dma2_xfer(dl_ddr, tx_scratch_addr + 58U, hdr_fetch, DMA2_TAG_PF_BASE) != 0) {
                 ctrl->fw_dma_err_count++;
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
                 set_phase(SDI1_PHASE_SCHED);
                 post_comp(ctrl, fid, 0xFFFFFFFFU, 0U, 1U, SDI1_ACT_DMA_ERR, 0U, 0U, 0U, 0xFFFFFFFFU, 0U);
                 goto dl_frame_done;
@@ -1305,7 +1385,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                0xFFFFFFFFU, slot, ctrl->dl_slot_gen[slot]);
             }
             if (dmode == SDI1_DMA2_MODE_SYNC) {
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 dl_push_consumed(ctrl, dl_cons_q, &dl_cons_head, &dl_cons_tail, cur_pf_done_seq, 1U);
             } else {
@@ -1346,9 +1426,11 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 set_phase(SDI1_PHASE_ENCAP);
             }
 
-            /* Wait until at least 1 usable TX credit is free before starting/appending */
+            /* Wait until at least 1 usable TX credit is free before starting/appending,
+             * and never let a newer SDIO batch overtake an older suspended SDIO batch! */
             usable_c = sdio_usable_credits(ctrl, pool);
-            if (usable_c <= sdio_b.fwd_cnt) {
+            uint32_t sdio_behind_wait = (!from_wait_q && g_dl_wait_head != g_dl_wait_tail) ? 1U : 0U;
+            if (sdio_behind_wait || usable_c <= sdio_b.fwd_cnt) {
                 if (dmode == SDI1_DMA2_MODE_HW_SG && sg_cnt > 0U) {
                     sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], sg_cnt, DMA2_TAG_SDIO_TX);
                     dl_push_consumed(ctrl, dl_cons_q, &dl_cons_head, &dl_cons_tail, sg_bank_seq[sg_bank], hw_sg_pending_cons);
@@ -1359,10 +1441,40 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     finalize_sdio_tx(ctrl, &sdio_b, batch_id, pool);
                     ctrl->fw_sdio_tx_splits++;
                 }
-                ctrl->fw_sdio_credit_stalls++;
+                if (usable_c <= sdio_b.fwd_cnt) ctrl->fw_sdio_credit_stalls++;
                 if (dmode != SDI1_DMA2_MODE_SYNC) {
                     dma2_wait_all();
                     dl_drain_consumed(ctrl, dl_cons_q, &dl_cons_head, &dl_cons_tail);
+                }
+                /* V0.9.8 Step 3: True non-blocking WAIT return on SDIO credit exhaustion.
+                 * Flush already-built frames (0..i-1), save remaining frames (i..count-1)
+                 * into fixed g_dl_wait_q, and return to scheduler so USB/PureL3/UL proceed! */
+                if ((uint32_t)(g_dl_wait_tail - g_dl_wait_head) < DL_WAIT_Q_MAX) {
+                    if (usb_b.has_slot) finalize_usb_tx(ctrl, &usb_b, batch_id, pool);
+                    if (l3_b.has_slot)  finalize_pure_l3_tx(ctrl, &l3_b, batch_id, pool);
+                    if (dmode != SDI1_DMA2_MODE_SYNC) {
+                        dma2_wait_all();
+                        dl_drain_all_consumed(ctrl, dl_cons_q, &dl_cons_head, &dl_cons_tail);
+                    }
+                    dl_wait_ctx_t *dst_w;
+                    if (from_wait_q) {
+                        /* Re-insert at head to preserve strict FIFO order of SDIO frames */
+                        g_dl_wait_head--;
+                        dst_w = &g_dl_wait_q[g_dl_wait_head & DL_WAIT_Q_MASK];
+                    } else {
+                        dst_w = &g_dl_wait_q[g_dl_wait_tail & DL_WAIT_Q_MASK];
+                        g_dl_wait_tail++;
+                    }
+                    dst_w->first_slot     = (first_slot + i) & SDI1_DL_SLOT_MASK;
+                    dst_w->frame_count    = count - i;
+                    dst_w->first_frame_id = first_fid + i;
+                    dst_w->now_tick       = now_tick;
+                    dst_w->batch_id       = batch_id;
+                    dst_w->wait_reason    = 1U;
+                    g_dl_defer_consume = 0U;
+                    g_n22_sched.fsm_yields++;
+                    set_phase(SDI1_PHASE_CREDIT_WAIT);
+                    return;
                 }
                 set_phase(SDI1_PHASE_CREDIT_WAIT);
                 while (sdio_usable_credits(ctrl, pool) == 0U && !ctrl->shutdown) {
@@ -1420,7 +1532,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 if (derr == 0 && p4 > 0U) {
                     derr = dma2_xfer(SDI1_DLM_ZERO_PAD_ADDR, cur_ddr + raw_len, p4, DMA2_TAG_SDIO_TX);
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 uint32_t sq = dma2_submit_async(tx_scratch_addr + 22U, cur_ddr, seg1_len, DMA2_TAG_SDIO_TX);
                 slot_busy_seq[tslot_idx] = sq;
@@ -1523,7 +1635,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     derr = dma2_xfer(dl_ddr + hdr_fetch, cur_hdr_ddr + seg1_len, l3_len - hdr_fetch, DMA2_TAG_USB_TX);
                     segs_add += 1U;
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
                 if (derr != 0) {
                     ctrl->fw_dma_err_count++;
                     set_phase(SDI1_PHASE_SCHED);
@@ -1630,7 +1742,7 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 if (derr == 0 && l3_len > hdr_fetch) {
                     derr = dma2_xfer(dl_ddr + hdr_fetch, cur_ddr + hdr_fetch, l3_len - hdr_fetch, DMA2_TAG_L3_TX);
                 }
-                ctrl->fw_dl_frames_consumed = ctrl->fw_dl_frames_consumed + 1U;
+                dl_account_consumed(ctrl, 1U);
             } else if (dmode == SDI1_DMA2_MODE_ASYNC) {
                 uint32_t sq = dma2_submit_async(tx_scratch_addr + 58U, cur_ddr, hdr_fetch, DMA2_TAG_L3_TX);
                 slot_busy_seq[tslot_idx] = sq;
@@ -1712,6 +1824,8 @@ dl_frame_done:
     }
 
     ctrl->dl_batch_cons = ctrl->dl_batch_cons + 1U;
+    g_dl_defer_consume = 0U;
+    dl_flush_deferred_consumed(ctrl);
 }
 
 /* ==================== UL Aggregate Unwrap + SNAT + DTD ==================== */
@@ -2286,7 +2400,7 @@ static void sdi1_task_high_reap(uint32_t events, void *arg) {
         sdi1_mark_active(ctx);
         drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
     }
-    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+    if (dl_has_runnable_work(ctrl, ctx->tx_pool)) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
     }
     uint32_t has_ul = (ctx->ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
@@ -2301,7 +2415,7 @@ static void sdi1_task_high_dl(uint32_t events, void *arg) {
     sdi1_sched_ctx_t *ctx = (sdi1_sched_ctx_t *)arg;
     n22_sdio_ctrl_t *ctrl = ctx->ctrl;
 
-    if (ctrl->dl_batch_cons == ctrl->dl_batch_prod) return;
+    if (!dl_has_runnable_work(ctrl, ctx->tx_pool)) return;
     sdi1_mark_active(ctx);
 
     uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
@@ -2321,7 +2435,7 @@ static void sdi1_task_high_dl(uint32_t events, void *arg) {
     }
     if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
-    } else if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+    } else if (dl_has_runnable_work(ctrl, ctx->tx_pool)) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
     }
 }
@@ -2436,7 +2550,7 @@ static int sdi1_allow_sleep(void *arg) {
     if (ctrl->shutdown) return 0;
     if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) return 0;
     if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) return 0;
-    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) return 0;
+    if (dl_has_runnable_work(ctrl, ctx->tx_pool)) return 0;
     uint32_t has_ul = (ctx->ul_st->active || (ctrl->ul_agg_cons != ctrl->ul_agg_prod));
     uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
     if (has_ul && dtd_can_push) return 0;
@@ -2515,7 +2629,7 @@ int main(void) {
             n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
             posted = 1U;
         }
-        if (!inv_pending && ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        if (!inv_pending && dl_has_runnable_work(ctrl, &tx_pool)) {
             n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
             posted = 1U;
         }

@@ -46,6 +46,8 @@ int sc_main(int argc, char* argv[]) {
     std::string sdio_out_path;
     std::string sched_verify_out_path;
     std::string cmdq_verify_out_path;
+    std::string pipe_verify_out_path;
+    std::string pipe_scenario = "q1";
     uint32_t    cmdq_max_inflight  = U380_CMDQ_DEFAULT_MAX_INFLIGHT;
     double      cmdq_copy_delay_us = 0.0;
     uint32_t    cmdq_seed_idx      = 0U;
@@ -85,6 +87,8 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--sdio-out" && i + 1 < argc) sdio_out_path = argv[++i];
         else if (arg == "--sched-verify-out" && i + 1 < argc) sched_verify_out_path = argv[++i];
         else if (arg == "--cmdq-verify-out" && i + 1 < argc) cmdq_verify_out_path = argv[++i];
+        else if (arg == "--pipe-verify-out" && i + 1 < argc) pipe_verify_out_path = argv[++i];
+        else if (arg == "--pipe-scenario" && i + 1 < argc) pipe_scenario = argv[++i];
         else if (arg == "--cmdq-max-inflight" && i + 1 < argc) cmdq_max_inflight = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
         else if (arg == "--cmdq-copy-delay-us" && i + 1 < argc) cmdq_copy_delay_us = std::stod(argv[++i]);
         else if (arg == "--cmdq-seed-idx" && i + 1 < argc) cmdq_seed_idx = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
@@ -225,6 +229,11 @@ int sc_main(int argc, char* argv[]) {
                 return run_n22_elf_cmdq_verify(boot, trace_out, cmdq_verify_out_path,
                                                n22_mhz, sim_us, xbar, n22_dlm, onchip_sram,
                                                sig_irq1_dma1, dma1_cmdq.get());
+            }
+            if (!pipe_verify_out_path.empty()) {
+                return run_n22_elf_pipe_verify(boot, trace_out, pipe_scenario, pipe_verify_out_path,
+                                               n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram,
+                                               sig_irq1_dma1, sig_irq2_dma2, dma1_cmdq.get(), &dma2);
             }
             if (!sched_verify_out_path.empty()) {
                 return run_n22_elf_sched_verify(boot, trace_out, sched_verify_out_path,
