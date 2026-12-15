@@ -374,12 +374,12 @@ void n22_irq_handler(uint32_t mcause) {
         ctrl->fw_ext_irq_count++;
         REG32(TRACE_IRQACK_ADDR) = 1U;
         uint32_t posted = 0U;
-        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod ||
-            ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+        uint32_t inv_pending = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
+        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod || inv_pending) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
             posted = 1U;
         }
-        if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        if (!inv_pending && ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
             n22_sched_post_from_isr(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
             posted = 1U;
         }
@@ -496,7 +496,7 @@ static void static_cache_refresh(sdi1_static_cache_t *sc, uint32_t count, uint32
 }
 
 /* V0.9.6: Core0 -> Core2 live control-plane invalidation handler */
-static inline void drain_ctrl_inv_ring(
+static __attribute__((noinline)) void drain_ctrl_inv_ring(
     n22_sdio_ctrl_t *ctrl,
     nat_sw_elephant_cache_t *cache,
     sdi1_static_cache_t *sc
@@ -1203,6 +1203,9 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     uint16_t src_port = rd_be16(l3 + ihl);
                     uint16_t dst_port = rd_be16(l3 + ihl + 2U);
 
+                    if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
+                        drain_ctrl_inv_ring(ctrl, cache, sc);
+                    }
                     int static_hit = 0;
                     if (sc->count > 0U) {
                         uint8_t b = (uint8_t)((dst_port ^ (dst_port >> 8)) & 0xFFU);
@@ -1363,6 +1366,9 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                 }
                 set_phase(SDI1_PHASE_CREDIT_WAIT);
                 while (sdio_usable_credits(ctrl, pool) == 0U && !ctrl->shutdown) {
+                    if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
+                        drain_ctrl_inv_ring(ctrl, cache, sc);
+                    }
                     if (drain_ul_step_if_ready(ctrl, ul_st, cache, dtd_slot_cursor, dtd_submitted)) {
                         continue;
                     }
@@ -2301,18 +2307,21 @@ static void sdi1_task_high_dl(uint32_t events, void *arg) {
     uint32_t dtd_can_push = ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) < ctrl->dtd_depth);
     if (ctx->ul_st->active && !dtd_can_push) ctrl->fw_dl_preemptions++;
 
+    if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
+        drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
+    }
+
     /* Bounded RTC slice: process 1 DL batch, then yield back to scheduler */
     process_dl_batch(ctrl, ctx->sw_cache, ctx->sc, ctx->tx_pool,
                      ctx->ul_st, ctx->dtd_slot_cursor, ctx->dtd_submitted);
 
-    /* Inline fast slot release; post HIGH_REAP only when cache invalidations are pending */
+    /* Inline fast slot release; gate HIGH_DL behind HIGH_REAP when invalidations are pending */
     if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod) {
         tx_slot_drain_releases(ctrl, ctx->tx_pool);
     }
     if (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
-    }
-    if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+    } else if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
         n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
     }
 }
@@ -2358,6 +2367,9 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
         /* Protect shared DMA2/SW-cache critical window against task-level preemption
          * (hardware ISRs still preempt immediately; LOW_DIAG stays fully preemptible). */
         n22_sched_lock(&g_n22_sched);
+        if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
+            drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
+        }
         step_ul_aggregate(ctrl, ul_st, ctx->sw_cache, ctx->dtd_slot_cursor, ctx->dtd_submitted);
         n22_sched_unlock(&g_n22_sched);
 
@@ -2498,12 +2510,12 @@ int main(void) {
 
         /* Poll hardware rings for newly arrived work (supports poll, wfi, and irq modes) */
         uint32_t posted = 0U;
-        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod ||
-            ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod) {
+        uint32_t inv_pending = (ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod);
+        if (ctrl->tx_slot_rel_cons != ctrl->tx_slot_rel_prod || inv_pending) {
             n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_REAP, 1U);
             posted = 1U;
         }
-        if (ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
+        if (!inv_pending && ctrl->dl_batch_cons != ctrl->dl_batch_prod) {
             n22_sched_post(&g_n22_sched, SDIO_TID_HIGH_DL, 1U);
             posted = 1U;
         }

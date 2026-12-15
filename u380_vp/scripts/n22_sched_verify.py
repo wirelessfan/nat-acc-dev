@@ -1,5 +1,6 @@
 """V0.9.7 VP++ N22 3-Level RTC Scheduler, 1-Level ISR Preemption & T1-T3 Integration Verification (Suite 19)."""
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import subprocess
@@ -12,10 +13,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_vp import build, n22_toolchain  # noqa: E402
 from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
 from n22_sdio_replay import (  # noqa: E402
+    DP_PORT_PURE_L3,
     DP_PORT_USB_RNDIS,
     DP_PORT_WIFI_SDIO,
+    WAN_IP_STR,
+    encode_wan_port,
     generate_traffic_scenario,
     run_vp_sdio,
+    tcp_packet,
 )
 
 
@@ -209,6 +214,7 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
                 su_max(su, "dl_punt_frame"),
                 su_max(su, "tx_builder_init"),
                 su_max(su, "dl_push_consumed"),
+                su_max(su, "drain_ctrl_inv_ring") + su_max(su, "static_cache_refresh"),
             )
         )
         isr_su = trap_frame + su_max(su, "n22_irq_handler")
@@ -299,12 +305,19 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
             agg_window_us=50.0, n_flows=16, duration_ms=4.0, sdio_chip_profile=1,
         )
         sc_cr["sdio_init_credits"] = 4
-        sc_cr["sdio_cfm_delay_us"] = 400.0
+        sc_cr["sdio_cfm_us"] = 400.0
+        assert sc_cr["sdio_cfm_us"] == 400.0
         res_cr = run_vp_sdio(
             vp_bin, elf, sc_cr, work, f"19b_tailwfi_{opt}",
             irq_mode="irq", sim_us=40000.0, tick_us=1000.0, bg_cycles=0,
         )
         assert res_cr["lifecycle_ok"] and res_cr["ul_count_ok"] and res_cr["dl_count_ok"]
+        assert res_cr["fw_sdio_credit_wait_us"] > 5000.0, (
+            f"19B TAIL-WFI (-{opt}) 400us cfm delay did not engage: wait={res_cr['fw_sdio_credit_wait_us']:.1f}us"
+        )
+        assert res_cr["fw_counters"]["fw_sdio_credit_stalls"] >= 30, (
+            f"19B TAIL-WFI (-{opt}) expected heavy credit stalls under 400us cfm: {res_cr['fw_counters']['fw_sdio_credit_stalls']}"
+        )
         pcc = res_cr["phase_cycles_per_frame"]
         phase_err_cr = abs((pcc["unwrap"] + pcc["nat"] + pcc["encap"] + pcc["dma"] + pcc["sched"] + pcc["isr"]) - pcc["total"])
         assert phase_err_cr < 0.05, (
@@ -313,11 +326,84 @@ def run_19b_opt(vp_bin: Path, opt: str) -> None:
         assert res_cr["cpu_headroom_pct"] > 20.0, (
             f"19B TAIL-WFI (-{opt}) WFI sleep leaked into CPU busy: headroom={res_cr['cpu_headroom_pct']:.1f}%"
         )
+
+        # Control-plane invalidation vs concurrent DL arrival ordering guard (3 ports x 4 deltas + sibling cache-hit)
+        inv_cases = 0
+        for port in (DP_PORT_PURE_L3, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO):
+            for delta in (0.0, 0.1, 0.5, 1.0):
+                sc_inv = generate_traffic_scenario("T2", [port], 50.0, n_flows=1, duration_ms=1.0)
+                fl = sc_inv["flows"][0]
+                pkt = tcp_packet(
+                    str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
+                    WAN_IP_STR, encode_wan_port(fl["idx"], 0), bytes([0x77]) * 100,
+                )
+                sc_inv.update(
+                    ul_aggregates=[], static_rules=[],
+                    dl_batches=[
+                        dict(batch_id=i, arrival_us=t, first_frame_id=100 + i, now_tick=1, l3_hex=[pkt.hex()])
+                        for i, t in enumerate((10.0, 100.0, 200.0 + delta))
+                    ],
+                    ctrl_events=[dict(time_us=200.0, type="flow_evict", idx=fl["idx"])],
+                )
+                res_inv = run_vp_sdio(
+                    vp_bin, elf, sc_inv, work, f"19b_inv_{opt}_p{port}_{delta}",
+                    irq_mode="irq", sim_us=10000.0,
+                )
+                acts = {x["frame_id"]: x["action_code"] for x in res_inv["frame_completions"]}
+                assert (
+                    res_inv["lifecycle_ok"]
+                    and acts.get(100) == 6
+                    and acts.get(101) == 7
+                    and acts.get(102) == 15
+                    and res_inv["dl_fwd_frames"] == 2
+                    and res_inv["fw_counters"]["fw_ctrl_inv_processed"] == 1
+                ), (
+                    f"19B INV-ORDER (-{opt} port={port} delta={delta}us) fail: "
+                    f"acts={acts} fwd={res_inv['dl_fwd_frames']} inv={res_inv['fw_counters']['fw_ctrl_inv_processed']}"
+                )
+                inv_cases += 1
+
+        # Sibling flow unaffected by targeted flow_evict must retain SW-cache hit (7)
+        sc_sib = generate_traffic_scenario("T2", [DP_PORT_WIFI_SDIO], 50.0, n_flows=2, duration_ms=1.0)
+        fl0, fl1 = sc_sib["flows"][0], sc_sib["flows"][1]
+        pkt0 = tcp_packet(
+            str(ipaddress.IPv4Address(fl0["remote_ip"])), fl0["remote_port"],
+            WAN_IP_STR, encode_wan_port(fl0["idx"], 0), bytes([0x77]) * 100,
+        )
+        pkt1 = tcp_packet(
+            str(ipaddress.IPv4Address(fl1["remote_ip"])), fl1["remote_port"],
+            WAN_IP_STR, encode_wan_port(fl1["idx"], 0), bytes([0x88]) * 100,
+        )
+        sc_sib.update(
+            ul_aggregates=[], static_rules=[],
+            dl_batches=[
+                dict(batch_id=0, arrival_us=10.0, first_frame_id=200, now_tick=1, l3_hex=[pkt0.hex(), pkt1.hex()]),
+                dict(batch_id=1, arrival_us=100.0, first_frame_id=202, now_tick=1, l3_hex=[pkt0.hex(), pkt1.hex()]),
+                dict(batch_id=2, arrival_us=200.1, first_frame_id=204, now_tick=1, l3_hex=[pkt0.hex(), pkt1.hex()]),
+            ],
+            ctrl_events=[dict(time_us=200.0, type="flow_evict", idx=fl0["idx"])],
+        )
+        res_sib = run_vp_sdio(
+            vp_bin, elf, sc_sib, work, f"19b_inv_sib_{opt}",
+            irq_mode="irq", sim_us=10000.0,
+        )
+        sacts = {x["frame_id"]: x["action_code"] for x in res_sib["frame_completions"]}
+        assert (
+            res_sib["lifecycle_ok"]
+            and sacts.get(200) == 6 and sacts.get(201) == 6
+            and sacts.get(202) == 7 and sacts.get(203) == 7
+            and sacts.get(204) == 15 and sacts.get(205) == 7
+            and res_sib["dl_fwd_frames"] == 5
+            and res_sib["fw_counters"]["fw_ctrl_inv_processed"] == 1
+        ), f"19B INV-SIBLING (-{opt}) fail: acts={sacts} fwd={res_sib['dl_fwd_frames']}"
+
         print(
             f"[19B PASS -{opt} GUARDS] MIX phase_err={phase_err_mix:.4f} | "
-            f"TAIL-WFI credit_wait={res_cr['fw_sdio_credit_wait_us']:.1f}us "
+            f"TAIL-WFI cfm={sc_cr['sdio_cfm_us']:.0f}us stalls={res_cr['fw_counters']['fw_sdio_credit_stalls']} "
+            f"credit_wait={res_cr['fw_sdio_credit_wait_us']:.1f}us "
             f"cpu_busy={res_cr['cpu_busy_us']:.1f}us headroom={res_cr['cpu_headroom_pct']:.1f}% "
-            f"phase_err={phase_err_cr:.4f} | act_su={act_su}B bound={static_stack_bound}B"
+            f"phase_err={phase_err_cr:.4f} | INV-ORDER={inv_cases}/{inv_cases}+sibling | "
+            f"act_su={act_su}B bound={static_stack_bound}B"
         )
 
 
