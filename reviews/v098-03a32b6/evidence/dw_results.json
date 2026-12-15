@@ -1,0 +1,38 @@
+[
+  {
+    "command": "dw_contract.exe lli",
+    "exit_code": 0,
+    "stdout": "lli macro=8192 expected=8192 reaped=1 status=3 in_flight=0 ok=1\n",
+    "stderr": ""
+  },
+  {
+    "command": "dw_contract.exe reset",
+    "exit_code": 0,
+    "stdout": "reset rc=-4 expected=-4 reset=1 chen=1 cfg=0 in_flight=1 ok=1\n",
+    "stderr": ""
+  },
+  {
+    "command": "dw_native_invalid.exe reset",
+    "exit_code": 0,
+    "stdout": "mode=reset chen_at_return=1 changed_before=0 changed_after=0 intstatus=0 ok=1\n\nInfo: /OSCI/SystemC: Simulation stopped by user.\n",
+    "stderr": "\n        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39\n        Copyright (c) 1996-2025 by all Contributors,\n        ALL RIGHTS RESERVED\n"
+  },
+  {
+    "command": "dw_native_invalid.exe disable",
+    "exit_code": 0,
+    "stdout": "mode=disable chen_at_return=1 changed_before=0 changed_after=0 intstatus=0 ok=1\n\nInfo: /OSCI/SystemC: Simulation stopped by user.\n",
+    "stderr": "\n        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39\n        Copyright (c) 1996-2025 by all Contributors,\n        ALL RIGHTS RESERVED\n"
+  },
+  {
+    "command": "dw_native_invalid.exe abort",
+    "exit_code": 0,
+    "stdout": "mode=abort chen_at_return=1 changed_before=0 changed_after=0 intstatus=2147483648 ok=1\n\nInfo: /OSCI/SystemC: Simulation stopped by user.\n",
+    "stderr": "\n        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39\n        Copyright (c) 1996-2025 by all Contributors,\n        ALL RIGHTS RESERVED\n"
+  },
+  {
+    "command": "dw_native_invalid.exe invalid",
+    "exit_code": 0,
+    "stdout": "mode=invalid chen_at_return=1 changed_before=0 changed_after=0 intstatus=8192 ok=1\n\nInfo: /OSCI/SystemC: Simulation stopped by user.\n",
+    "stderr": "\n        SystemC 3.0.2-Accellera --- May 25 2026 07:32:39\n        Copyright (c) 1996-2025 by all Contributors,\n        ALL RIGHTS RESERVED\n"
+  }
+]

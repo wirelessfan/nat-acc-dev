@@ -1,16 +1,16 @@
 # V0.9.8 开发任务书：CMD/RSP 流水线与 DW DMA2
 
-阶段复审入口：[f79d92b Windows Batch1–3复审](../../reviews/v098-f79d92b/README.md)。该固定提交存在RSP并发发布P0、checksum满宽seed与WAIT隔离问题，Windows全量在T4门禁失败；先闭环再推进步骤4。发布时远端941da02尚未验收。
+最新阶段状态：**03a32b6已通过Windows + Andes GCC14.2.0 22/22全量、上轮3P1/1P2闭环及新增48项暂存身份矩阵**，已合并至master `ab676927402169bb26434071d5b331bb527b3a6a`。[完整验收与下一阶段入口](../../reviews/v098-03a32b6/README.md)。
 
-最新状态：[392f131 Windows22/22及原四项复现通过](../../reviews/v098-392f131/README.md)，上述旧问题已闭环。扩展验收发现新的暂存DMA事务/租约和DW静止/LLI状态问题，依新报告先修复再合并。
+历史复审：[f79d92b](../../reviews/v098-f79d92b/README.md)、[392f131](../../reviews/v098-392f131/README.md)、[fb5fbfd](../../reviews/v098-fb5fbfd/README.md)。这些固定历史提交的阻塞问题已由03a32b6及前置修复闭环。
 
-最新复验：[fb5fbfd Windows22/22及上轮1P0+3P1原复现全部通过](../../reviews/v098-fb5fbfd/README.md)。扩展检查仍有暂存流驱逐失效、DW原生错误位和RESET超时处理3项P1，修复后再合并；架构文档的新内存布局须标注目标方案与当前验证范围。
+当前验收范围是步骤1–4的组件与SDIO WAIT隔离阶段；SDIO产品固件仍使用同步DMA1与旧DMA2后端。下一阶段先把已验证的包上下文/CMD-RSP流水接入产品固件，再切原生DW，按步骤5做同流量综合验收。32KiB DLM/ROM分段属于另外的待实现目标，不能由本次PASS推定完成。
 
 2026-12-15。执行对象：Gemini 开发、GPT Windows 验收、ASIC 接口协作。本文是已授权方向的分步交付建议；接口语义以 [Spec 09](09_N22_CMD_RSP_DMA_SPEC.md) 为准。候选寄存器和性能预算仍需通过实现/测量确认。
 
 ## 1. 统一基线与启动方式
 
-V0.9.7 已通过 Windows + Andes GCC 14.2.0 验收并合入 master：
+当前起点为上述V0.9.8已验收合并及最新origin/master；以下V0.9.7信息保留为历史对照基线：
 
 - 合并提交：`a54ce3eb887d8710336af5d8a2e1964908ee6ca2`。
 - 被合入的已验收提交：`2124871e07a47deec1ceeeb2b479ddcd92c77d6b`。
@@ -24,12 +24,12 @@ V0.9.7 已通过 Windows + Andes GCC 14.2.0 验收并合入 master：
 git fetch origin
 git switch master
 git pull --ff-only origin master
-git switch -c feat/v098-cmd-rsp-dw-dma
+git switch -c feat/v098-integrated-datapath
 ```
 
-执行前保存自己的工作区；若同名分支已存在，检查基线后继续，不覆盖现有工作。不从feat/v097再派生新分支，不新增Batch子分支；五步依序提交到同一分支。每步提交明确范围、日志和退出码，便于独立复审。GPT验收后按阶段合回master。
+执行前保存自己的工作区；若同名分支已存在，检查基线后继续，不覆盖现有工作。后续产品集成从最新master直接切一个分支，不从历史feat/v097或旧feat/v098分支派生，不新增Batch子分支；产品CMD/RSP接入、DW后端接入、综合验收依序提交。每步提交明确范围、日志和退出码，便于独立复审。GPT验收后按阶段合回master。
 
-本轮为实施安排，尚未创建V0.9.8实现代码或宣称任何新性能目标已达成。
+本任务书的步骤1–4已有上述阶段实现与验收；以下候选性能目标仍需在统一产品固件中量化，尚未由组件验收证明全部达成。
 
 ## 2. 优先交付的行为
 

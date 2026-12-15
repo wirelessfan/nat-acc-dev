@@ -1,0 +1,52 @@
+{
+  "reviewed_commit": "03a32b610f857e6c13e5c19428b0ed3592d5bac4",
+  "merge_commit": "ab676927402169bb26434071d5b331bb527b3a6a",
+  "date": "2026-12-15",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 22,
+    "passed": 22,
+    "exit_code": 0
+  },
+  "independent_results": {
+    "staged_identity.json": {
+      "cases": 48,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "staged_evict.json": {
+      "cases": 6,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "fault_safety.json": {
+      "cases": 112,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "lease_safety.json": {
+      "cases": 6,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "sdio_wait.json": {
+      "cases": 12,
+      "failed": 0,
+      "exit_code": 0
+    },
+    "control_order.json": {
+      "cases": 24,
+      "failed": 0,
+      "exit_code": 0
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "72f85fa21bc7eeb41aa6584ed79be17229c7bf443cdcbb16b1a385bc8f7e37e6",
+    "sdio_Os.elf": "7a476aed0bcd0f9411120c4300560faf291abedffb9e533106a8b7bcac3ee566",
+    "u380_vp.exe": "d121dd6d86be2d734c8a86fc7e130340f685e1ec505ab85a3a6ec3f9ea9e6996"
+  },
+  "merge_code_identity": "PASS: firmware/include/src/scripts/tools/test and architecture doc equal reviewed commit"
+}
