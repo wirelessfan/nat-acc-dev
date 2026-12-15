@@ -56,9 +56,9 @@ extern "C" {
 #define DP_AGG_MAX_PKTS               16U     /* Max frames per RNDIS agg (= 2 x 8-pkt Ch1 sub-batch) */
 #define DP_AGG_TIMEOUT_US             150U    /* Flush timer to bound Ping/interactive latency */
 
-/* V0.6.3 [P0]: Parameterized N-Set x M-Way SoA SW Elephant-Flow Local Cache (capped <= 32 sets) */
+/* V0.9.8: Parameterized N-Set x M-Way SoA SW Elephant-Flow Local Cache (up to 64 sets = 256 slots = 9,984 B <= 10 KiB) */
 #ifndef NAT_SW_ELEPHANT_SETS
-#define NAT_SW_ELEPHANT_SETS          16U     /* Tunable power-of-2 in [1, 32]: 8(32), 16(64), 32(128) */
+#define NAT_SW_ELEPHANT_SETS          64U     /* Tunable power-of-2 in [1, 64]: 8(32), 16(64), 32(128), 64(256=9984B) */
 #endif
 #ifndef NAT_SW_ELEPHANT_WAYS
 #define NAT_SW_ELEPHANT_WAYS          4U      /* Tunable power-of-2 in [1, 8]: default 4-way */
@@ -97,9 +97,9 @@ _Static_assert((NAT_WAN_PORT_BASE + NAT_WAN_PORT_SPAN) <= 65536U,
                "WAN port range must fit within uint16_t [0..65535]");
 _Static_assert((DP_AGG_MAX_PKTS % NAT_CH1_BATCH_MAX) == 0U,
                "DP_AGG_MAX_PKTS must be an integer multiple of NAT_CH1_BATCH_MAX");
-_Static_assert((NAT_SW_ELEPHANT_SETS >= 1U) && (NAT_SW_ELEPHANT_SETS <= 32U) &&
+_Static_assert((NAT_SW_ELEPHANT_SETS >= 1U) && (NAT_SW_ELEPHANT_SETS <= 64U) &&
                ((NAT_SW_ELEPHANT_SETS & (NAT_SW_ELEPHANT_SETS - 1U)) == 0U),
-               "NAT_SW_ELEPHANT_SETS must be a power of 2 in [1, 32] to fit DLM [0x0200..0x1FFF]");
+               "NAT_SW_ELEPHANT_SETS must be a power of 2 in [1, 64] (<= 10 KiB DLM budget)");
 _Static_assert((NAT_SW_ELEPHANT_WAYS >= 1U) && (NAT_SW_ELEPHANT_WAYS <= 8U) &&
                ((NAT_SW_ELEPHANT_WAYS & (NAT_SW_ELEPHANT_WAYS - 1U)) == 0U),
                "NAT_SW_ELEPHANT_WAYS must be a power of 2 in [1, 8]");
@@ -276,6 +276,54 @@ typedef struct __attribute__((aligned(32))) {
 typedef struct __attribute__((aligned(32))) {
     volatile uint32_t set_inv_gen[NAT_SW_ELEPHANT_SETS];
 } nat_sw_cache_inv_ctrl_t;
+
+/* V0.9.8: Lightweight thrash-aware SW Cache admission/bypass guard (16 B, zero DLM overhead).
+ * - Under working sets <= 256 flows (normal hit regime), every miss with a free way or low miss
+ *   rate is admitted normally so 256 flows converge to ~100% cache hit.
+ * - Under severe thrashing (>=75% miss rate over 32 lookups AND target set full), bypasses 7/8
+ *   redundant evict+refill writes and serves packets directly from the fetched DMA1 entry slot. */
+typedef struct {
+    uint32_t win_hits;
+    uint32_t win_misses;
+    uint16_t bypass_active;
+    uint16_t probe_cnt;
+    uint32_t bypass_skips;
+} nat_sw_cache_thrash_t;
+
+static inline void nat_sw_cache_thrash_note(nat_sw_cache_thrash_t *t, int is_hit) {
+    if (__builtin_expect(is_hit, 1)) {
+        /* Hot hit path: single branchless-friendly increment, zero window-check overhead */
+        t->win_hits++;
+        return;
+    }
+    uint32_t m = t->win_misses + 1U;
+    uint32_t h = t->win_hits;
+    if ((m + h) >= 32U) {
+        /* >= 75% miss rate: m >= 3 * h */
+        t->bypass_active = (m >= (h + (h << 1))) ? 1U : 0U;
+        t->win_hits = 0U;
+        t->win_misses = 0U;
+    } else {
+        t->win_misses = m;
+    }
+}
+
+static inline int nat_sw_cache_thrash_allow_insert(
+    nat_sw_cache_thrash_t *t,
+    uint8_t set_valid_mask,
+    int force_admit
+) {
+    const uint8_t full_mask = (uint8_t)((1U << NAT_SW_ELEPHANT_WAYS) - 1U);
+    if (force_admit || !t->bypass_active || (set_valid_mask & full_mask) != full_mask) {
+        return 1;
+    }
+    t->probe_cnt++;
+    if ((t->probe_cnt & 7U) == 0U) {
+        return 1;
+    }
+    t->bypass_skips++;
+    return 0;
+}
 
 /**
  * [V0.6.3 MAJOR-1 MANDATORY CONTRACT]

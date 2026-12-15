@@ -51,6 +51,12 @@ extern "C" {
 #define SDI1_PUNT_SLOT_COUNT       32U
 #define SDI1_PUNT_SLOT_BYTES       2048U
 
+/* V0.9.8: Dedicated bounded SDIO WAIT staging pool in HyperRAM (decouples waiting SDIO frames from DL RX ring) */
+#define SDI1_SDIO_WAIT_POOL_BASE   0x401D0000U /* 64 x 2 KiB = 128 KiB */
+#define SDI1_SDIO_WAIT_SLOT_COUNT  64U
+#define SDI1_SDIO_WAIT_SLOT_MASK   (SDI1_SDIO_WAIT_SLOT_COUNT - 1U)
+#define SDI1_SDIO_WAIT_SLOT_BYTES  2048U
+
 /* UL DTD L3 destination pool (matches V0.9.3/V0.9.5.1) */
 #define SDI1_UL_DTD_POOL_BASE      0x40100000U
 #define SDI1_UL_DTD_SLOT_COUNT     64U
@@ -294,6 +300,8 @@ typedef struct {
     volatile uint32_t fw_tx_aborts;
     volatile uint32_t fw_tx_slot_stalls;
     volatile uint32_t fw_sdio_credit_stalls;
+    volatile uint32_t fw_sdio_wait_depth;
+    volatile uint32_t fw_sdio_wait_copying;
     volatile uint32_t fw_dl_frames_consumed;
     volatile uint32_t fw_dma2_kicks;
     volatile uint32_t fw_dma2_sg_chains;

@@ -41,8 +41,12 @@ constexpr uint32_t SRAM_SW_INV_GEN_OFF   = 0x0000'C400U;  /* up to 128 B Lock-fr
 constexpr uint32_t SRAM_PP_FALLBACK_OFF  = 0x0000'C600U;  /* 512 B Fallback Ping-Pong (G7=0) */
 
 /* Compile-Time Bounds Guards (V0.6.3 P0 Closure) */
-static_assert(N22_SW_CACHE_OFFSET + sizeof(nat_sw_elephant_cache_t) <= N22_USB_PING_OFFSET,
-              "P0 Guard: N22 SW Elephant Cache overflows into N22_USB_PING_OFFSET (0x2000)!");
+static_assert((NAT_SW_ELEPHANT_SETS <= 32U &&
+               (N22_SW_CACHE_OFFSET + sizeof(nat_sw_elephant_cache_t) <= N22_USB_PING_OFFSET)) ||
+              (NAT_SW_ELEPHANT_SETS == 64U &&
+               sizeof(nat_sw_elephant_cache_t) <= 10240U &&
+               (0xA000U + sizeof(nat_sw_elephant_cache_t) + 4096U <= N22_DLM_SIZE)),
+              "P0 Guard: N22 SW Elephant Cache exceeds DLM region budget!");
 static_assert(N22_USB_PING_OFFSET + 16384U <= N22_USB_PONG_OFFSET,
               "P0 Guard: USB Ping overlaps USB Pong!");
 static_assert(N22_USB_PONG_OFFSET + 16384U <= N22_DLM_SIZE,

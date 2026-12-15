@@ -47,6 +47,7 @@ def compile_cal_elf(
     if board_uart_base:
         extra.append(f"-DBOARD_UART_BASE={board_uart_base}")
     if is_board:
+        extra.append("-DNAT_SW_ELEPHANT_SETS=16U")
         extra.append("-Wl,--defsym=board_silicon=1")
     subprocess.run(
         [

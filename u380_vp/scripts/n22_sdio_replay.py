@@ -3184,9 +3184,32 @@ def run_v096_b2_guard(vp_bin: Path, out_dir: Path) -> None:
     got_bus_us = float(r_cal["sdio_total_busy_us"])
     assert abs(got_bus_us - exp_bus_us) < 0.05, f"18C calibration replay deviation: got={got_bus_us}, exp={exp_bus_us}"
 
+    # 18C Staged-SDIO Flow-Eviction Guard (-O2/-Os x SYNC/ASYNC/HW_SG): evicted staged frames must punt (action 15)
+    for opt_lbl, elf_path in (("O2", elf_o2), ("Os", elf_os)):
+        for dmode in (0, 1, 2):
+            sc_ev = generate_traffic_scenario("T2", [2, 1], 50, n_flows=2, duration_ms=1)
+            sc_ev.update(ul_aggregates=[], dl_batches=[], sdio_init_credits=3,
+                         sdio_reserved_credits=2, sdio_cfm_us=1000, dma2_mode=dmode)
+            ev_pkts = []
+            for idx_i, fi in enumerate((0, 0, 0, 0, 1)):
+                fl = sc_ev["flows"][fi]
+                pkt = tcp_packet(
+                    str(ipaddress.IPv4Address(fl["remote_ip"])), fl["remote_port"],
+                    WAN_IP_STR, encode_wan_port(fl["idx"], 0), bytes([80 + idx_i]) * 257,
+                )
+                ev_pkts.append(pkt.hex())
+            sc_ev["dl_batches"] = [dict(batch_id=0, arrival_us=10, first_frame_id=100, now_tick=1, l3_hex=ev_pkts)]
+            sc_ev["ctrl_events"] = [dict(time_us=200, type="flow_evict", idx=sc_ev["flows"][0]["idx"])]
+            r_ev = run_vp_sdio(vp_bin, elf_path, sc_ev, out_dir, f"v096_18c_staged_evict_{opt_lbl}_{dmode}",
+                               irq_mode="irq", tick_us=1000, sim_us=20000)
+            ev_acts = {x["frame_id"]: x["action_code"] for x in r_ev["frame_completions"]}
+            assert r_ev["sim_done"] and r_ev["lifecycle_ok"] and r_ev["dl_count_ok"], (opt_lbl, dmode, r_ev)
+            assert r_ev["fw_counters"]["ctrl_events_applied"] == 1 and r_ev["fw_counters"]["fw_ctrl_inv_processed"] == 1
+            assert r_ev["dl_fwd_frames"] == 2 and all(ev_acts.get(fid) == 15 for fid in (101, 102, 103)), (opt_lbl, dmode, ev_acts, r_ev["dl_fwd_frames"])
+
     print(
         f"[V0.9.6 18C] Real-Board CMD53 Capture Calibrator (VP replay={got_bus_us:.2f}us vs {exp_bus_us:.2f}us), "
-        f"Bad-Capture RC!=0 & Gate G7 ELF Budget (+4 OOB/Stack Neg) PASS: "
+        f"Staged-Evict 6/6, Bad-Capture RC!=0 & Gate G7 ELF Budget (+4 OOB/Stack Neg) PASS: "
         f"-O2 ILM={g7_o2['ilm_span']}B/{g7_o2['ilm_limit']}B ({g7_o2['ilm_util_pct']}%) stack_hdrm={g7_o2['stack_headroom_bytes']}B | "
         f"-Os ILM={g7_os['ilm_span']}B/{g7_os['ilm_limit']}B ({g7_os['ilm_util_pct']}%) stack_hdrm={g7_os['stack_headroom_bytes']}B"
     )

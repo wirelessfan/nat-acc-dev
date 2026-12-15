@@ -11,11 +11,16 @@ class HyperRamTlm;
 struct UlReplay;
 struct BidiReplay;
 class CellularDtdTlm;
+class CmdRspDma1Tlm;
+class Dma2SgTlm;
+class DwAxiDmacTlm;
 
 struct N22Boot {
     std::string elf;
     std::string until_uart;
     bool target = false;
+    bool cmdq_profile = false;
+    bool dw_dma2_profile = false;
     bool trace_insns = false;
     int inject_dma2_err = -1;
     std::string irq_mode = "poll"; /* poll | wfi | irq */
@@ -49,4 +54,29 @@ int run_n22_elf_sched_verify(const N22Boot& boot, const std::string& trace,
                              const std::string& out_json_path,
                              double mhz, double sim_us,
                              AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram);
+
+int run_n22_elf_cmdq_verify(const N22Boot& boot, const std::string& trace,
+                            const std::string& out_json_path,
+                            double mhz, double sim_us,
+                            AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                            sc_core::sc_signal<bool>& sig_irq1_dma1,
+                            const CmdRspDma1Tlm* cmdq_dma1);
+
+int run_n22_elf_pipe_verify(const N22Boot& boot, const std::string& trace,
+                            const std::string& scenario, const std::string& out_json_path,
+                            double mhz, double sim_us,
+                            AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                            HyperRamTlm& hyperram,
+                            sc_core::sc_signal<bool>& sig_irq1_dma1,
+                            sc_core::sc_signal<bool>& sig_irq2_dma2,
+                            const CmdRspDma1Tlm* cmdq_dma1,
+                            const Dma2SgTlm* dma2_sg);
+
+int run_n22_elf_dw_verify(const N22Boot& boot, const std::string& trace,
+                          const std::string& out_json_path,
+                          double mhz, double sim_us,
+                          AxiXbarTlm& bus, SimpleMemTlm& dlm, SimpleMemTlm& sram,
+                          HyperRamTlm& hyperram,
+                          sc_core::sc_signal<bool>& sig_irq2_dma2,
+                          const DwAxiDmacTlm* dw_dma2);
 }

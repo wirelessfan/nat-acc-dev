@@ -16,7 +16,9 @@
 #include "axi_xbar_tlm.hpp"
 #include "hyperram_tlm.hpp"
 #include "nat_dma1_tlm.hpp"
+#include "cmd_rsp_dma1_tlm.hpp"
 #include "dma2_sg_tlm.hpp"
+#include "dw_axi_dmac_tlm.hpp"
 #include "usb_rndis_tlm.hpp"
 #include "sdio_wifi_tlm.hpp"
 #include "cellular_dtd_tlm.hpp"
@@ -44,6 +46,13 @@ int sc_main(int argc, char* argv[]) {
     std::string sdio_replay_path;
     std::string sdio_out_path;
     std::string sched_verify_out_path;
+    std::string cmdq_verify_out_path;
+    std::string pipe_verify_out_path;
+    std::string dw_verify_out_path;
+    std::string pipe_scenario = "q1";
+    uint32_t    cmdq_max_inflight  = U380_CMDQ_DEFAULT_MAX_INFLIGHT;
+    double      cmdq_copy_delay_us = 0.0;
+    uint32_t    cmdq_seed_idx      = 0U;
     std::string program_path;
     N22Boot boot;
     std::string results_path   = "packets.tsv";
@@ -79,6 +88,13 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--sdio-replay" && i + 1 < argc) sdio_replay_path = argv[++i];
         else if (arg == "--sdio-out" && i + 1 < argc) sdio_out_path = argv[++i];
         else if (arg == "--sched-verify-out" && i + 1 < argc) sched_verify_out_path = argv[++i];
+        else if (arg == "--cmdq-verify-out" && i + 1 < argc) cmdq_verify_out_path = argv[++i];
+        else if (arg == "--pipe-verify-out" && i + 1 < argc) pipe_verify_out_path = argv[++i];
+        else if (arg == "--dw-verify-out" && i + 1 < argc) dw_verify_out_path = argv[++i];
+        else if (arg == "--pipe-scenario" && i + 1 < argc) pipe_scenario = argv[++i];
+        else if (arg == "--cmdq-max-inflight" && i + 1 < argc) cmdq_max_inflight = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
+        else if (arg == "--cmdq-copy-delay-us" && i + 1 < argc) cmdq_copy_delay_us = std::stod(argv[++i]);
+        else if (arg == "--cmdq-seed-idx" && i + 1 < argc) cmdq_seed_idx = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
 #ifdef U380_VPPP
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
@@ -89,8 +105,23 @@ int sc_main(int argc, char* argv[]) {
         else if (arg == "--until-uart" && i + 1 < argc) boot.until_uart = argv[++i];
         else if (arg == "--profile" && i + 1 < argc) {
             std::string profile = argv[++i];
-            boot.target = profile == "natacc_target";
-            if (!boot.target && profile != "u380_silicon") return 2;
+            if (profile == "natacc_target") {
+                boot.target = true;
+                boot.cmdq_profile = false;
+            } else if (profile == "natacc_cmdq") {
+                boot.target = true;
+                boot.cmdq_profile = true;
+                boot.dw_dma2_profile = false;
+            } else if (profile == "natacc_cmdq_dw") {
+                boot.target = true;
+                boot.cmdq_profile = true;
+                boot.dw_dma2_profile = true;
+            } else if (profile == "u380_silicon") {
+                boot.target = false;
+                boot.cmdq_profile = false;
+            } else {
+                return 2;
+            }
         }
 #endif
         else if (arg == "--schedule" && i + 1 < argc) timing.schedule = argv[++i];
@@ -149,15 +180,32 @@ int sc_main(int argc, char* argv[]) {
     HyperRamTlm hyperram("hyperram", HYPERRAM_SIZE, ram);
 
     /* 2. Instantiate Peripherals */
-    NatDma1Tlm     dma1("nat_dma1", dma1_outstand);
-    Dma2SgTlm      dma2("dma2_sgdma", ram.legacy_setup_ns ? 256 : HyperRamTiming::window_bytes);
+    std::unique_ptr<NatDma1Tlm>    dma1_legacy;
+    std::unique_ptr<CmdRspDma1Tlm> dma1_cmdq;
+    if (boot.cmdq_profile) {
+        dma1_cmdq = std::make_unique<CmdRspDma1Tlm>(
+            "nat_dma1_cmdq", cmdq_max_inflight, n22_mhz,
+            cmdq_copy_delay_us * 1000.0, cmdq_seed_idx);
+    } else {
+        dma1_legacy = std::make_unique<NatDma1Tlm>("nat_dma1", dma1_outstand);
+    }
+    std::unique_ptr<Dma2SgTlm>    dma2_legacy;
+    std::unique_ptr<DwAxiDmacTlm> dma2_dw;
+    const uint32_t dma2_chunk = static_cast<uint32_t>(ram.legacy_setup_ns ? 256 : HyperRamTiming::window_bytes);
+    if (boot.dw_dma2_profile) {
+        dma2_dw = std::make_unique<DwAxiDmacTlm>("dma2_dw_axi", dma2_chunk, true);
+    } else {
+        dma2_legacy = std::make_unique<Dma2SgTlm>("dma2_sgdma", dma2_chunk);
+    }
     UsbRndisTlm    usb("usb_rndis", usb_rate_mbps, 16384U);
     SdioWifiTlm    sdio("sdio_wifi");
     CellularDtdTlm dtd("cell_dtd");
 
     /* 3. Bind DMA and peripheral initiators -> AXI Crossbar */
-    dma1.axi_sock.bind(xbar.in_sock);
-    dma2.axi_sock.bind(xbar.in_sock);
+    if (dma1_cmdq) dma1_cmdq->axi_sock.bind(xbar.in_sock);
+    else           dma1_legacy->axi_sock.bind(xbar.in_sock);
+    if (dma2_dw) dma2_dw->axi_sock.bind(xbar.in_sock);
+    else         dma2_legacy->axi_sock.bind(xbar.in_sock);
     usb.axi_sock.bind(xbar.in_sock);
     sdio.axi_sock.bind(xbar.in_sock);
     dtd.axi_sock.bind(xbar.in_sock);
@@ -166,8 +214,12 @@ int sc_main(int argc, char* argv[]) {
     xbar.out_sock.bind(n22_dlm.target_sock);     xbar.add_route(dlm_base, dlm_size, 0);
     xbar.out_sock.bind(onchip_sram.target_sock); xbar.add_route(ONCHIP_SRAM_BASE, ONCHIP_SRAM_SIZE, 1);
     xbar.out_sock.bind(hyperram.target_sock);    xbar.add_route(HYPERRAM_BASE, HYPERRAM_SIZE, 2);
-    xbar.out_sock.bind(dma1.cfg_sock);           xbar.add_route(DMA1_NAT_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 3);
-    xbar.out_sock.bind(dma2.cfg_sock);           xbar.add_route(DMA2_SG_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 4);
+    if (dma1_cmdq) xbar.out_sock.bind(dma1_cmdq->cfg_sock);
+    else           xbar.out_sock.bind(dma1_legacy->cfg_sock);
+    xbar.add_route(DMA1_NAT_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 3);
+    if (dma2_dw) xbar.out_sock.bind(dma2_dw->cfg_sock);
+    else         xbar.out_sock.bind(dma2_legacy->cfg_sock);
+    xbar.add_route(DMA2_SG_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 4);
     xbar.out_sock.bind(sdio.cfg_sock);           xbar.add_route(SDIO_WIFI_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 5);
     xbar.out_sock.bind(dtd.cfg_sock);            xbar.add_route(CELL_DTD_MMIO_BASE, MMIO_REG_WINDOW_SIZE, 6);
 
@@ -181,8 +233,10 @@ int sc_main(int argc, char* argv[]) {
 
     usb.irq_rx(sig_irq_usb);
     usb.rx_bank_out(sig_usb_bank);
-    dma1.irq_done(sig_irq1_dma1);
-    dma2.irq_done(sig_irq2_dma2);
+    if (dma1_cmdq) dma1_cmdq->irq_done(sig_irq1_dma1);
+    else           dma1_legacy->irq_done(sig_irq1_dma1);
+    if (dma2_dw) dma2_dw->irq_done(sig_irq2_dma2);
+    else         dma2_legacy->irq_done(sig_irq2_dma2);
     sdio.irq_rx(sig_irq_sdio);
     dtd.irq_dl_rx(sig_irq_dtd);
 
@@ -190,6 +244,21 @@ int sc_main(int argc, char* argv[]) {
     if (!boot.elf.empty()) {
         usb.enabled = false;
         try {
+            if (!cmdq_verify_out_path.empty()) {
+                return run_n22_elf_cmdq_verify(boot, trace_out, cmdq_verify_out_path,
+                                               n22_mhz, sim_us, xbar, n22_dlm, onchip_sram,
+                                               sig_irq1_dma1, dma1_cmdq.get());
+            }
+            if (!dw_verify_out_path.empty()) {
+                return run_n22_elf_dw_verify(boot, trace_out, dw_verify_out_path,
+                                             n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram,
+                                             sig_irq2_dma2, dma2_dw.get());
+            }
+            if (!pipe_verify_out_path.empty()) {
+                return run_n22_elf_pipe_verify(boot, trace_out, pipe_scenario, pipe_verify_out_path,
+                                               n22_mhz, sim_us, xbar, n22_dlm, onchip_sram, hyperram,
+                                               sig_irq1_dma1, sig_irq2_dma2, dma1_cmdq.get(), dma2_legacy.get());
+            }
             if (!sched_verify_out_path.empty()) {
                 return run_n22_elf_sched_verify(boot, trace_out, sched_verify_out_path,
                                                 n22_mhz, sim_us, xbar, n22_dlm, onchip_sram);
