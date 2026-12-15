@@ -354,24 +354,31 @@ static inline int u380_dw_dmac_init(u380_dw_dmac_ctx_t *ctx, uintptr_t mmio_base
     if (!ctx || num_chans == 0U || num_chans > U380_DW_DMAC_DEFAULT_CHANS) {
         return U380_DW_ERR_INVAL;
     }
+    /* Reset controller and wait for self-clearing RESET bit and physical channel quiesce */
+    u380_dw_mmio_w32(mmio_base, U380_DW_REG_RESET, 1U);
+    int reset_quiesced = 0;
+    for (uint32_t spin = 0U; spin < 4096U; ++spin) {
+        if ((u380_dw_mmio_r32(mmio_base, U380_DW_REG_RESET) & 1U) == 0U &&
+            u380_dw_mmio_r32(mmio_base, U380_DW_REG_CHEN_L) == 0U) {
+            reset_quiesced = 1;
+            break;
+        }
+    }
+    if (!reset_quiesced) {
+        return U380_DW_ERR_TIMEOUT;
+    }
+
+    /* Verify DW DMAC ID before modifying driver ledger or enabling controller */
+    if (u380_dw_mmio_r32(mmio_base, U380_DW_REG_ID) != U380_DW_DMAC_ID_VAL) {
+        return U380_DW_ERR_INVAL;
+    }
+
     ctx->mmio_base     = mmio_base;
     ctx->num_chans     = num_chans;
     ctx->reg_map_8_ch  = (num_chans <= 8U) ? 1U : 0U;
     ctx->hw_hs_16_if   = hw_hs_16_if ? 1U : 0U;
     ctx->irq_signal_en = irq_signal_en ? 1U : 0U;
     ctx->osr_cfg       = U380_DW_OSR_CFG_NONE;
-
-    /* Reset controller and wait for self-clearing RESET bit and physical channel quiesce */
-    u380_dw_mmio_w32(mmio_base, U380_DW_REG_RESET, 1U);
-    for (uint32_t spin = 0U; spin < 4096U; ++spin) {
-        if ((u380_dw_mmio_r32(mmio_base, U380_DW_REG_RESET) & 1U) == 0U &&
-            u380_dw_mmio_r32(mmio_base, U380_DW_REG_CHEN_L) == 0U) break;
-    }
-
-    /* Verify DW DMAC ID */
-    if (u380_dw_mmio_r32(mmio_base, U380_DW_REG_ID) != U380_DW_DMAC_ID_VAL) {
-        return U380_DW_ERR_INVAL;
-    }
 
     for (uint32_t i = 0U; i < U380_DW_DMAC_DEFAULT_CHANS; ++i) {
         ctx->ch[i].cookie      = 0U;
@@ -669,7 +676,7 @@ static inline int u380_dw_reap(u380_dw_dmac_ctx_t *ctx, uint32_t ch, u380_dw_com
     uint8_t status = U380_DW_COMP_OK;
     if (istat & (U380_DW_IRQ_LLI_RD_DEC_ERR | U380_DW_IRQ_LLI_WR_DEC_ERR |
                  U380_DW_IRQ_LLI_RD_SLV_ERR | U380_DW_IRQ_LLI_WR_SLV_ERR |
-                 U380_DW_IRQ_LLI_INVALID_ERR)) {
+                 U380_DW_IRQ_LLI_INVALID_ERR | U380_DW_IRQ_MULTIBLKTYPE_ERR)) {
         status = U380_DW_COMP_LLI_ERR;
     } else if (istat & (U380_DW_IRQ_SRC_DEC_ERR | U380_DW_IRQ_SRC_SLV_ERR)) {
         status = U380_DW_COMP_SRC_ERR;
