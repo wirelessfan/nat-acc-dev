@@ -1,0 +1,23 @@
+{
+  "target": "2124871e07a47deec1ceeeb2b479ddcd92c77d6b",
+  "base": "278a26c4ceb81902f52b0ac0c89b96dfe82b8ce7",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "python": "3.12.10",
+  "mhz": 200,
+  "profile": "natacc_target",
+  "source_overrides": false,
+  "run_all_exit": 0,
+  "run_all_suites": "19/19 PASS",
+  "previous_independent_checks_exit": 0,
+  "control_matrix": {
+    "total": 24,
+    "failed": 0,
+    "exit": 0
+  },
+  "guard_key_compare_exit": 0,
+  "T4_mbps": 254.25606825332682,
+  "acceptance": "PASS for reviewed V0.9.7 scope",
+  "known_deferred_limit": "SDIO credit/slot synchronous waits can block other DL traffic; fixed packet contexts and CMD/RSP FSM deferred to V0.9.8",
+  "source_merge_performed": false
+}

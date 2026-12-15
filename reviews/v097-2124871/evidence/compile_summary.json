@@ -1,0 +1,234 @@
+[
+  {
+    "opt": "O2",
+    "src": "n22_sdio_fw.c",
+    "elf": "<repo>\\u380_vp\\build\\review-2124871\\independent\\sdio_O2.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "process_dl_batch",
+        892
+      ],
+      [
+        "main",
+        300
+      ],
+      [
+        "ul_process_l3_and_dtd",
+        196
+      ],
+      [
+        "step_ul_aggregate",
+        68
+      ],
+      [
+        "finalize_sdio_tx.part.0",
+        36
+      ],
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "drain_ctrl_inv_ring",
+        28
+      ],
+      [
+        "sdi1_task_med_ul",
+        28
+      ],
+      [
+        "n22_sched_run_once.constprop",
+        20
+      ],
+      [
+        "tx_builder_init",
+        20
+      ],
+      [
+        "sw_cache_insert.isra",
+        16
+      ],
+      [
+        "dl_push_consumed",
+        16
+      ]
+    ]
+  },
+  {
+    "opt": "O2",
+    "src": "n22_sched_test_fw.c",
+    "elf": "<repo>\\u380_vp\\build\\review-2124871\\independent\\sched_O2.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "task_low",
+        24
+      ],
+      [
+        "main",
+        24
+      ],
+      [
+        "n22_sched_run_once.constprop",
+        20
+      ],
+      [
+        "task_high_a",
+        12
+      ],
+      [
+        "task_med",
+        12
+      ],
+      [
+        "n22_sched_post.part.0.constprop",
+        8
+      ],
+      [
+        "task_fsm",
+        8
+      ],
+      [
+        "p3_allow_sleep",
+        0
+      ],
+      [
+        "p3_on_wfi",
+        0
+      ],
+      [
+        "task_high_b",
+        0
+      ],
+      [
+        "n22_sched_irq_tail",
+        0
+      ]
+    ]
+  },
+  {
+    "opt": "Os",
+    "src": "n22_sdio_fw.c",
+    "elf": "<repo>\\u380_vp\\build\\review-2124871\\independent\\sdio_Os.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "process_dl_batch",
+        828
+      ],
+      [
+        "main",
+        300
+      ],
+      [
+        "ul_process_l3_and_dtd",
+        216
+      ],
+      [
+        "step_ul_aggregate",
+        76
+      ],
+      [
+        "finalize_sdio_tx",
+        64
+      ],
+      [
+        "finalize_usb_tx",
+        56
+      ],
+      [
+        "finalize_pure_l3_tx",
+        52
+      ],
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "sdi1_push_punt.isra",
+        32
+      ],
+      [
+        "dl_push_consumed",
+        28
+      ],
+      [
+        "tx_builder_init",
+        24
+      ],
+      [
+        "sdi1_task_med_ul",
+        24
+      ]
+    ]
+  },
+  {
+    "opt": "Os",
+    "src": "n22_sched_test_fw.c",
+    "elf": "<repo>\\u380_vp\\build\\review-2124871\\independent\\sched_Os.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "task_low",
+        24
+      ],
+      [
+        "main",
+        24
+      ],
+      [
+        "n22_sched_run_once.constprop",
+        20
+      ],
+      [
+        "task_high_b",
+        12
+      ],
+      [
+        "task_med",
+        12
+      ],
+      [
+        "task_high_a",
+        12
+      ],
+      [
+        "n22_irq_handler",
+        12
+      ],
+      [
+        "n22_sched_post.part.0.constprop",
+        8
+      ],
+      [
+        "task_fsm",
+        4
+      ],
+      [
+        "trace_push",
+        0
+      ],
+      [
+        "vp_issue_cmd",
+        0
+      ]
+    ]
+  }
+]
