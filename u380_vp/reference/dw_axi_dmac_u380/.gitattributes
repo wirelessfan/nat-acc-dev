@@ -1,0 +1,4 @@
+# Preserve source snapshot bytes so PROVENANCE.json hashes survive checkout.
+inc/dw_dma.h -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+src/dw_dma.c -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+CMakeLists.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

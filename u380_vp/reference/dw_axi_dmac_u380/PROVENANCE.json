@@ -1,0 +1,25 @@
+{
+  "source_component": "U380 PS/N45 bring-up DW AXI DMAC driver",
+  "source_repo_head": "fddaef5c936fb8010a87b1a5ee7d72fd11f60b05",
+  "source_component_path": "Platform/Driver/Device/Bluewave/U380/dma",
+  "snapshot_date": "2026-12-15",
+  "files": [
+    {
+      "path": "inc/dw_dma.h",
+      "bytes": 16094,
+      "sha256": "f82d0e4f259a6a58af437ce563b9da4034b251325ac5e82d9d49ee2265daf545"
+    },
+    {
+      "path": "src/dw_dma.c",
+      "bytes": 27730,
+      "sha256": "65da5e7e05400ba5674075885a37341b34f878a7aa662a9a05793e5aa28a683f"
+    },
+    {
+      "path": "CMakeLists.txt",
+      "bytes": 702,
+      "sha256": "79383e201e75e66b10c99582d7d7a00e4fc9f99a652f929f206ae90f91f19a3c"
+    }
+  ],
+  "linux_reference_tag": "v6.12",
+  "linux_reference_commit": "adc218676eef25575469234709c2d87185ca223a"
+}
