@@ -1,0 +1,30 @@
+{
+  "target": "392f1317fbb62b6cdcd9702d26dfb010c1efa7d5",
+  "baseline": "f79d92bb2e0c22bb08d105660c366480d9f7ee3e",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "run_all_exit": 0,
+  "run_all": "22/22 PASS",
+  "original_review_repros": "PASS",
+  "lease_safety": {
+    "total": 6,
+    "failed": 6,
+    "exit": 1
+  },
+  "fault_safety": {
+    "total": 112,
+    "failed": 80,
+    "corrupt_output_cases": 12,
+    "missing_completion_cases": 68,
+    "exit": 1
+  },
+  "dw": {
+    "reset_exit": 1,
+    "disable_exit": 1,
+    "abort_exit": 0,
+    "invalid_lli_exit": 1
+  },
+  "acceptance": "hold merge; 1 P0 and 3 P1 expanded findings",
+  "source_modified": false,
+  "T4_mbps": 272.92624223903437
+}

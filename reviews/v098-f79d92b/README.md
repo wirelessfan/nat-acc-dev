@@ -1,5 +1,7 @@
 # V0.9.8 Batch 1–3 / f79d92b Windows 阶段复审
 
+后续状态：[392f131已通过原四项复现与Windows22/22](../v098-392f131/README.md)，本页问题闭环；扩展验收另发现暂存故障/租约与DW状态问题，当前仍暂缓合并。下文保留f79d92b历史证据。
+
 2026-12-15。目标 `f79d92bb2e0c22bb08d105660c366480d9f7ee3e`，范围 `019abd7..f79d92b` 三提交（47af7b3、7a3b443、f79d92b）。Windows + Andes GCC14.2.0 / RV32EMAC / ILP32E / 200 MHz，标准strict-align。原始源文件未修改。
 
 **结论：暂缓合并和步骤4。发现1项P0和3项P1；先修通用RSP并发发布、checksum进位、WAIT隔离范围及既有Windows性能门禁。**

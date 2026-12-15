@@ -8,6 +8,8 @@
 
 V0.9.8 Batch1–3的当前复审见 [f79d92b报告与独立复现](../../reviews/v098-f79d92b/README.md)，未通过阶段验收，保留开发分支修复。
 
+最新V0.9.8复审见 [392f131报告](../../reviews/v098-392f131/README.md)：原四项闭环、Windows22/22通过，新增暂存安全和DW状态边界问题仍待修复。历史报告只适用于对应提交。
+
 该目录包含 `daa4c6a` 的 Windows + Andes GCC 14.2.0 复审、可运行复现脚本、失败门禁证据，以及 `278a26c` 后续修复的待验收范围。报告是历史测量，不能替代后续提交的独立复验。
 
 调度器代码现已合入master；[feat/v097-n22-rtc-sched](https://github.com/wirelessfan/nat-acc-dev/tree/feat/v097-n22-rtc-sched)保留为历史开发记录，不再作为V0.9.8派生基线。
