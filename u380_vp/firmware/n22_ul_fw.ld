@@ -20,6 +20,7 @@ SECTIONS
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.* .sbss* COMMON)
+        . = ALIGN(4);
         __bss_end = .;
     } > DATA
     __stack_top = ORIGIN(DATA) + LENGTH(DATA);
