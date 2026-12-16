@@ -1,0 +1,82 @@
+[
+  {
+    "case": "t2_mixed_4u32f",
+    "evaluator_exit_code": 0,
+    "mutations": [
+      {
+        "profile": "natacc_target",
+        "req_id": 25,
+        "byte_offset": 255,
+        "before": 58,
+        "after": 59
+      },
+      {
+        "profile": "natacc_cmdq",
+        "req_id": 26,
+        "byte_offset": 255,
+        "before": 58,
+        "after": 59
+      },
+      {
+        "profile": "natacc_cmdq_dw",
+        "req_id": 26,
+        "byte_offset": 255,
+        "before": 58,
+        "after": 59
+      }
+    ],
+    "gate_count": 26,
+    "all_passed": true
+  },
+  {
+    "case": "dma2_hw_sg_parity",
+    "evaluator_exit_code": 0,
+    "mutations": [
+      {
+        "profile": "natacc_target",
+        "req_id": 22,
+        "byte_offset": 1751,
+        "before": 58,
+        "after": 59
+      },
+      {
+        "profile": "natacc_cmdq",
+        "req_id": 22,
+        "byte_offset": 1751,
+        "before": 58,
+        "after": 59
+      },
+      {
+        "profile": "natacc_cmdq_dw",
+        "req_id": 22,
+        "byte_offset": 1751,
+        "before": 58,
+        "after": 59
+      }
+    ],
+    "gate_count": 25,
+    "all_passed": true
+  },
+  {
+    "case": "neg_dma2_err_isolation",
+    "evaluator_exit_code": 0,
+    "mutations": [
+      {
+        "profile": "natacc_cmdq",
+        "req_id": 3,
+        "byte_offset": 187,
+        "before": 79,
+        "after": 78
+      },
+      {
+        "profile": "natacc_cmdq_dw",
+        "req_id": 3,
+        "byte_offset": 187,
+        "before": 79,
+        "after": 78
+      }
+    ],
+    "gate_count": 5,
+    "all_passed": true
+  }
+]

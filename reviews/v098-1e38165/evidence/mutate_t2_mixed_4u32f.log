@@ -1,0 +1,6 @@
+[PASS] t2_mixed_4u32f                 -O2 natacc_target   egress=174.63 Mbps hr= 38.6% dl_p99= 126.0us cyc=4449.7 (0.30s)
+[PASS] t2_mixed_4u32f                 -O2 natacc_cmdq     egress=174.62 Mbps hr= 38.1% dl_p99= 128.3us cyc=4487.0 (0.27s)
+[PASS] t2_mixed_4u32f                 -O2 natacc_cmdq_dw  egress=174.55 Mbps hr= 28.7% dl_p99= 146.3us cyc=5170.3 (0.72s)
+
+[Stage 3 Eval] gates=26/26 PASS -> <REVIEW_OUT>\mutate_t2_mixed_4u32f
+Injected corrupt payloads: 3 evaluator rc: 0

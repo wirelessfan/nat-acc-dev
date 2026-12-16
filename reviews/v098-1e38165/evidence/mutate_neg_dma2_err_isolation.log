@@ -1,0 +1,5 @@
+[PASS] neg_dma2_err_isolation         -O2 natacc_cmdq     egress=  9.84 Mbps hr= 80.5% dl_p99=  59.2us cyc=4370.5 (0.06s)
+[PASS] neg_dma2_err_isolation         -O2 natacc_cmdq_dw  egress=  9.69 Mbps hr= 74.9% dl_p99=  71.2us cyc=5700.6 (0.05s)
+
+[Stage 3 Eval] gates=5/5 PASS -> <REVIEW_OUT>\mutate_neg_dma2_err_isolation
+Injected corrupt payloads: 2 evaluator rc: 0

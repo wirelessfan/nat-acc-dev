@@ -1,0 +1,81 @@
+{
+  "metadata": {
+    "git": {
+      "head": "1e38165f5fb0ebe680994e2b6968abf3755adb1e",
+      "branch": "HEAD",
+      "dirty": true
+    },
+    "host": {
+      "platform": "Windows-11-10.0.26200-SP0",
+      "machine": "AMD64",
+      "python": "3.12.10"
+    },
+    "compiler": {
+      "path": "D:\\Andestech\\AndeSight_STD_v542\\toolchains\\nds32le-elf-mculib-v5e\\bin\\riscv32-elf-gcc.exe",
+      "version": "riscv32-elf-gcc.gnu.exe (2026-03-22_nds32le-elf-mculib-v5e-51225d7bd) 14.2.0"
+    },
+    "vp_bin": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\nat-c842320\\u380_vp\\build\\vp-n22\\u380_vp.exe",
+    "vp_bin_sha256": "7ee76fb91636f7625317577cf2b20a4960f76cb74892e38fea63dd17c48da4f9",
+    "trace_enabled": false,
+    "opts": [
+      "O2"
+    ],
+    "profiles": [
+      "natacc_cmdq_dww"
+    ],
+    "cases": [
+      "t2_mixed_4u32f"
+    ]
+  },
+  "gate_g7": {
+    "O2": {
+      "elf": "sdio_O2.elf",
+      "ilm_bytes": 63076,
+      "ilm_span": 63096,
+      "ilm_limit": 65536,
+      "ilm_util_pct": 96.28,
+      "dlm_static_bytes": 14676,
+      "dlm_static_span": 14688,
+      "dlm_data_limit": 24576,
+      "stack_headroom_bytes": 9888,
+      "min_stack_headroom": 4096,
+      "overlap_fixed_dlm": [],
+      "out_of_bounds_sections": [],
+      "out_of_bounds_segments": [],
+      "gate_g7_ok": true,
+      "sections": [
+        {
+          "name": ".text",
+          "addr": "0x00000000",
+          "size": 63076
+        },
+        {
+          "name": ".data",
+          "addr": "0x1000a000",
+          "size": 20
+        },
+        {
+          "name": ".bss",
+          "addr": "0x1000a020",
+          "size": 14656
+        }
+      ],
+      "elf_sha256": "96fcee985548ab6198bbd9fcebd13baf6686a2d67c4ea795e1339ba121c9c462",
+      "ilm_free_bytes": 2460
+    }
+  },
+  "rows": [],
+  "gates": [
+    {
+      "gate": "gate_g7_elf_budget",
+      "case_id": "_global",
+      "profile": "_all",
+      "opt": "O2",
+      "threshold": "ILM<=65536B, DLM<=65536B, bounds_ok",
+      "measured": "ILM=63076B (free=2460B), stack_hdrm=9888B",
+      "passed": true,
+      "reason": ""
+    }
+  ],
+  "all_passed": true
+}

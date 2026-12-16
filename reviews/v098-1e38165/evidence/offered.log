@@ -1,0 +1,42 @@
+[
+  {
+    "case": "sustain_t2_500ms",
+    "reported_total_frames": 7814,
+    "actual_total_frames": 13674,
+    "reported_ul_frames": 0,
+    "actual_ul_frames": 5860,
+    "reported_total_l3_bytes": 6250540,
+    "actual_total_l3_bytes": 10938540,
+    "reported_offered_mbps": 100.02912596499763,
+    "actual_original_window_us": 499926.4,
+    "actual_offered_mbps": 175.04240624219884,
+    "ok": false
+  },
+  {
+    "case": "sustain_t4_256f_100ms",
+    "reported_total_frames": 9259,
+    "actual_total_frames": 13889,
+    "reported_ul_frames": 0,
+    "actual_ul_frames": 4630,
+    "reported_total_l3_bytes": 2749923,
+    "actual_total_l3_bytes": 4125033,
+    "reported_offered_mbps": 220.11886751674953,
+    "actual_original_window_us": 99986.4,
+    "actual_offered_mbps": 330.04752646359907,
+    "ok": false
+  },
+  {
+    "case": "t2_mixed_4u32f",
+    "reported_total_frames": 189,
+    "actual_total_frames": 332,
+    "reported_ul_frames": 0,
+    "actual_ul_frames": 143,
+    "reported_total_l3_bytes": 150540,
+    "actual_total_l3_bytes": 263620,
+    "reported_offered_mbps": 100.77204850868128,
+    "actual_original_window_us": 11974.4,
+    "actual_offered_mbps": 176.12239444147517,
+    "ok": false
+  }
+]
+Failed 27 / 38

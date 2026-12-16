@@ -1,0 +1,50 @@
+{
+  "reviewed_commit": "1e38165f5fb0ebe680994e2b6968abf3755adb1e",
+  "base": "c55483c",
+  "date": "2026-12-16",
+  "platform": "Windows",
+  "compiler": "riscv32-elf-gcc.gnu.exe (2026-03-22_nds32le-elf-mculib-v5e-51225d7bd) 14.2.0",
+  "python": "3.12.10",
+  "systemc": "3.0.2",
+  "full_regression": {
+    "suites": 24,
+    "passed": 24,
+    "exit_code": 0
+  },
+  "stage3": {
+    "cases": 38,
+    "runs": 210,
+    "gates": 1586,
+    "failed": 0,
+    "exit_code": 0
+  },
+  "independent": {
+    "payload_mutation": {
+      "known_corrupt_runs": 8,
+      "evaluator_rejected": 0,
+      "repro_exit": 1
+    },
+    "offered_audit": {
+      "cases": 38,
+      "failed": 27,
+      "exit_code": 1
+    },
+    "overlap_observer": {
+      "cases": 3,
+      "formula_disagrees": 3,
+      "production_parity": true,
+      "exit_code": 1
+    },
+    "empty_profiles": {
+      "runs": 0,
+      "evaluator_exit": 0
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "96fcee985548ab6198bbd9fcebd13baf6686a2d67c4ea795e1339ba121c9c462",
+    "sdio_Os.elf": "3f3843f5cdb8059dd000fb2f8b9fdb9c7510ebfacd7c0894c7ef95685cdfa216",
+    "u380_vp.exe": "7ee76fb91636f7625317577cf2b20a4960f76cb74892e38fea63dd17c48da4f9",
+    "u380_vp_observe.exe": "a42acd857fd2387ed0c1a991424a7aaa41387cd90238db6b0dbd7d77081d27c4"
+  },
+  "firmware_models_vs_c55483c": "identical sources"
+}

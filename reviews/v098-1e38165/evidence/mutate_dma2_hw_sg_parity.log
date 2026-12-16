@@ -1,0 +1,6 @@
+[PASS] dma2_hw_sg_parity              -O2 natacc_target   egress=175.21 Mbps hr= 47.0% dl_p99= 214.0us cyc=3764.6 (0.88s)
+[PASS] dma2_hw_sg_parity              -O2 natacc_cmdq     egress=175.20 Mbps hr= 41.2% dl_p99= 231.2us cyc=4183.7 (0.11s)
+[PASS] dma2_hw_sg_parity              -O2 natacc_cmdq_dw  egress=174.86 Mbps hr= 32.5% dl_p99= 245.2us cyc=4806.1 (0.13s)
+
+[Stage 3 Eval] gates=25/25 PASS -> <REVIEW_OUT>\mutate_dma2_hw_sg_parity
+Injected corrupt payloads: 3 evaluator rc: 0

@@ -1,0 +1,3 @@
+{'case': 'cache_warm_steady', 'production_parity': True, 'formula_pct': 0, 'union_overlap_pct': 100.0, 'cpu_in_window_us': 8367.210662000012, 'dma_union_us': 650.8747050000263, 'dma_sum_us': 756.0600510000278, 'overlap_us': 650.8747050000263}
+{'case': 'res_inflight_4', 'production_parity': True, 'formula_pct': 98.41216571822972, 'union_overlap_pct': 100.0, 'cpu_in_window_us': 7400.776895999999, 'dma_union_us': 6555.434461000003, 'dma_sum_us': 6954.083072000039, 'overlap_us': 6555.434461000003}
+{'case': 't4_297b_125us', 'production_parity': True, 'formula_pct': 89.36485977185448, 'union_overlap_pct': 100.0, 'cpu_in_window_us': 7623.279546999998, 'dma_union_us': 1082.403977999863, 'dma_sum_us': 1252.9176309998588, 'overlap_us': 1082.403977999863}
