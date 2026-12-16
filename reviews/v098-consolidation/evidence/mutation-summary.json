@@ -1,0 +1,14 @@
+[
+  {
+    "case": "t2_mixed_4u32f",
+    "exit": 0
+  },
+  {
+    "case": "dma2_hw_sg_parity",
+    "exit": 0
+  },
+  {
+    "case": "neg_dma2_err_isolation",
+    "exit": 0
+  }
+]

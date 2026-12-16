@@ -1,0 +1,62 @@
+[
+  {
+    "args": [
+      "--profiles",
+      "natacc_cmdq_dww"
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--opts",
+      "O3"
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--groups",
+      "typo"
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--cases",
+      "typo"
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--profiles",
+      "natacc_target",
+      "--cases",
+      "res_inflight_1"
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--profiles",
+      ""
+    ],
+    "exit": 2,
+    "ok": true
+  },
+  {
+    "args": [
+      "--groups",
+      "normal_load",
+      "--cases",
+      "res_inflight_1"
+    ],
+    "exit": 2,
+    "ok": true
+  }
+]

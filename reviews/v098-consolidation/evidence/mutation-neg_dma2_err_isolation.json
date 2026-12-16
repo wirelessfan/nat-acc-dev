@@ -1,0 +1,19 @@
+{
+  "evaluator_exit_code": 1,
+  "mutations": [
+    {
+      "profile": "natacc_cmdq",
+      "req_id": 3,
+      "byte_offset": 187,
+      "before": 79,
+      "after": 78
+    },
+    {
+      "profile": "natacc_cmdq_dw",
+      "req_id": 3,
+      "byte_offset": 187,
+      "before": 79,
+      "after": 78
+    }
+  ]
+}

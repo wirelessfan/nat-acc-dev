@@ -1,0 +1,15 @@
+{
+  "implementation": "a96f575953708aaf953f41fa8bb977886a80dacf",
+  "stage3_exit": 0,
+  "self_test_exit": 0,
+  "offered_audit_exit": 0,
+  "cli_probe_exit": 0,
+  "mutation_probe_exit": 0,
+  "reused_artifacts_revision": "53da2461d47767cc9159f5afdd17f37fc361d9b9",
+  "reuse_note": "firmware/include/src unchanged between 53da246 and combined revision; baseline standard24 exit0 and expanded23/24 exit0 archived under reviews/v098-cache-aging",
+  "canonical_source_blobs": {
+    "u380_vp/firmware/n22_sdio_fw.c": "10a3414c683b2ee1b8d080fa487ac36b609d87cf",
+    "u380_vp/include/nat_dataplane_spec_v06_3.h": "347004d132e3b03ed64406bddcbc2360e3711487",
+    "u380_vp/scripts/v098_stage3_eval.py": "ff9f4837f748c6159e9726bf537a840e7cdff687"
+  }
+}

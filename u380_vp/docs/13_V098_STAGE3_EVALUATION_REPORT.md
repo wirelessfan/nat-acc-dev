@@ -1,5 +1,7 @@
 # V0.9.8 Stage 3：三路同流量综合评测与瓶颈归因报告
 
+> 合并注记：本报告保留缓存有界老化合入前的 Linux 测量结果；组合 master 的 Windows 验收见 [合并记录](../../reviews/v098-consolidation/README.md)。下一阶段按[任务单](14_V098_POST_STAGE3_OPTIMIZATION.md)执行，当前 Andes O2 ILM 剩余为 2,328 B；文末原优化建议为历史提案，不代表收益已经实现。
+
 - **日期**：2026-12-16
 - **分支与基线**：`feat/v098-stage3-evaluation`（直接基于 `origin/master@c55483c` 切出；固件 `n22_sdio_fw.c` 与 VP C++ 模型相对 `c55483c` **零修改**）
 - **评测目标**：在**同一 SDIO 产品 ELF**、**同一确定性 `scenario.json`**、同一 200 MHz N22 与总线配置下，横向量化 `natacc_target`、`natacc_cmdq`、`natacc_cmdq_dw` 三路后端的正确性、吞吐、CPU 阶段开销、尾延迟与队列资源瓶颈。
