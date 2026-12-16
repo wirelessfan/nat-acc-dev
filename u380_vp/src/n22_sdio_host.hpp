@@ -666,6 +666,7 @@ public:
     std::map<uint32_t, PendingDlTxInfo> pending_dl_tx_info;
     std::vector<double> ul_e2e_lat_us;
     std::vector<double> dl_e2e_lat_us;
+    ResumeLatencyProfiler* resume_profiler = nullptr;
     std::vector<double> dl_usb_e2e_lat_us;
     std::vector<double> dl_sdio_e2e_lat_us;
     std::vector<double> dl_pure_e2e_lat_us;
@@ -1618,6 +1619,7 @@ public:
             if (abs_us > last_egress_us) last_egress_us = abs_us;
             const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
             for (uint32_t fid : job.frame_ids) {
+                if (resume_profiler) resume_profiler->on_wire_done(fid, "usb", abs_us * 1e3);
                 auto oit = frame_orig_arrival_us.find(fid);
                 if (oit != frame_orig_arrival_us.end()) {
                     const double lat = std::max(0.0, rel_us - oit->second);
@@ -1729,6 +1731,7 @@ public:
             if (abs_us > last_egress_us) last_egress_us = abs_us;
             const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
             for (uint32_t fid : job.frame_ids) {
+                if (resume_profiler) resume_profiler->on_wire_done(fid, "sdio", abs_us * 1e3);
                 auto oit = frame_orig_arrival_us.find(fid);
                 if (oit != frame_orig_arrival_us.end()) {
                     const double lat = std::max(0.0, rel_us - oit->second);
@@ -2121,6 +2124,9 @@ public:
                 }
 
                 if (c_isdl) {
+                    if (resume_profiler) {
+                        resume_profiler->on_comp_posted(c_fid, c_act, sc_core::sc_time_stamp().to_seconds() * 1e9);
+                    }
                     ++dl_frames_done;
                     const bool dl_fwd = (c_req != 0xFFFFFFFFU) &&
                                         (c_act == SDI1_ACT_DL_DMA_HIT ||
@@ -2346,6 +2352,7 @@ public:
                     if (abs_us > last_egress_us) last_egress_us = abs_us;
                     const double rel_us = (sc_core::sc_time_stamp() - epoch).to_seconds() * 1e6;
                     for (uint32_t fid : info.frame_ids) {
+                        if (resume_profiler) resume_profiler->on_wire_done(fid, "pure_l3", abs_us * 1e3);
                         auto oit = frame_orig_arrival_us.find(fid);
                         if (oit != frame_orig_arrival_us.end()) {
                             const double lat = std::max(0.0, rel_us - oit->second);
@@ -2474,8 +2481,15 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                           sig_irq1_dma1);
     local_bus.on_active_flag   = [&](uint32_t f, sc_core::sc_time ts) { host.handle_active_flag(f, ts); };
     local_bus.on_phase_hook    = [&](uint32_t v, sc_core::sc_time ts) { host.handle_phase_hook(v, ts); };
-    instructions.on_trap_enter = [&](sc_core::sc_time ts) { host.handle_trap_enter(ts); };
-    instructions.on_trap_exit  = [&](sc_core::sc_time ts) { host.handle_trap_exit(ts); };
+    std::unique_ptr<ResumeLatencyProfiler> resume_profiler;
+    instructions.on_trap_enter = [&](sc_core::sc_time ts) {
+        host.handle_trap_enter(ts);
+        if (resume_profiler) resume_profiler->on_trap_enter(ts.to_seconds() * 1e9);
+    };
+    instructions.on_trap_exit  = [&](sc_core::sc_time ts) {
+        host.handle_trap_exit(ts);
+        if (resume_profiler) resume_profiler->on_trap_exit(ts.to_seconds() * 1e9);
+    };
     local_bus.on_irq_ack       = [&](uint32_t mask) {
         if (mask & 1U) cpu.clear_external_interrupt(MachineMode);
         if (mask & 2U) cpu.clear_timer_interrupt();
@@ -2496,6 +2510,20 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         };
         local_bus.profiler = dw_profiler.get();
         instructions.profiler = dw_profiler.get();
+    }
+    if (!boot.resume_profile_out.empty()) {
+        resume_profiler = std::make_unique<ResumeLatencyProfiler>(
+            boot.elf, dlm.raw_ptr(), dlm.size(), period_ns, boot.resume_profile_cap);
+        resume_profiler->is_active_fn = [&]() { return host.boot_done && host.is_active; };
+        resume_profiler->iss_cycles_fn = [&]() { return instructions.fetched; };
+        local_bus.resume_profiler = resume_profiler.get();
+        instructions.resume_profiler = resume_profiler.get();
+        host.resume_profiler = resume_profiler.get();
+        if (cmdq_dma1 != nullptr) {
+            cmdq_dma1->set_rsp_ready_observer([&](const CmdqRspReadyEvent& ev) {
+                resume_profiler->on_rsp_ready(ev);
+            });
+        }
     }
 
     sc_core::sc_start(sim_us, sc_core::SC_US);
@@ -3028,6 +3056,11 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         };
         std::ofstream pfs(boot.dw_profile_out);
         pfs << prof.dump() << "\n";
+    }
+    if (resume_profiler && !boot.resume_profile_out.empty()) {
+        if (cmdq_dma1 != nullptr) cmdq_dma1->set_rsp_ready_observer(nullptr);
+        std::ofstream rfs(boot.resume_profile_out);
+        rfs << resume_profiler->build_json(boot.elf, mhz).dump() << "\n";
     }
 
     const bool ok = host.abi_ok && host.sim_done && !host.owner_err && !host.buf_overflow_err &&

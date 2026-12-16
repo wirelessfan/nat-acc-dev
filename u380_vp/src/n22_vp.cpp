@@ -2,6 +2,7 @@
 #include "axi_xbar_tlm.hpp"
 #include "hyperram_tlm.hpp"
 #include "u380_mem_map.hpp"
+#include "resume_latency_profiler.hpp"
 #include "ul_replay.hpp"
 #include "bidi_replay.hpp"
 #include <deque>
@@ -348,6 +349,7 @@ struct N22LocalBus : sc_core::sc_module {
     std::function<void(uint32_t, sc_core::sc_time)> on_phase_hook;
     std::function<void(uint32_t)> on_irq_ack;
     DwCostProfiler* profiler = nullptr;
+    ResumeLatencyProfiler* resume_profiler = nullptr;
 
     N22LocalBus(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref, uint32_t base,
                 sc_core::sc_time dlm_lat, N22TimingCounters& counters)
@@ -382,6 +384,10 @@ struct N22LocalBus : sc_core::sc_module {
             const double dlm_ns = dlm_latency.to_seconds() * 1e9;
             stats.dlm_delay_ns += dlm_ns;
             if (profiler) profiler->on_dlm_access(off, tr.is_write(), dlm_ns);
+            if (resume_profiler) {
+                resume_profiler->on_dlm_access(off, len, tr.get_data_ptr(), tr.is_write(),
+                                               (sc_core::sc_time_stamp() + delay).to_seconds() * 1e9);
+            }
             tr.set_response_status(tlm::TLM_OK_RESPONSE);
             return;
         }
@@ -398,6 +404,17 @@ struct N22LocalBus : sc_core::sc_module {
                                        before_abs.to_seconds() * 1e9, after_abs.to_seconds() * 1e9);
             } else if (addr >= DMA1_NAT_MMIO_BASE && addr < DMA1_NAT_MMIO_BASE + 0x80U) {
                 profiler->on_cmdq_mmio(addr - DMA1_NAT_MMIO_BASE, tr.is_write(), delta_ns);
+            }
+        }
+        if (resume_profiler) {
+            if (addr >= DMA1_NAT_MMIO_BASE && addr < DMA1_NAT_MMIO_BASE + 0x80U && len == 4U) {
+                uint32_t v = 0U;
+                std::memcpy(&v, tr.get_data_ptr(), 4U);
+                resume_profiler->on_cmdq_mmio(addr - DMA1_NAT_MMIO_BASE, tr.is_write(), v,
+                                              before_abs.to_seconds() * 1e9, after_abs.to_seconds() * 1e9);
+            } else if (addr >= DMA2_SG_MMIO_BASE && addr < DMA2_SG_MMIO_BASE + MMIO_REG_WINDOW_SIZE) {
+                resume_profiler->on_dma2_mmio(addr - DMA2_SG_MMIO_BASE, tr.is_write(),
+                                              after_abs.to_seconds() * 1e9);
             }
         }
 
@@ -428,6 +445,7 @@ struct InstructionPort : instr_memory_if {
     uint32_t trap_depth = 0;
     bool pending_mret = false;
     DwCostProfiler* profiler = nullptr;
+    ResumeLatencyProfiler* resume_profiler = nullptr;
 
     InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace,
                     SimpleMemTlm* ilm_ptr = nullptr, uint32_t ilm_base = 0,
@@ -482,6 +500,9 @@ struct InstructionPort : instr_memory_if {
         }
         if (profiler) {
             profiler->on_fetch(pc, word, cpu.quantum_keeper.get_current_time().to_seconds() * 1e9);
+        }
+        if (resume_profiler) {
+            resume_profiler->on_fetch(static_cast<uint32_t>(pc));
         }
         if (trap_depth > 0U && word == 0x30200073U) {
             pending_mret = true;

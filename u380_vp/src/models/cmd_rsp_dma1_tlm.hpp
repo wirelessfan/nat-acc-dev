@@ -25,12 +25,14 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <sstream>
 #include <vector>
 
 #include "perfetto_tracer.hpp"
 #include "u380_cmd_rsp_ssot.h"
 #include "u380_mem_map.hpp"
+#include "../resume_latency_profiler.hpp"
 
 namespace u380 {
 
@@ -97,6 +99,9 @@ public:
     const CmdqMetrics& metrics() const { return metrics_; }
     void set_copy_extra_ns(double ns) { copy_extra_ns_ = std::max(0.0, ns); }
     void set_csum_extra_ns(double ns) { csum_extra_ns_ = std::max(0.0, ns); }
+    void set_rsp_ready_observer(std::function<void(const CmdqRspReadyEvent&)> cb) const {
+        rsp_ready_observer_ = std::move(cb);
+    }
 
 private:
     struct AcceptedCmd {
@@ -450,6 +455,13 @@ private:
             if (rdepth > metrics_.peak_rsp_depth) metrics_.peak_rsp_depth = rdepth;
 
             const double t_ready_ns = sc_core::sc_time_stamp().to_seconds() * 1e9;
+            if (rsp_ready_observer_) {
+                rsp_ready_observer_(CmdqRspReadyEvent{
+                    metrics_.rsp_published, regs_.rsp_prod, pr.rsp.queue_epoch, pr.rsp.cookie,
+                    pr.ac.desc.opcode, pr.ac.desc.priority, pr.rsp.status, pr.rsp.completed_bytes,
+                    pr.ac.t_publish_ns, pr.ac.t_accept_ns, pr.t_eng_start_ns, pr.t_eng_done_ns, t_ready_ns
+                });
+            }
             if (metrics_.traces.size() < 4096U) {
                 metrics_.traces.push_back(CmdqTraceEntry{
                     pr.rsp.cookie, pr.ac.desc.opcode, pr.ac.desc.priority, pr.rsp.status,
@@ -758,6 +770,7 @@ private:
     sc_core::sc_event      coalesce_start_ev_;
     sc_core::sc_event      coalesce_cancel_ev_;
     sc_core::sc_event      irq_changed_;
+    mutable std::function<void(const CmdqRspReadyEvent&)> rsp_ready_observer_;
 };
 
 }  // namespace u380
