@@ -2488,6 +2488,12 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         dw_profiler->is_dma_phase_fn = [&]() {
             return host.boot_done && host.is_active && host.phase == FwSdioReplayHost::Phase::DMA;
         };
+        dw_profiler->is_nat_phase_fn = [&]() {
+            return host.boot_done && host.is_active && host.phase == FwSdioReplayHost::Phase::NAT;
+        };
+        dw_profiler->is_sched_phase_fn = [&]() {
+            return host.boot_done && host.is_active && host.phase == FwSdioReplayHost::Phase::SCHED;
+        };
         local_bus.profiler = dw_profiler.get();
         instructions.profiler = dw_profiler.get();
     }
@@ -2917,7 +2923,19 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                 {"write_cyc", kv.second.write_ns / period_ns}
             };
         }
+        nlohmann::json cmdq_regs_j = nlohmann::json::object();
+        for (const auto& kv : dw_profiler->cmdq_regs) {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "0x%03x", kv.first);
+            cmdq_regs_j[buf] = {
+                {"reads", kv.second.reads},
+                {"writes", kv.second.writes},
+                {"read_cyc", kv.second.read_ns / period_ns},
+                {"write_cyc", kv.second.write_ns / period_ns}
+            };
+        }
         nlohmann::json pc_arr = nlohmann::json::array();
+        nlohmann::json pc_ns_arr = nlohmann::json::array();
         for (uint32_t i = 0; i < dw_profiler->pc_count.size(); ++i) {
             if (dw_profiler->pc_count[i] > 0U) {
                 pc_arr.push_back({
@@ -2927,6 +2945,13 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                     dw_profiler->pc_dma_count[i],
                     dw_profiler->pc_dma_ns[i] / period_ns
                 });
+                if (dw_profiler->pc_nat_ns[i] > 0.0 || dw_profiler->pc_sched_ns[i] > 0.0) {
+                    pc_ns_arr.push_back({
+                        N22_ILM_BASE + (i << 1U),
+                        dw_profiler->pc_nat_ns[i] / period_ns,
+                        dw_profiler->pc_sched_ns[i] / period_ns
+                    });
+                }
             }
         }
         nlohmann::json prof = {
@@ -2934,6 +2959,8 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
             {"frames_total", total_frames},
             {"cpu_busy_cyc", host.total_active_ns / period_ns},
             {"dma_phase_cyc", host.dma_ns / period_ns},
+            {"nat_phase_cyc", host.nat_ns / period_ns},
+            {"sched_phase_cyc", host.sched_ns / period_ns},
             {"fence", {
                 {"total_cnt", dw_profiler->fence_total_cnt},
                 {"total_cyc", dw_profiler->fence_total_ns / period_ns},
@@ -2956,7 +2983,26 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                 {"reads_dma", dw_profiler->dlm_reads_dma},
                 {"writes_dma", dw_profiler->dlm_writes_dma},
                 {"read_cyc_dma", dw_profiler->dlm_read_ns_dma / period_ns},
-                {"write_cyc_dma", dw_profiler->dlm_write_ns_dma / period_ns}
+                {"write_cyc_dma", dw_profiler->dlm_write_ns_dma / period_ns},
+                {"reads_nat", dw_profiler->dlm_reads_nat},
+                {"writes_nat", dw_profiler->dlm_writes_nat},
+                {"reads_sched", dw_profiler->dlm_reads_sched},
+                {"writes_sched", dw_profiler->dlm_writes_sched},
+                {"cmd_ring_reads", dw_profiler->dlm_cmd_ring_reads},
+                {"cmd_ring_writes", dw_profiler->dlm_cmd_ring_writes},
+                {"rsp_ring_reads", dw_profiler->dlm_rsp_ring_reads},
+                {"rsp_ring_writes", dw_profiler->dlm_rsp_ring_writes},
+                {"pkt_ctx_reads", dw_profiler->dlm_pkt_ctx_reads},
+                {"pkt_ctx_writes", dw_profiler->dlm_pkt_ctx_writes},
+                {"eslots_reads", dw_profiler->dlm_eslots_reads},
+                {"eslots_writes", dw_profiler->dlm_eslots_writes}
+            }},
+            {"cmdq_mmio", {
+                {"reads", dw_profiler->cmdq_reads},
+                {"writes", dw_profiler->cmdq_writes},
+                {"read_cyc", dw_profiler->cmdq_read_ns / period_ns},
+                {"write_cyc", dw_profiler->cmdq_write_ns / period_ns},
+                {"by_reg", cmdq_regs_j}
             }},
             {"dma2_mmio", {
                 {"reads", dw_profiler->dma2_reads},
@@ -2977,7 +3023,8 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
                 {"spin_loop_cyc", dw_profiler->poll_spin_loop_ns / period_ns},
                 {"spin_total_cyc", dw_profiler->poll_spin_total_ns / period_ns}
             }},
-            {"pc_profile", pc_arr}
+            {"pc_profile", pc_arr},
+            {"pc_nat_sched_profile", pc_ns_arr}
         };
         std::ofstream pfs(boot.dw_profile_out);
         pfs << prof.dump() << "\n";
