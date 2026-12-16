@@ -100,6 +100,170 @@ struct TimeSource : clint_if {
     }
 };
 
+struct DwCostProfiler {
+    struct RegStat {
+        uint64_t reads = 0;
+        uint64_t writes = 0;
+        double   read_ns = 0.0;
+        double   write_ns = 0.0;
+    };
+
+    const uint32_t ilm_base;
+    const uint32_t ilm_size;
+    std::function<bool()> is_active_fn;
+    std::function<bool()> is_dma_phase_fn;
+
+    std::vector<uint64_t> pc_count;
+    std::vector<double>   pc_ns;
+    std::vector<uint64_t> pc_dma_count;
+    std::vector<double>   pc_dma_ns;
+
+    bool     have_last_pc = false;
+    uint32_t last_pc = 0;
+    uint32_t last_word = 0;
+    bool     last_active = false;
+    bool     last_in_dma = false;
+    double   last_time_ns = 0.0;
+
+    uint64_t fence_total_cnt = 0;
+    double   fence_total_ns = 0.0;
+    uint64_t fence_wo_cnt = 0;
+    double   fence_wo_ns = 0.0;
+    uint64_t fence_ir_cnt = 0;
+    double   fence_ir_ns = 0.0;
+    uint64_t fence_other_cnt = 0;
+    double   fence_other_ns = 0.0;
+
+    uint64_t dma_fence_wo_cnt = 0;
+    double   dma_fence_wo_ns = 0.0;
+    uint64_t dma_fence_ir_cnt = 0;
+    double   dma_fence_ir_ns = 0.0;
+    uint64_t dma_fence_other_cnt = 0;
+    double   dma_fence_other_ns = 0.0;
+
+    uint64_t dlm_reads_active = 0;
+    uint64_t dlm_writes_active = 0;
+    uint64_t dlm_reads_dma = 0;
+    uint64_t dlm_writes_dma = 0;
+    double   dlm_read_ns_dma = 0.0;
+    double   dlm_write_ns_dma = 0.0;
+
+    std::map<uint32_t, RegStat> dma2_regs;
+    uint64_t dma2_reads = 0;
+    uint64_t dma2_writes = 0;
+    double   dma2_read_ns = 0.0;
+    double   dma2_write_ns = 0.0;
+    uint64_t dma2_reads_dma_phase = 0;
+    uint64_t dma2_writes_dma_phase = 0;
+    double   dma2_read_ns_dma_phase = 0.0;
+    double   dma2_write_ns_dma_phase = 0.0;
+
+    bool     last_mmio_was_poll = false;
+    uint32_t last_poll_off = 0;
+    uint32_t last_poll_pc = 0;
+    double   last_poll_end_ns = 0.0;
+    uint64_t poll_first_checks = 0;
+    double   poll_first_check_ns = 0.0;
+    uint64_t poll_spin_iters = 0;
+    double   poll_spin_mmio_ns = 0.0;
+    double   poll_spin_loop_ns = 0.0;
+    double   poll_spin_total_ns = 0.0;
+
+    explicit DwCostProfiler(uint32_t base, uint32_t size)
+        : ilm_base(base), ilm_size(size),
+          pc_count(size / 2U, 0U), pc_ns(size / 2U, 0.0),
+          pc_dma_count(size / 2U, 0U), pc_dma_ns(size / 2U, 0.0) {}
+
+    void on_fetch(uint64_t pc64, uint32_t word, double now_ns) {
+        const uint32_t pc = static_cast<uint32_t>(pc64);
+        if (have_last_pc) {
+            const double dt = (now_ns >= last_time_ns) ? (now_ns - last_time_ns) : 0.0;
+            if (last_active && last_pc >= ilm_base && last_pc < ilm_base + ilm_size) {
+                const uint32_t idx = (last_pc - ilm_base) >> 1U;
+                pc_ns[idx] += dt;
+                if (last_in_dma) pc_dma_ns[idx] += dt;
+                if ((last_word & 0x707FU) == 0x000FU) {
+                    const uint32_t pred = (last_word >> 24U) & 0xFU;
+                    const uint32_t succ = (last_word >> 20U) & 0xFU;
+                    ++fence_total_cnt;
+                    fence_total_ns += dt;
+                    if (pred == 1U && succ == 4U) {
+                        ++fence_wo_cnt; fence_wo_ns += dt;
+                        if (last_in_dma) { ++dma_fence_wo_cnt; dma_fence_wo_ns += dt; }
+                    } else if (pred == 8U && succ == 2U) {
+                        ++fence_ir_cnt; fence_ir_ns += dt;
+                        if (last_in_dma) { ++dma_fence_ir_cnt; dma_fence_ir_ns += dt; }
+                    } else {
+                        ++fence_other_cnt; fence_other_ns += dt;
+                        if (last_in_dma) { ++dma_fence_other_cnt; dma_fence_other_ns += dt; }
+                    }
+                }
+            }
+        }
+        const bool active = is_active_fn ? is_active_fn() : true;
+        const bool in_dma = is_dma_phase_fn ? is_dma_phase_fn() : false;
+        if (active && pc >= ilm_base && pc < ilm_base + ilm_size) {
+            const uint32_t idx = (pc - ilm_base) >> 1U;
+            ++pc_count[idx];
+            if (in_dma) ++pc_dma_count[idx];
+        }
+        have_last_pc = true;
+        last_pc = pc;
+        last_word = word;
+        last_active = active;
+        last_in_dma = in_dma;
+        last_time_ns = now_ns;
+    }
+
+    void on_dlm_access(bool is_write, double delta_ns) {
+        if (is_active_fn && !is_active_fn()) return;
+        if (is_write) ++dlm_writes_active; else ++dlm_reads_active;
+        if (is_dma_phase_fn && is_dma_phase_fn()) {
+            if (is_write) { ++dlm_writes_dma; dlm_write_ns_dma += delta_ns; }
+            else          { ++dlm_reads_dma;  dlm_read_ns_dma  += delta_ns; }
+        }
+    }
+
+    void on_dma2_mmio(uint32_t off, bool is_write, double before_ns, double after_ns) {
+        if (is_active_fn && !is_active_fn()) return;
+        const double delta_ns = (after_ns >= before_ns) ? (after_ns - before_ns) : 0.0;
+        const bool in_dma = is_dma_phase_fn ? is_dma_phase_fn() : false;
+        auto& st = dma2_regs[off];
+        if (is_write) {
+            ++st.writes; st.write_ns += delta_ns;
+            ++dma2_writes; dma2_write_ns += delta_ns;
+            if (in_dma) { ++dma2_writes_dma_phase; dma2_write_ns_dma_phase += delta_ns; }
+            last_mmio_was_poll = false;
+        } else {
+            ++st.reads; st.read_ns += delta_ns;
+            ++dma2_reads; dma2_read_ns += delta_ns;
+            if (in_dma) { ++dma2_reads_dma_phase; dma2_read_ns_dma_phase += delta_ns; }
+            const bool is_poll_reg = (off == 0x018U || off == 0x030U ||
+                                      off == 0x004U || off == 0x020U || off == 0x024U);
+            if (is_poll_reg) {
+                const uint32_t cur_pc = last_pc;
+                if (last_mmio_was_poll && off == last_poll_off && cur_pc == last_poll_pc &&
+                    before_ns >= last_poll_end_ns && (before_ns - last_poll_end_ns) <= 400.0) {
+                    const double loop_ns = before_ns - last_poll_end_ns;
+                    ++poll_spin_iters;
+                    poll_spin_mmio_ns += delta_ns;
+                    poll_spin_loop_ns += loop_ns;
+                    poll_spin_total_ns += (delta_ns + loop_ns);
+                } else {
+                    ++poll_first_checks;
+                    poll_first_check_ns += delta_ns;
+                }
+                last_mmio_was_poll = true;
+                last_poll_off = off;
+                last_poll_pc = cur_pc;
+                last_poll_end_ns = after_ns;
+            } else {
+                last_mmio_was_poll = false;
+            }
+        }
+    }
+};
+
 struct N22TimingCounters {
     uint64_t ilm_fetches   = 0;
     uint64_t dlm_accesses  = 0;
@@ -127,6 +291,7 @@ struct N22LocalBus : sc_core::sc_module {
     std::function<void(uint32_t, sc_core::sc_time)> on_pkt_start;
     std::function<void(uint32_t, sc_core::sc_time)> on_phase_hook;
     std::function<void(uint32_t)> on_irq_ack;
+    DwCostProfiler* profiler = nullptr;
 
     N22LocalBus(sc_core::sc_module_name name, SimpleMemTlm& dlm_ref, uint32_t base,
                 sc_core::sc_time dlm_lat, N22TimingCounters& counters)
@@ -158,7 +323,9 @@ struct N22LocalBus : sc_core::sc_module {
             }
             delay += dlm_latency;
             ++stats.dlm_accesses;
-            stats.dlm_delay_ns += dlm_latency.to_seconds() * 1e9;
+            const double dlm_ns = dlm_latency.to_seconds() * 1e9;
+            stats.dlm_delay_ns += dlm_ns;
+            if (profiler) profiler->on_dlm_access(tr.is_write(), dlm_ns);
             tr.set_response_status(tlm::TLM_OK_RESPONSE);
             return;
         }
@@ -169,6 +336,10 @@ struct N22LocalBus : sc_core::sc_module {
         const sc_core::sc_time after_abs  = sc_core::sc_time_stamp() + delay;
         const double delta_ns = (after_abs - before_abs).to_seconds() * 1e9;
         ++stats.ext_accesses;
+        if (profiler && addr >= DMA2_SG_MMIO_BASE && addr < DMA2_SG_MMIO_BASE + MMIO_REG_WINDOW_SIZE) {
+            profiler->on_dma2_mmio(addr - DMA2_SG_MMIO_BASE, tr.is_write(),
+                                   before_abs.to_seconds() * 1e9, after_abs.to_seconds() * 1e9);
+        }
 
         const bool is_dma_status_poll = tr.is_read() && (
             addr == (DMA1_NAT_MMIO_BASE + offsetof(nat_prefetch_dma_regs_t, status)) ||
@@ -196,6 +367,7 @@ struct InstructionPort : instr_memory_if {
     std::function<void(sc_core::sc_time)> on_trap_exit;
     uint32_t trap_depth = 0;
     bool pending_mret = false;
+    DwCostProfiler* profiler = nullptr;
 
     InstructionPort(rv32::CombinedMemoryInterface& memory, rv32::ISS& cpu, bool trace,
                     SimpleMemTlm* ilm_ptr = nullptr, uint32_t ilm_base = 0,
@@ -247,6 +419,9 @@ struct InstructionPort : instr_memory_if {
             PerfettoTracer::instance().add_instant(TraceLane::N22_CORE2, "N22_Fetch", "fetch",
                 cpu.quantum_keeper.get_current_time().to_seconds() * 1e9,
                 "{\"pc\":" + std::to_string(pc) + ",\"opcode\":" + std::to_string(word) + "}");
+        }
+        if (profiler) {
+            profiler->on_fetch(pc, word, cpu.quantum_keeper.get_current_time().to_seconds() * 1e9);
         }
         if (trap_depth > 0U && word == 0x30200073U) {
             pending_mret = true;

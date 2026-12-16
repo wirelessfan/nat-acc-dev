@@ -26,6 +26,7 @@ struct N22Boot {
     std::string irq_mode = "poll"; /* poll | wfi | irq */
     double tick_us = 0.0;          /* periodic timer IRQ interval in us (0 = disabled) */
     uint32_t bg_cycles = 0;        /* simulated RTOS background work cycles per timer tick */
+    std::string dw_profile_out;    /* optional zero-perturbation DW cost profile JSON (OFF when empty) */
 };
 
 int run_n22_elf(const N22Boot& boot, const std::string& trace, double mhz, double sim_us,
