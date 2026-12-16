@@ -62,6 +62,9 @@ extern "C" {
 #endif
 #ifndef NAT_SW_ELEPHANT_WAYS
 #define NAT_SW_ELEPHANT_WAYS          4U      /* Tunable power-of-2 in [1, 8]: default 4-way */
+#ifndef NAT_SW_CACHE_AGING_EPOCH
+#define NAT_SW_CACHE_AGING_EPOCH 8U /* Bounded per-set conflict aging epoch */
+#endif
 #endif
 #define NAT_SW_ELEPHANT_SLOTS         (NAT_SW_ELEPHANT_SETS * NAT_SW_ELEPHANT_WAYS)
 #define NAT_SW_ELEPHANT_PROMOTE_MIN   2U      /* Fast admission: appears >=2x in same 16KB batch */
@@ -489,6 +492,7 @@ static inline void nat_sw_cache_insert(
         if (rm == full_mask) {
             /* All ways are protected elephants: demote once and evict at clock_hand */
             cache->ref_mask[set] = 0U;
+            cache->rsvd_pad[set] = 0U;
             victim = hand;
             cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
         } else {
@@ -503,7 +507,21 @@ static inline void nat_sw_cache_insert(
                 }
                 hand = (hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U);
             }
+            /* Bounded per-set conflict aging: demote protected ways after
+             * NAT_SW_CACHE_AGING_EPOCH conflicts so stale elephants yield on
+             * working-set shift while active elephants immediately re-promote. */
+            if (rm != 0U) {
+                uint8_t age = (uint8_t)(cache->rsvd_pad[set] + 1U);
+                if (age >= NAT_SW_CACHE_AGING_EPOCH) {
+                    cache->ref_mask[set] = 0U;
+                    cache->clock_hand[set] = (uint8_t)victim;
+                    age = 0U;
+                }
+                cache->rsvd_pad[set] = age;
+            }
         }
+    } else {
+        cache->rsvd_pad[set] = 0U;
     }
 
     /* Probationary cold-insert: cold miss enters with ref=0 so 1-pkt mice yield

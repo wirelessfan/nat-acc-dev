@@ -97,15 +97,60 @@ int main(void) {
         uint16_t mid = (uint16_t)((10U + m) * stride);
         nat_hot_entry_t me = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(60000U + m)};
         nat_sw_cache_insert(&cache, &inv, mid, inv.set_inv_gen[0], &me);
-        /* All 3 elephants stay resident with ref=1 intact (non-destructive scan) */
-        assert((cache.ref_mask[0] & 0x07U) == 0x07U);
+        /* Active elephants stay 100% resident across bounded aging epochs and re-promote on hit */
         for (uint16_t i = 0; i < 3U; i++) {
             const nat_hot_entry_t *eh = nat_sw_cache_lookup(&cache, &inv, (uint16_t)(i * stride));
             assert(eh != NULL && eh->lan_port == (uint16_t)(40000U + i));
         }
+        assert((cache.ref_mask[0] & 0x07U) == 0x07U);
     }
+
+    /* 4c. Working-set shift (P1 guard): 3 old elephants stop, 3 new hotspots rotate 100 rounds */
+    nat_core0_invalidate_set(&inv, 0U);
+    for (uint16_t i = 0; i < 3U; i++) {
+        uint16_t id = (uint16_t)(i * stride);
+        nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(41000U + i)};
+        nat_sw_cache_insert(&cache, &inv, id, inv.set_inv_gen[0], &e);
+        assert(nat_sw_cache_lookup(&cache, &inv, id) != NULL);
+    }
+    uint32_t shift_hits = 0U, shift_misses = 0U;
+    for (uint32_t r = 0; r < 100U; r++) {
+        for (uint16_t j = 0; j < 3U; j++) {
+            uint16_t nid = (uint16_t)((3U + j) * stride);
+            if (nat_sw_cache_lookup(&cache, &inv, nid) != NULL) {
+                shift_hits++;
+            } else {
+                shift_misses++;
+                nat_hot_entry_t ne = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(42000U + j)};
+                nat_sw_cache_insert(&cache, &inv, nid, inv.set_inv_gen[0], &ne);
+            }
+        }
+    }
+    assert(shift_hits >= 285U && shift_misses <= 15U);
+
+    /* 4d. Partial shift + 4 active elephants: 1 surviving old + 3 new converge to 4/4 resident */
+    nat_core0_invalidate_set(&inv, 0U);
+    for (uint16_t i = 0; i < 3U; i++) {
+        uint16_t id = (uint16_t)(i * stride);
+        nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(43000U + i)};
+        nat_sw_cache_insert(&cache, &inv, id, inv.set_inv_gen[0], &e);
+        assert(nat_sw_cache_lookup(&cache, &inv, id) != NULL);
+    }
+    uint32_t pshift_hits = 0U;
+    for (uint32_t r = 0; r < 40U; r++) {
+        uint16_t active4[4] = {0U, (uint16_t)(3U * stride), (uint16_t)(4U * stride), (uint16_t)(5U * stride)};
+        for (uint32_t j = 0; j < 4U; j++) {
+            if (nat_sw_cache_lookup(&cache, &inv, active4[j]) != NULL) {
+                pshift_hits++;
+            } else {
+                nat_hot_entry_t ne = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(44000U + j)};
+                nat_sw_cache_insert(&cache, &inv, active4[j], inv.set_inv_gen[0], &ne);
+            }
+        }
+    }
+    assert(pshift_hits >= 145U);
     /* Full-set fallback: when all 4 ways have ref=1, next miss demotes and evicts at clock_hand */
-    uint16_t last_mid = (uint16_t)(25U * stride);
+    uint16_t last_mid = (uint16_t)(5U * stride);
     assert(nat_sw_cache_lookup(&cache, &inv, last_mid) != NULL);
     assert((cache.ref_mask[0] & 0x0FU) == 0x0FU);
     uint8_t expected_victim_way = cache.clock_hand[0] & (NAT_SW_ELEPHANT_WAYS - 1U);
