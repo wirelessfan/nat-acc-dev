@@ -1,0 +1,50 @@
+{
+  "reviewed_commit": "2140d90fb3c3d94b6d7db455e13e111d2f8e3339",
+  "parent": "1e38165",
+  "base_elf_commit": "825cfb0",
+  "base_source_relation": "825cfb0 implementation files equal 1e38165/c55483c before cache patch",
+  "date": "2026-12-16",
+  "platform": "Windows",
+  "compiler": "Andes GCC 14.2.0",
+  "full_regression": {
+    "suites": 24,
+    "passed": 24,
+    "exit_code": 0
+  },
+  "native_probe": {
+    "full_set_ref_hand_per_sets": 64,
+    "sets": [
+      8,
+      16,
+      32,
+      64
+    ],
+    "matrix_failed": 0,
+    "phase_shift_failed": 4,
+    "exit_code": 1
+  },
+  "product_ab": {
+    "stable": {
+      "runs": 12,
+      "new_runs": 6,
+      "new_elephant_hits": "90/90",
+      "new_total_dma1": 63,
+      "exit_code": 0
+    },
+    "working_set_shift": {
+      "runs": 12,
+      "new_target_failed": 2,
+      "base_new_hot_hits": "297/300",
+      "new_target_hits": "0/300",
+      "bytes_ok": true,
+      "exit_code": 1
+    }
+  },
+  "hashes": {
+    "sdio_O2.elf": "f2c1e008c0c9f58e3e6fa79d774776f670bc0f130bcd5162b2dc77b794b7fdd8",
+    "sdio_Os.elf": "fabc8955e372ace37727a08a106a0877c62cf605118e971ee77bc6a4085df239",
+    "base_sdio_O2.elf": "13116d4796bc3e817da42f2a4aecea4323e73d4a92b6dc946b5c9ae9950b4235",
+    "base_sdio_Os.elf": "b2f5b4be0ec02c161f706bba6e65e6e6eb5071ec35bc47efa5cdb8bc744a2b23",
+    "u380_vp.exe": "d812bf2eb9baa582fe2598ef37c5d42163a5f9b10629b2c4589c6d4585bd946d"
+  }
+}

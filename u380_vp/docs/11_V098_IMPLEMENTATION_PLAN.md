@@ -4,6 +4,8 @@
 
 Stage3联合复审：[1e38165 Windows1,586/1,586及24/24均通过](../../reviews/v098-1e38165/README.md)。独立发现评测门禁未拒绝坏payload、UL供给漏计和重叠率推导失真3项P1；请在feat/v098-stage3-evaluation修正脚本/报告，暂不冻结或合并Stage3。固件/VP实现与c55483c相同，本轮未发现新的固件回归。
 
+独立缓存实验：[2140d90 Windows24/24通过、稳定热点收益确认](../../reviews/v098-2140d90/README.md)，但热点切换出现target 99%→0%命中P1，建议补有界老化/准入后再决定合入。该缓存分支父提交为未冻结Stage3，后续勿直接merge连带评测提交；本轮缓存实现未合入master。
+
 产品Stage1/2已完成CMD/RSP DL冷miss流水与原生DW后端接入，并保留target兼容。UL及失效重取仍有同步查表路径，40 µs SDIO线缆未提前完成的边界继续明确报告，80 µs全线缆合约独立通过。32KiB DLM/ROM分段仍是拟议目标。
 
 **下一步只做Stage3三路综合评测与资源收口**，从最新master直接切 `feat/v098-stage3-evaluation`，执行[Stage3任务书](12_V098_STAGE3_EVALUATION.md)。不从旧开发分支嵌套派生，不把产品评测与新ROM/DLM布局一起实施。

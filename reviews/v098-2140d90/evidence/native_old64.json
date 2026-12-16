@@ -1,0 +1,4 @@
+{
+  "exit_code": 0,
+  "stdout": "sets=64 new_hot_hits=297 new_hot_misses=3 stale_old_residents=1 ref_mask=15\n"
+}

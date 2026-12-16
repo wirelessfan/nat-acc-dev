@@ -1,0 +1,30 @@
+[
+  {
+    "sets": 8,
+    "matrix_exit": 0,
+    "matrix_stdout": "SETS=8 full-set ref/hand matrix 64/64 PASS\n",
+    "phase_shift_exit": 1,
+    "phase_shift_stdout": "sets=8 new_hot_hits=0 new_hot_misses=300 stale_old_residents=3 ref_mask=7\n"
+  },
+  {
+    "sets": 16,
+    "matrix_exit": 0,
+    "matrix_stdout": "SETS=16 full-set ref/hand matrix 64/64 PASS\n",
+    "phase_shift_exit": 1,
+    "phase_shift_stdout": "sets=16 new_hot_hits=0 new_hot_misses=300 stale_old_residents=3 ref_mask=7\n"
+  },
+  {
+    "sets": 32,
+    "matrix_exit": 0,
+    "matrix_stdout": "SETS=32 full-set ref/hand matrix 64/64 PASS\n",
+    "phase_shift_exit": 1,
+    "phase_shift_stdout": "sets=32 new_hot_hits=0 new_hot_misses=300 stale_old_residents=3 ref_mask=7\n"
+  },
+  {
+    "sets": 64,
+    "matrix_exit": 0,
+    "matrix_stdout": "SETS=64 full-set ref/hand matrix 64/64 PASS\n",
+    "phase_shift_exit": 1,
+    "phase_shift_stdout": "sets=64 new_hot_hits=0 new_hot_misses=300 stale_old_residents=3 ref_mask=7\n"
+  }
+]
