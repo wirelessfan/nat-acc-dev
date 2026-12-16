@@ -574,6 +574,18 @@ static u380_dw_dmac_ctx_t g_dw_dma2;
 
 /* Single compact hot-state struct in DLM: all fields reachable via 1 base register (RV32E-friendly!) */
 typedef struct {
+    uint32_t       seq;
+    uint32_t       min_seq;
+    uint32_t       tag;
+    uintptr_t      mmio_base;
+    u380_dw_lli_t *lli_pool;
+    uint8_t        mode;
+    uint8_t        last_lli;
+    uint8_t        lli_cap;
+    uint8_t        rsv;
+} dw_ch_t; /* 24 B per channel -> 4 channels = 96 B (net -20 B DLM vs parallel arrays) */
+
+typedef struct {
     uint8_t        active_mask;
     uint8_t        stg_cnt;
     uint8_t        stg_ch;
@@ -593,14 +605,7 @@ typedef struct {
     uint32_t       ctl_h_valid;
     uint32_t       ctl_h_last;
     uint32_t       ctl_l_w[4];
-    uint32_t       ch_seq[4];
-    uint32_t       ch_min_seq[4];
-    uint32_t       ch_tag[4];
-    uintptr_t      ch_base[4];
-    u380_dw_lli_t *lli_pool[4];
-    uint32_t       lli_bus[4];
-    uint8_t        ch_mode[4];
-    uint8_t        ch_last_lli[4];
+    dw_ch_t        ch[4];
 } dw_hot_t;
 
 static dw_hot_t g_dw;
@@ -612,9 +617,12 @@ static inline uint32_t dw_ctz4(uint32_t m) {
 
 static inline uint32_t dw_width_enc(uint32_t m) {
     if (__builtin_expect((m & 7U) == 0U, 1)) return U380_DW_TR_WIDTH_64;
-    if ((m & 3U) == 0U) return U380_DW_TR_WIDTH_32;
-    if ((m & 1U) == 0U) return U380_DW_TR_WIDTH_16;
-    return U380_DW_TR_WIDTH_8;
+    if ((m & 1U) != 0U) return U380_DW_TR_WIDTH_8;
+    return ((m & 3U) == 0U) ? U380_DW_TR_WIDTH_32 : U380_DW_TR_WIDTH_16;
+}
+
+static inline uint32_t dw_ctl_l_for_w(uint32_t ctl_base, uint32_t w) {
+    return ctl_base | (w << U380_DW_CTL_L_SRC_WIDTH_POS) | (w << U380_DW_CTL_L_DST_WIDTH_POS);
 }
 
 static inline u380_dw_lli_t *dw_dma2_lli_pool(uint32_t ch, uint32_t *out_cap) {
@@ -639,12 +647,13 @@ static __attribute__((noinline)) void dw_dma2_init(n22_sdio_ctrl_t *ctrl) {
     g_dw.stg_max_seq  = 0U;
     g_dw.stg_ptr      = (u380_dw_lli_t *)0;
     for (uint32_t c = 0U; c < U380_DW_DMAC_DEFAULT_CHANS; ++c) {
-        g_dw.ch_seq[c]      = 0U;
-        g_dw.ch_min_seq[c]  = 0U;
-        g_dw.ch_tag[c]      = 0U;
-        g_dw.ch_mode[c]     = U380_DW_MODE_NONE;
-        g_dw.ch_last_lli[c] = 0xFFU;
-        g_dw.ch_base[c]     = DMA2_SG_MMIO_BASE + U380_DW_CHAN_BASE(c);
+        dw_ch_t *ch = &g_dw.ch[c];
+        ch->seq       = 0U;
+        ch->min_seq   = 0U;
+        ch->tag       = 0U;
+        ch->mode      = U380_DW_MODE_NONE;
+        ch->last_lli  = 0xFFU;
+        ch->mmio_base = DMA2_SG_MMIO_BASE + U380_DW_CHAN_BASE(c);
     }
     ctrl->fw_dw_enabled      = 0U;
     ctrl->fw_dw_kicks        = 0U;
@@ -662,17 +671,15 @@ static __attribute__((noinline)) void dw_dma2_init(n22_sdio_ctrl_t *ctrl) {
     }
 
     /* Pre-compute invariant M2M CFG/CTL templates */
-    uint32_t ctl_l_base = 0U;
     u380_dw_encode_cfg(&g_dw_dma2, U380_DW_DIR_M2M, U380_DW_MBLK_CONTIGUOUS, 0U,
                        g_dw_dma2.ch[0].perf.osr_lmt, &g_dw.cfg_single_l, &g_dw.cfg_single_h);
     u380_dw_encode_cfg(&g_dw_dma2, U380_DW_DIR_M2M, U380_DW_MBLK_LLI, 0U,
                        g_dw_dma2.ch[0].perf.osr_lmt, &g_dw.cfg_lli_l, &g_dw.cfg_lli_h);
+    uint32_t ctl_l_base = 0U;
     u380_dw_build_ctl(U380_DW_DIR_M2M, 0U, &g_dw_dma2.ch[0].perf, 0U, 0U, 0U,
                       &ctl_l_base, &g_dw.ctl_h_base);
     for (uint32_t w = 0U; w < 4U; ++w) {
-        g_dw.ctl_l_w[w] = ctl_l_base |
-                          (w << U380_DW_CTL_L_SRC_WIDTH_POS) |
-                          (w << U380_DW_CTL_L_DST_WIDTH_POS);
+        g_dw.ctl_l_w[w] = dw_ctl_l_for_w(ctl_l_base, w);
     }
     g_dw.ctl_h_valid = g_dw.ctl_h_base | U380_DW_CTL_H_LLI_VALID;
     g_dw.ctl_h_last  = g_dw.ctl_h_valid | U380_DW_CTL_H_LLI_LAST | U380_DW_CTL_H_IOC_BLKTFR;
@@ -681,8 +688,9 @@ static __attribute__((noinline)) void dw_dma2_init(n22_sdio_ctrl_t *ctrl) {
     for (uint32_t c = 0U; c < U380_DW_DMAC_DEFAULT_CHANS; ++c) {
         uint32_t cap = 0U;
         u380_dw_lli_t *pool = dw_dma2_lli_pool(c, &cap);
-        g_dw.lli_pool[c] = pool;
-        g_dw.lli_bus[c]  = u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)&pool[0]);
+        dw_ch_t *ch = &g_dw.ch[c];
+        ch->lli_pool = pool;
+        ch->lli_cap  = (uint8_t)cap;
         uint32_t *wp = (uint32_t *)(void *)pool;
         uint32_t words = cap * (U380_DW_DMAC_LLI_SIZE / 4U);
         for (uint32_t w = 0U; w < words; ++w) wp[w] = 0U;
@@ -693,11 +701,7 @@ static __attribute__((noinline)) void dw_dma2_init(n22_sdio_ctrl_t *ctrl) {
             pool[k].ctl_h = g_dw.ctl_h_valid;
         }
 
-        /* Pre-program invariant channel registers (32-bit bus space: *_H = 0).
-         * Enable ONLY error/abort bits in INTSTATUS_ENA so global DMAC_INTSTATUS is 0
-         * on error-free completions -> 0 per-channel INTSTATUS/INTCLEAR MMIOs on fast path!
-         * Normal completion is detected via CHEN_L hardware auto-clear. */
-        uintptr_t ch_base = g_dw.ch_base[c];
+        uintptr_t ch_base = ch->mmio_base;
         uint32_t irq_mask = U380_DW_IRQ_ALL_ERR | U380_DW_IRQ_CH_ABORTED;
         u380_dw_mmio_w32(ch_base, U380_DW_CH_INTCLEAR, U380_DW_IRQ_ALL);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_INTSTATUS_ENA, irq_mask);
@@ -717,11 +721,12 @@ static __attribute__((noinline)) void dw_dma2_handle_err_chans(uint32_t err_chan
     while (err_chans != 0U) {
         uint32_t c = dw_ctz4(err_chans);
         err_chans &= (err_chans - 1U);
-        uintptr_t ch_base = g_dw.ch_base[c];
+        dw_ch_t *ch = &g_dw.ch[c];
+        uintptr_t ch_base = ch->mmio_base;
         uint32_t istat = u380_dw_mmio_r32(ch_base, U380_DW_CH_INTSTATUS);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_INTCLEAR, U380_DW_IRQ_ALL);
         if ((istat & (U380_DW_IRQ_ALL_ERR | U380_DW_IRQ_CH_ABORTED)) != 0U) {
-            g_dw.err_tag_mask |= (1U << (g_dw.ch_tag[c] & 31U));
+            g_dw.err_tag_mask |= (1U << (ch->tag & 31U));
             ctrl->fw_dw_errs++;
         }
     }
@@ -734,7 +739,7 @@ static __attribute__((noinline)) void dw_dma2_recompute_done_seq(uint32_t done_m
         while (done_mask != 0U) {
             uint32_t c = dw_ctz4(done_mask);
             done_mask &= (done_mask - 1U);
-            uint32_t s = dw->ch_seq[c];
+            uint32_t s = dw->ch[c].seq;
             if ((int32_t)(s - dw->done_seq) > 0) dw->done_seq = s;
         }
         return;
@@ -744,7 +749,7 @@ static __attribute__((noinline)) void dw_dma2_recompute_done_seq(uint32_t done_m
     while (act != 0U) {
         uint32_t c = dw_ctz4(act);
         act &= (act - 1U);
-        uint32_t s = dw->ch_min_seq[c];
+        uint32_t s = dw->ch[c].min_seq;
         if (!has || (int32_t)(s - mn) < 0) { mn = s; has = 1U; }
     }
     dw->done_seq = mn - 1U;
@@ -753,19 +758,25 @@ static __attribute__((noinline)) void dw_dma2_recompute_done_seq(uint32_t done_m
 static inline void dw_dma2_reap_done_mask(uint32_t done_mask) {
     dw_hot_t *dw = &g_dw;
     u380_dw_io_fence_ir();
-    /* Single global DMAC_INTSTATUS read checks ALL done channels for errors in 1 MMIO! */
     uint32_t err_chans = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & done_mask;
     if (__builtin_expect(err_chans != 0U, 0)) {
         dw_dma2_handle_err_chans(err_chans);
     }
-    dw->active_mask &= (uint8_t)~done_mask;
-    if (__builtin_expect((dw->active_mask & 0xEU) == 0U && dw->stg_cnt != 0U, 1)) {
-        /* Fast path: only Ch0 or nothing active, TX staged -> done_seq = stg_min_seq - 1 */
-        dw->done_seq = dw->stg_min_seq - 1U;
-    } else if (__builtin_expect(!(done_mask == 1U && (dw->active_mask & 0xEU) != 0U), 0)) {
-        /* If only Ch0 finished while TX channels are still active, global done_seq is unchanged */
-        dw_dma2_recompute_done_seq(done_mask);
+    uint32_t rem = (uint32_t)dw->active_mask & ~done_mask;
+    dw->active_mask = (uint8_t)rem;
+    if (__builtin_expect(dw->stg_cnt == 0U, 1)) {
+        if (__builtin_expect(rem == 0U, 1)) {
+            if (__builtin_expect((done_mask & (done_mask - 1U)) == 0U, 1)) {
+                uint32_t s = dw->ch[dw_ctz4(done_mask)].seq;
+                if ((int32_t)(s - dw->done_seq) > 0) dw->done_seq = s;
+                return;
+            }
+        } else if (__builtin_expect((rem & (rem - 1U)) == 0U, 1)) {
+            dw->done_seq = dw->ch[dw_ctz4(rem)].min_seq - 1U;
+            return;
+        }
     }
+    dw_dma2_recompute_done_seq(done_mask);
 }
 
 static inline void dw_dma2_wait_chan(uint32_t ch) {
@@ -793,36 +804,70 @@ static __attribute__((noinline)) void dw_dma2_poll_all(void) {
     }
 }
 
+static inline uint32_t dw_dma2_pick_pair(uint32_t primary, uint32_t secondary) {
+    uint32_t pbit = 1U << primary;
+    uint32_t sbit = 1U << secondary;
+    uint32_t act = g_dw.active_mask;
+    if (__builtin_expect((act & pbit) == 0U, 1)) return primary;
+    if ((act & sbit) == 0U) return secondary;
+    dw_dma2_poll_all();
+    act = g_dw.active_mask;
+    if ((act & pbit) == 0U) return primary;
+    if ((act & sbit) == 0U) return secondary;
+    return primary;
+}
+
 static inline uint32_t dw_dma2_pick_chan(uint32_t tag) {
-    /* USB TX must stay strictly ordered on Ch1 (prev_hdr_ddr + 4 patch ordering).
-     * SDIO TX ping-pongs across Ch2 and Ch1 (keeping Ch0 free for Prefetch and Ch3 for UL).
-     * Checks g_dw.active_mask first (0 MMIO when idle!) before polling CHEN_L once. */
+    if (__builtin_expect(tag == DMA2_TAG_SDIO_TX, 1)) {
+        return dw_dma2_pick_pair(2U, 1U);
+    }
+    if (__builtin_expect(tag >= DMA2_TAG_PF_BASE, 0)) {
+        uint32_t act = g_dw.active_mask;
+        return ((act & 1U) == 0U) ? 0U : (((act & 8U) == 0U) ? 3U : 0U);
+    }
     if (tag == DMA2_TAG_USB_TX || tag == DMA2_TAG_L3_TX) return 1U;
-    if (tag == DMA2_TAG_SDIO_TX) {
-        uint32_t act = g_dw.active_mask;
-        if ((act & (1U << 2)) == 0U) return 2U;
-        if ((act & (1U << 1)) == 0U) return 1U;
-        dw_dma2_poll_all();
-        act = g_dw.active_mask;
-        if ((act & (1U << 2)) == 0U) return 2U;
-        if ((act & (1U << 1)) == 0U) return 1U;
-        return 2U;
-    }
-    if (tag >= DMA2_TAG_SDIO_STAGE_BASE && tag < (DMA2_TAG_SDIO_STAGE_BASE + 8U)) return 2U;
-    if (tag == DMA2_TAG_UL) {
-        uint32_t act = g_dw.active_mask;
-        if ((act & (1U << 3)) == 0U) return 3U;
-        if ((act & (1U << 0)) == 0U) return 0U;
-        dw_dma2_poll_all();
-        act = g_dw.active_mask;
-        if ((act & (1U << 3)) == 0U) return 3U;
-        if ((act & (1U << 0)) == 0U) return 0U;
-        return 3U;
-    }
+    if (tag >= DMA2_TAG_SDIO_STAGE_BASE) return 2U;
+    if (tag == DMA2_TAG_UL) return dw_dma2_pick_pair(3U, 0U);
     if (tag == DMA2_TAG_PUNT) return 3U;
-    if ((g_dw.active_mask & (1U << 0)) == 0U) return 0U;
-    if ((g_dw.active_mask & (1U << 3)) == 0U) return 3U;
-    return 0U;
+    uint32_t act = g_dw.active_mask;
+    return ((act & 1U) == 0U) ? 0U : (((act & 8U) == 0U) ? 3U : 0U);
+}
+
+static inline void dw_dma2_patch_tail_and_kick(
+    n22_sdio_ctrl_t *ctrl, dw_hot_t *dw, dw_ch_t *c,
+    uint32_t ch_idx, uint32_t n, uint32_t min_seq, uint32_t max_seq, uint32_t tag) {
+    uint32_t new_last = n - 1U;
+    uint32_t prev = c->last_lli;
+    u380_dw_lli_t *pool = c->lli_pool;
+    if (__builtin_expect(new_last != prev, 0)) {
+        if (prev != 0xFFU) {
+            pool[prev].llp_l = u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)&pool[prev + 1U]);
+            pool[prev].ctl_h = dw->ctl_h_valid;
+        }
+        pool[new_last].llp_l = 0U;
+        pool[new_last].ctl_h = dw->ctl_h_last;
+        c->last_lli = (uint8_t)new_last;
+    }
+
+    uintptr_t ch_base = c->mmio_base;
+    u380_dw_mmio_w32(ch_base, U380_DW_CH_LLP_L, u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)pool));
+    if (__builtin_expect(c->mode != U380_DW_MODE_LLI, 0)) {
+        u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_lli_l);
+        u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_lli_h);
+        c->mode = U380_DW_MODE_LLI;
+    }
+    uint32_t bit = 1U << ch_idx;
+    dw->active_mask |= (uint8_t)bit;
+    c->min_seq = min_seq;
+    c->seq     = max_seq;
+    c->tag     = tag;
+    ctrl->fw_dw_kicks++;
+    ctrl->fw_dw_lli_chains++;
+    ctrl->fw_dw_lli_descs += n;
+
+    u380_dw_io_fence_wo();
+    u380_dw_mmio_w32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L,
+                     bit | (bit << U380_DW_CHEN_WE_SHIFT_8CH));
 }
 
 static __attribute__((noinline)) void dw_dma2_flush_staged(n22_sdio_ctrl_t *ctrl) {
@@ -830,30 +875,8 @@ static __attribute__((noinline)) void dw_dma2_flush_staged(n22_sdio_ctrl_t *ctrl
     uint32_t n = dw->stg_cnt;
     if (n == 0U) return;
     uint32_t ch = dw->stg_ch;
-    u380_dw_lli_t *last = dw->stg_ptr - 1U;
-    last->llp_l = 0U;
-    last->ctl_h = dw->ctl_h_last;
-    dw->ch_last_lli[ch] = (uint8_t)(n - 1U);
-
-    uintptr_t ch_base = dw->ch_base[ch];
-    u380_dw_mmio_w32(ch_base, U380_DW_CH_LLP_L, dw->lli_bus[ch]);
-    if (__builtin_expect(dw->ch_mode[ch] != U380_DW_MODE_LLI, 0)) {
-        u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_lli_l);
-        u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_lli_h);
-        dw->ch_mode[ch] = U380_DW_MODE_LLI;
-    }
-    dw->active_mask    |= (uint8_t)(1U << ch);
-    dw->ch_min_seq[ch]  = dw->stg_min_seq;
-    dw->ch_seq[ch]      = dw->stg_max_seq;
-    dw->ch_tag[ch]      = dw->stg_tag;
-    dw->stg_cnt         = 0U;
-    ctrl->fw_dw_kicks++;
-    ctrl->fw_dw_lli_chains++;
-    ctrl->fw_dw_lli_descs += n;
-
-    u380_dw_io_fence_wo();
-    u380_dw_mmio_w32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L,
-                     (1U << ch) | (1U << (ch + U380_DW_CHEN_WE_SHIFT_8CH)));
+    dw->stg_cnt = 0U;
+    dw_dma2_patch_tail_and_kick(ctrl, dw, &dw->ch[ch], ch, n, dw->stg_min_seq, dw->stg_max_seq, dw->stg_tag);
 }
 
 static __attribute__((noinline)) uint32_t dw_dma2_completed_cnt(void) {
@@ -863,13 +886,12 @@ static __attribute__((noinline)) uint32_t dw_dma2_completed_cnt(void) {
     return dw->done_seq;
 }
 
-/* Inline single-channel kick helper (no extra call frame when embedded in xfer/submit_async) */
 static inline void dw_dma2_kick_single_inline(
-    n22_sdio_ctrl_t *ctrl, uint32_t ch,
+    n22_sdio_ctrl_t *ctrl, uint32_t ch_idx,
     uint32_t src_addr, uint32_t dst_addr, uint32_t len,
     uint32_t tag, uint32_t seq) {
     dw_hot_t *dw = &g_dw;
-    if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch, 0)) {
+    if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch_idx, 0)) {
         dw_dma2_flush_staged(ctrl);
     }
     uint32_t src_bus  = u380_dw_n22_cpu_to_bus(src_addr);
@@ -878,38 +900,40 @@ static inline void dw_dma2_kick_single_inline(
     uint32_t block_ts = (len >> w_enc) - 1U;
     uint32_t ctl_l    = dw->ctl_l_w[w_enc];
 
-    dw_dma2_wait_chan(ch);
+    dw_dma2_wait_chan(ch_idx);
 
-    uintptr_t ch_base = dw->ch_base[ch];
+    dw_ch_t *c = &dw->ch[ch_idx];
+    uintptr_t ch_base = c->mmio_base;
     u380_dw_mmio_w32(ch_base, U380_DW_CH_SAR_L, src_bus);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_DAR_L, dst_bus);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_BLOCK_TS, block_ts);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_CTL_L, ctl_l);
-    if (__builtin_expect(dw->ch_mode[ch] != U380_DW_MODE_SINGLE, 0)) {
+    if (__builtin_expect(c->mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[ch] = U380_DW_MODE_SINGLE;
+        c->mode = U380_DW_MODE_SINGLE;
     }
 
-    dw->active_mask    |= (uint8_t)(1U << ch);
-    dw->ch_min_seq[ch]  = seq;
-    dw->ch_seq[ch]      = seq;
-    dw->ch_tag[ch]      = tag;
+    uint32_t bit = 1U << ch_idx;
+    dw->active_mask |= (uint8_t)bit;
+    c->min_seq = seq;
+    c->seq     = seq;
+    c->tag     = tag;
     ctrl->fw_dw_kicks++;
     ctrl->fw_dw_single_xfers++;
 
     u380_dw_io_fence_wo();
     u380_dw_mmio_w32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L,
-                     (1U << ch) | (1U << (ch + U380_DW_CHEN_WE_SHIFT_8CH)));
+                     bit | (bit << U380_DW_CHEN_WE_SHIFT_8CH));
 }
 
 static __attribute__((noinline)) int dw_dma2_xfer_other(
     n22_sdio_ctrl_t *ctrl, uint32_t src_addr, uint32_t dst_addr, uint32_t len, uint32_t tag) {
     dw_hot_t *dw = &g_dw;
-    uint32_t ch = dw_dma2_pick_chan(tag);
-    uint32_t bit = 1U << ch;
-    if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch, 0)) {
+    uint32_t ch_idx = dw_dma2_pick_chan(tag);
+    uint32_t bit = 1U << ch_idx;
+    if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch_idx, 0)) {
         dw_dma2_flush_staged(ctrl);
     }
     uint32_t src_bus  = u380_dw_n22_cpu_to_bus(src_addr);
@@ -919,19 +943,20 @@ static __attribute__((noinline)) int dw_dma2_xfer_other(
     uint32_t ctl_l    = dw->ctl_l_w[w_enc];
 
     if (__builtin_expect((dw->active_mask & bit) != 0U, 0)) {
-        dw_dma2_wait_chan(ch);
+        dw_dma2_wait_chan(ch_idx);
     }
 
-    uintptr_t ch_base = dw->ch_base[ch];
+    dw_ch_t *c = &dw->ch[ch_idx];
+    uintptr_t ch_base = c->mmio_base;
     u380_dw_mmio_w32(ch_base, U380_DW_CH_SAR_L, src_bus);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_DAR_L, dst_bus);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_BLOCK_TS, block_ts);
     u380_dw_mmio_w32(ch_base, U380_DW_CH_CTL_L, ctl_l);
-    if (__builtin_expect(dw->ch_mode[ch] != U380_DW_MODE_SINGLE, 0)) {
+    if (__builtin_expect(c->mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[ch] = U380_DW_MODE_SINGLE;
+        c->mode = U380_DW_MODE_SINGLE;
     }
     g_dma2_submitted++;
     ctrl->fw_dma2_kicks++;
@@ -944,7 +969,7 @@ static __attribute__((noinline)) int dw_dma2_xfer_other(
     u380_dw_io_fence_ir();
     uint32_t err = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & bit;
     if (__builtin_expect(err != 0U, 0)) {
-        dw->ch_tag[ch] = tag;
+        c->tag = tag;
         dw_dma2_handle_err_chans(err);
         dw->err_tag_mask &= ~(1U << (tag & 31U));
         return -1;
@@ -976,11 +1001,11 @@ static __attribute__((noinline)) int dw_dma2_xfer(
     u380_dw_mmio_w32(ch3, U380_DW_CH_DAR_L, dst_bus);
     u380_dw_mmio_w32(ch3, U380_DW_CH_BLOCK_TS, (len >> w_enc) - 1U);
     u380_dw_mmio_w32(ch3, U380_DW_CH_CTL_L, dw->ctl_l_w[w_enc]);
-    if (__builtin_expect(dw->ch_mode[3] != U380_DW_MODE_SINGLE, 0)) {
+    if (__builtin_expect(dw->ch[3].mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch3, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch3, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch3, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[3] = U380_DW_MODE_SINGLE;
+        dw->ch[3].mode = U380_DW_MODE_SINGLE;
     }
     g_dma2_submitted++;
     ctrl->fw_dma2_kicks++;
@@ -993,7 +1018,7 @@ static __attribute__((noinline)) int dw_dma2_xfer(
     u380_dw_io_fence_ir();
     uint32_t err = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & 8U;
     if (__builtin_expect(err != 0U, 0)) {
-        dw->ch_tag[3] = DMA2_TAG_UL;
+        dw->ch[3].tag = DMA2_TAG_UL;
         dw_dma2_handle_err_chans(err);
         dw->err_tag_mask &= ~(1U << (DMA2_TAG_UL & 31U));
         return -1;
@@ -1001,7 +1026,6 @@ static __attribute__((noinline)) int dw_dma2_xfer(
     return 0;
 }
 
-/* Flat 2-segment parallel UL TX transfer (Ch3 + Ch0: 1 call, 1 CHEN doorbell, 1 wait, 1 INTSTATUS check!) */
 static __attribute__((noinline)) int dw_dma2_xfer2_ul(
     n22_sdio_ctrl_t *ctrl,
     uint32_t src0, uint32_t dst0, uint32_t len0,
@@ -1010,7 +1034,6 @@ static __attribute__((noinline)) int dw_dma2_xfer2_ul(
     if (__builtin_expect((dw->active_mask & 0x9U) != 0U, 0)) {
         dw_dma2_wait_chans_mask(dw->active_mask & 0x9U);
     }
-    /* src0 is always DLM (rx_scratch), dst0/src1/dst1 are always DDR (no range-check needed!) */
     uint32_t s0 = src0 + (U380_N22_DLM_BUS_BASE - U380_N22_DLM_CPU_BASE);
     uint32_t d0 = dst0;
     uint32_t w0 = dw_width_enc(s0 | d0 | len0);
@@ -1019,11 +1042,11 @@ static __attribute__((noinline)) int dw_dma2_xfer2_ul(
     u380_dw_mmio_w32(ch3, U380_DW_CH_DAR_L, d0);
     u380_dw_mmio_w32(ch3, U380_DW_CH_BLOCK_TS, (len0 >> w0) - 1U);
     u380_dw_mmio_w32(ch3, U380_DW_CH_CTL_L, dw->ctl_l_w[w0]);
-    if (__builtin_expect(dw->ch_mode[3] != U380_DW_MODE_SINGLE, 0)) {
+    if (__builtin_expect(dw->ch[3].mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch3, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch3, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch3, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[3] = U380_DW_MODE_SINGLE;
+        dw->ch[3].mode = U380_DW_MODE_SINGLE;
     }
 
     uint32_t s1 = src1;
@@ -1034,11 +1057,11 @@ static __attribute__((noinline)) int dw_dma2_xfer2_ul(
     u380_dw_mmio_w32(ch0, U380_DW_CH_DAR_L, d1);
     u380_dw_mmio_w32(ch0, U380_DW_CH_BLOCK_TS, (len1 >> w1) - 1U);
     u380_dw_mmio_w32(ch0, U380_DW_CH_CTL_L, dw->ctl_l_w[w1]);
-    if (__builtin_expect(dw->ch_mode[0] != U380_DW_MODE_SINGLE, 0)) {
+    if (__builtin_expect(dw->ch[0].mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch0, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch0, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch0, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[0] = U380_DW_MODE_SINGLE;
+        dw->ch[0].mode = U380_DW_MODE_SINGLE;
     }
 
     g_dma2_submitted += 2U;
@@ -1052,8 +1075,8 @@ static __attribute__((noinline)) int dw_dma2_xfer2_ul(
     u380_dw_io_fence_ir();
     uint32_t err = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & 0x9U;
     if (__builtin_expect(err != 0U, 0)) {
-        dw->ch_tag[3] = DMA2_TAG_UL;
-        dw->ch_tag[0] = DMA2_TAG_UL;
+        dw->ch[3].tag = DMA2_TAG_UL;
+        dw->ch[0].tag = DMA2_TAG_UL;
         dw_dma2_handle_err_chans(err);
         dw->err_tag_mask &= ~(1U << (DMA2_TAG_UL & 31U));
         return -1;
@@ -1070,16 +1093,10 @@ static inline void dw_dma2_stage_append(n22_sdio_ctrl_t *ctrl, uint32_t src_addr
     if (dw->stg_cnt == 0U) {
         uint32_t ch = dw_dma2_pick_chan(tag);
         dw_dma2_wait_chan(ch);
-        u380_dw_lli_t *pool = dw->lli_pool[ch];
-        uint32_t prev = dw->ch_last_lli[ch];
-        if (__builtin_expect(prev != 0xFFU, 1)) {
-            pool[prev].llp_l = u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)&pool[prev + 1U]);
-            pool[prev].ctl_h = dw->ctl_h_valid;
-        }
         dw->stg_ch      = (uint8_t)ch;
         dw->stg_tag     = tag;
         dw->stg_min_seq = seq;
-        dw->stg_ptr     = pool;
+        dw->stg_ptr     = dw->ch[ch].lli_pool;
     }
     u380_dw_lli_t *it = dw->stg_ptr++;
     uint32_t src_bus  = u380_dw_n22_cpu_to_bus(src_addr);
@@ -1108,18 +1125,23 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_async_other(
 static __attribute__((noinline)) uint32_t dw_dma2_submit_async(
     n22_sdio_ctrl_t *ctrl, uint32_t src_addr, uint32_t dst_addr, uint32_t len, uint32_t tag) {
     dw_hot_t *dw = &g_dw;
-    g_dma2_submitted++;
-    uint32_t seq = g_dma2_submitted;
+    uint32_t seq = ++g_dma2_submitted;
     ctrl->fw_dma2_kicks++;
 
-    /* Fast-path: DL header prefetch directly onto Ch0 (constant MMIO base, 0 helper calls) */
     if (__builtin_expect(tag < DMA2_TAG_PF_BASE, 0)) {
         return dw_dma2_submit_async_other(ctrl, src_addr, dst_addr, len, tag, seq);
     }
-    /* DL prefetch: src is always DDR, dst is always DLM (+58 => 2B-aligned, so w=1 for even len!) */
     uint32_t s = src_addr;
     uint32_t d = dst_addr + (U380_N22_DLM_BUS_BASE - U380_N22_DLM_CPU_BASE);
-    uint32_t w = ((len & 1U) == 0U && ((d & 2U) != 0U)) ? U380_DW_TR_WIDTH_16 : dw_width_enc(s | d | len);
+    uint32_t block_ts, ctl_l;
+    if (__builtin_expect(((len & 1U) == 0U) && ((d & 2U) != 0U), 1)) {
+        block_ts = (len >> 1) - 1U;
+        ctl_l    = dw->ctl_l_w[U380_DW_TR_WIDTH_16];
+    } else {
+        uint32_t w = dw_width_enc(s | d | len);
+        block_ts = (len >> w) - 1U;
+        ctl_l    = dw->ctl_l_w[w];
+    }
     if (__builtin_expect((dw->active_mask & 1U) != 0U, 1)) {
         while ((u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L) & 1U) != 0U) { }
         u380_dw_io_fence_ir();
@@ -1128,23 +1150,23 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_async(
             dw_dma2_handle_err_chans(err0);
         }
         dw->active_mask &= (uint8_t)~1U;
-        if ((dw->active_mask | dw->stg_cnt) == 0U) dw->done_seq = dw->ch_seq[0];
+        if ((dw->active_mask | dw->stg_cnt) == 0U) dw->done_seq = dw->ch[0].seq;
     }
     uintptr_t ch0 = DMA2_SG_MMIO_BASE + U380_DW_CHAN_BASE(0U);
     u380_dw_mmio_w32(ch0, U380_DW_CH_SAR_L, s);
     u380_dw_mmio_w32(ch0, U380_DW_CH_DAR_L, d);
-    u380_dw_mmio_w32(ch0, U380_DW_CH_BLOCK_TS, (len >> w) - 1U);
-    u380_dw_mmio_w32(ch0, U380_DW_CH_CTL_L, dw->ctl_l_w[w]);
-    if (__builtin_expect(dw->ch_mode[0] != U380_DW_MODE_SINGLE, 0)) {
+    u380_dw_mmio_w32(ch0, U380_DW_CH_BLOCK_TS, block_ts);
+    u380_dw_mmio_w32(ch0, U380_DW_CH_CTL_L, ctl_l);
+    if (__builtin_expect(dw->ch[0].mode != U380_DW_MODE_SINGLE, 0)) {
         u380_dw_mmio_w32(ch0, U380_DW_CH_CTL_H, dw->ctl_h_base);
         u380_dw_mmio_w32(ch0, U380_DW_CH_CFG_L, dw->cfg_single_l);
         u380_dw_mmio_w32(ch0, U380_DW_CH_CFG_H, dw->cfg_single_h);
-        dw->ch_mode[0] = U380_DW_MODE_SINGLE;
+        dw->ch[0].mode = U380_DW_MODE_SINGLE;
     }
-    dw->active_mask  |= 1U;
-    dw->ch_min_seq[0] = seq;
-    dw->ch_seq[0]     = seq;
-    dw->ch_tag[0]     = tag;
+    dw->active_mask |= 1U;
+    dw->ch[0].min_seq = seq;
+    dw->ch[0].seq     = seq;
+    dw->ch[0].tag     = tag;
     ctrl->fw_dw_kicks++;
     ctrl->fw_dw_single_xfers++;
     u380_dw_io_fence_wo();
@@ -1152,7 +1174,6 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_async(
     return seq;
 }
 
-/* Flat 1-call 2-segment SDIO TX async submitter (6 args = a0..a5, ZERO stack args!) */
 static __attribute__((noinline)) uint32_t dw_dma2_submit_sdio_tx3(
     n22_sdio_ctrl_t *ctrl,
     uint32_t s1, uint32_t cur_ddr, uint32_t l1,
@@ -1175,23 +1196,16 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_sdio_tx3(
             ch = ((act & 4U) == 0U) ? 2U : (((act & 2U) == 0U) ? 1U : 2U);
             dw_dma2_wait_chan(ch);
         }
-        u380_dw_lli_t *pool = dw->lli_pool[ch];
-        uint32_t prev = dw->ch_last_lli[ch];
-        if (__builtin_expect(prev != 0xFFU, 1)) {
-            pool[prev].llp_l = u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)&pool[prev + 1U]);
-            pool[prev].ctl_h = dw->ctl_h_valid;
-        }
         dw->stg_ch      = (uint8_t)ch;
         dw->stg_tag     = DMA2_TAG_SDIO_TX;
         dw->stg_min_seq = seq1;
-        dw->stg_ptr     = pool;
+        dw->stg_ptr     = dw->ch[ch].lli_pool;
     }
 
     u380_dw_lli_t *it = dw->stg_ptr;
     uint32_t cnt      = dw->stg_cnt;
     uint32_t cur_seq  = seq1;
 
-    /* Seg 1: s1 is DLM (+22 => 2B-aligned), cur_ddr is 4B-aligned DDR -> w=1 whenever l1 is even */
     uint32_t sb1 = s1 + (U380_N22_DLM_BUS_BASE - U380_N22_DLM_CPU_BASE);
     uint32_t w1  = ((l1 & 1U) == 0U) ? U380_DW_TR_WIDTH_16 : U380_DW_TR_WIDTH_8;
     it->sar_l    = sb1;
@@ -1218,28 +1232,8 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_sdio_tx3(
     dw->last_dl_seq = cur_seq;
     if (cnt >= 8U) {
         uint32_t ch = dw->stg_ch;
-        u380_dw_lli_t *last = it - 1U;
-        last->llp_l = 0U;
-        last->ctl_h = dw->ctl_h_last;
-        dw->ch_last_lli[ch] = (uint8_t)(cnt - 1U);
-        uintptr_t ch_base = dw->ch_base[ch];
-        u380_dw_mmio_w32(ch_base, U380_DW_CH_LLP_L, dw->lli_bus[ch]);
-        if (__builtin_expect(dw->ch_mode[ch] != U380_DW_MODE_LLI, 0)) {
-            u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_lli_l);
-            u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_lli_h);
-            dw->ch_mode[ch] = U380_DW_MODE_LLI;
-        }
-        dw->active_mask    |= (uint8_t)(1U << ch);
-        dw->ch_min_seq[ch]  = dw->stg_min_seq;
-        dw->ch_seq[ch]      = cur_seq;
-        dw->ch_tag[ch]      = DMA2_TAG_SDIO_TX;
-        dw->stg_cnt         = 0U;
-        ctrl->fw_dw_kicks++;
-        ctrl->fw_dw_lli_chains++;
-        ctrl->fw_dw_lli_descs += cnt;
-        u380_dw_io_fence_wo();
-        u380_dw_mmio_w32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L,
-                         (1U << ch) | (1U << (ch + U380_DW_CHEN_WE_SHIFT_8CH)));
+        dw->stg_cnt = 0U;
+        dw_dma2_patch_tail_and_kick(ctrl, dw, &dw->ch[ch], ch, cnt, dw->stg_min_seq, cur_seq, DMA2_TAG_SDIO_TX);
     } else {
         dw->stg_ptr     = it;
         dw->stg_cnt     = (uint8_t)cnt;
@@ -1248,145 +1242,121 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_sdio_tx3(
     return seq1;
 }
 
-static __attribute__((noinline)) void dw_dma2_submit_single_ch(
-    n22_sdio_ctrl_t *ctrl, uint32_t ch,
-    uint32_t src_addr, uint32_t dst_addr, uint32_t len,
-    uint32_t tag, uint32_t seq) {
-    dw_dma2_kick_single_inline(ctrl, ch, src_addr, dst_addr, len, tag, seq);
-}
-
-static __attribute__((noinline)) uint32_t dw_dma2_fill_lli(
-    u380_dw_lli_t *lli_pool,
-    const sdi1_dma2_sg_desc_t *descs,
-    uint32_t count,
-    uint8_t *last_lli_io) {
+/* Direct zero-copy HW_SG DL header prefetch (1 or 2 frames -> direct LLI fill, no sg_pf_banks copy!) */
+static __attribute__((noinline)) uint32_t dw_dma2_submit_pf_sg(
+    n22_sdio_ctrl_t *ctrl, uint32_t first_slot, uint32_t ngrp, uint32_t nb) {
     dw_hot_t *dw = &g_dw;
-    /* Restore previous tail link (2 stores) so pool remains pre-linked */
-    uint32_t prev = *last_lli_io;
-    if (__builtin_expect(prev != 0xFFU, 1)) {
-        lli_pool[prev].llp_l = u380_dw_n22_cpu_to_bus((uint32_t)(uintptr_t)&lli_pool[prev + 1U]);
-        lli_pool[prev].ctl_h = dw->ctl_h_valid;
-    }
+    uint32_t seq = ++g_dma2_submitted;
+    ctrl->fw_dma2_kicks++;
+    ctrl->fw_dma2_sg_chains++;
+    ctrl->fw_dma2_sg_descs += ngrp;
 
-    u380_dw_lli_t *it = lli_pool;
-    const sdi1_dma2_sg_desc_t *end = descs + count;
-    for (const sdi1_dma2_sg_desc_t *d = descs; d < end; ++d) {
-        uint32_t len = d->length;
-        if (__builtin_expect(len == 0U, 0)) continue;
-        uint32_t src = u380_dw_n22_cpu_to_bus(d->src_addr);
-        uint32_t dst = u380_dw_n22_cpu_to_bus(d->dst_addr);
-        uint32_t w   = dw_width_enc(src | dst | len);
-        it->sar_l    = src;
-        it->dar_l    = dst;
-        it->block_ts = (len >> w) - 1U;
-        it->ctl_l    = dw->ctl_l_w[w];
+    uint32_t act = dw->active_mask;
+    uint32_t ch = ((act & 1U) == 0U) ? 0U : (((act & 8U) == 0U) ? 3U : 0U);
+    if (__builtin_expect((act & (1U << ch)) != 0U, 0)) {
+        dw_dma2_wait_chan(ch);
+    }
+    dw_ch_t *c = &dw->ch[ch];
+    u380_dw_lli_t *it = c->lli_pool;
+    uint32_t ctl16 = dw->ctl_l_w[U380_DW_TR_WIDTH_16];
+    uint32_t dst_cur = u380_dw_n22_cpu_to_bus(SDI1_DLM_TX_SCRATCH_ADDR + (nb << 8) + 58U);
+    for (uint32_t g = 0U; g < ngrp; ++g) {
+        uint32_t sg_sl = (first_slot + g) & SDI1_DL_SLOT_MASK;
+        uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
+        it->sar_l      = SDI1_DL_RX_POOL_BASE + (sg_sl << 11);
+        it->dar_l      = dst_cur;
+        if (__builtin_expect(sg_l >= 64U, 1)) {
+            it->block_ts = 31U;
+            it->ctl_l    = ctl16;
+        } else if ((sg_l & 1U) == 0U) {
+            it->block_ts = (sg_l >> 1) - 1U;
+            it->ctl_l    = ctl16;
+        } else {
+            it->block_ts = sg_l - 1U;
+            it->ctl_l    = dw->ctl_l_w[U380_DW_TR_WIDTH_8];
+        }
+        dst_cur += 128U;
         it++;
     }
-    uint32_t n = (uint32_t)(it - lli_pool);
-    if (__builtin_expect(n > 0U, 1)) {
-        u380_dw_lli_t *last = it - 1U;
-        last->llp_l = 0U;
-        last->ctl_h = dw->ctl_h_last;
-        *last_lli_io = (uint8_t)(n - 1U);
-    } else {
-        *last_lli_io = 0xFFU;
-    }
-    return n;
+    dw_dma2_patch_tail_and_kick(ctrl, dw, c, ch, ngrp, seq, seq, DMA2_TAG_PF_BASE);
+    return seq;
 }
 
-static __attribute__((noinline)) void dw_dma2_kick_lli_run(
-    n22_sdio_ctrl_t *ctrl, uint32_t ch,
-    const sdi1_dma2_sg_desc_t *descs, uint32_t run_len,
-    uint32_t run_tag, uint32_t seq) {
-    dw_hot_t *dw = &g_dw;
-    if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch, 0)) {
-        dw_dma2_flush_staged(ctrl);
-    }
-    uint32_t lli_cap = 0U;
-    u380_dw_lli_t *lli_pool = dw_dma2_lli_pool(ch, &lli_cap);
-    uint32_t off = 0U;
-    while (off < run_len) {
-        uint32_t chunk = run_len - off;
-        if (chunk > lli_cap) chunk = lli_cap;
-
-        dw_dma2_wait_chan(ch);
-        uint32_t n = dw_dma2_fill_lli(lli_pool, &descs[off], chunk, &dw->ch_last_lli[ch]);
-        if (__builtin_expect(n > 0U, 1)) {
-            uintptr_t ch_base = dw->ch_base[ch];
-            u380_dw_mmio_w32(ch_base, U380_DW_CH_LLP_L, dw->lli_bus[ch]);
-            if (__builtin_expect(dw->ch_mode[ch] != U380_DW_MODE_LLI, 0)) {
-                u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_L, dw->cfg_lli_l);
-                u380_dw_mmio_w32(ch_base, U380_DW_CH_CFG_H, dw->cfg_lli_h);
-                dw->ch_mode[ch] = U380_DW_MODE_LLI;
-            }
-            dw->active_mask    |= (uint8_t)(1U << ch);
-            dw->ch_min_seq[ch]  = seq;
-            dw->ch_seq[ch]      = seq;
-            dw->ch_tag[ch]      = run_tag;
-            ctrl->fw_dw_kicks++;
-            ctrl->fw_dw_lli_chains++;
-            ctrl->fw_dw_lli_descs += n;
-
-            u380_dw_io_fence_wo();
-            u380_dw_mmio_w32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L, (1U << ch) | (1U << (ch + U380_DW_CHEN_WE_SHIFT_8CH)));
-        }
-        off += chunk;
-    }
-}
-
+/* Single-pass fused HW_SG descriptor -> DW LLI filler & kicker (zero double-scan, zero nested calls) */
 static __attribute__((noinline)) uint32_t dw_dma2_submit_sg_async(
     n22_sdio_ctrl_t *ctrl, uint32_t desc_addr, uint32_t desc_count, uint32_t tag) {
-    const sdi1_dma2_sg_desc_t *descs = (const sdi1_dma2_sg_desc_t *)(uintptr_t)desc_addr;
-    g_dma2_submitted++;
-    uint32_t seq = g_dma2_submitted;
+    dw_hot_t *dw = &g_dw;
+    const sdi1_dma2_sg_desc_t *p = (const sdi1_dma2_sg_desc_t *)(uintptr_t)desc_addr;
+    const sdi1_dma2_sg_desc_t *end_all = p + desc_count;
+    uint32_t seq = ++g_dma2_submitted;
     ctrl->fw_dma2_kicks++;
     ctrl->fw_dma2_sg_chains++;
     ctrl->fw_dma2_sg_descs += desc_count;
 
-    /* Fast-path: when error injection is disabled and this is a homogeneous prefetch batch,
-     * submit all prefetch descriptors as ONE LLI chain (ping-pong Ch0/Ch1 to eliminate serial stall!). */
-    if (__builtin_expect(ctrl->inject_dma2_err_nth == 0U && tag == DMA2_TAG_PF_BASE && desc_count >= 2U, 0)) {
-        uint32_t ch = dw_dma2_pick_chan(DMA2_TAG_PF_BASE);
-        dw_dma2_kick_lli_run(ctrl, ch, descs, desc_count, DMA2_TAG_PF_BASE, seq);
-        return seq;
-    }
+    const uint32_t *ctl_w = dw->ctl_l_w;
+    uint32_t kicked_runs = 0U;
 
-    uint32_t pos = 0U;
-    while (pos < desc_count) {
-        if (descs[pos].length == 0U) {
-            pos++;
+    while (p < end_all) {
+        if (__builtin_expect(p->length == 0U, 0)) {
+            p++;
             continue;
         }
-        uint32_t run_tag = (descs[pos].client_idx != 0U) ? descs[pos].client_idx : tag;
-        uint32_t end = pos + 1U;
-        while (end < desc_count) {
-            if (descs[end].length == 0U) {
-                end++;
-                continue;
-            }
-            uint32_t next_tag = (descs[end].client_idx != 0U) ? descs[end].client_idx : tag;
-            if (next_tag != run_tag) break;
-            end++;
+        uint32_t run_tag = p->client_idx;
+        if (__builtin_expect(run_tag == 0U, 0)) run_tag = tag;
+        uint32_t ch = dw_dma2_pick_chan(run_tag);
+        if (__builtin_expect(dw->stg_cnt != 0U && dw->stg_ch == ch, 0)) {
+            dw_dma2_flush_staged(ctrl);
+        }
+        if (__builtin_expect((dw->active_mask & (1U << ch)) != 0U, 0)) {
+            dw_dma2_wait_chan(ch);
         }
 
-        uint32_t ch = dw_dma2_pick_chan(run_tag);
-        uint32_t run_len = end - pos;
-        if (run_len == 1U) {
-            dw_dma2_submit_single_ch(ctrl, ch, descs[pos].src_addr, descs[pos].dst_addr,
-                                     descs[pos].length, run_tag, seq);
-        } else {
-            dw_dma2_kick_lli_run(ctrl, ch, &descs[pos], run_len, run_tag, seq);
+        dw_ch_t *c = &dw->ch[ch];
+        u380_dw_lli_t *pool = c->lli_pool;
+        u380_dw_lli_t *it = pool;
+        u380_dw_lli_t *pool_end = pool + c->lli_cap;
+        const sdi1_dma2_sg_desc_t *q = p;
+        do {
+            uint32_t len = q->length;
+            if (__builtin_expect(len != 0U, 1)) {
+                uint32_t nt = q->client_idx;
+                if (__builtin_expect(nt != run_tag, 0)) {
+                    if (nt != 0U || tag != run_tag) break;
+                }
+                uint32_t src = u380_dw_n22_cpu_to_bus(q->src_addr);
+                uint32_t dst = u380_dw_n22_cpu_to_bus(q->dst_addr);
+                uint32_t w   = dw_width_enc(src | dst | len);
+                it->sar_l    = src;
+                it->dar_l    = dst;
+                it->block_ts = (len >> w) - 1U;
+                it->ctl_l    = ctl_w[w];
+                it++;
+            }
+            q++;
+        } while (q < end_all && it < pool_end);
+
+        uint32_t n = (uint32_t)(it - pool);
+        if (__builtin_expect(n > 0U, 1)) {
+            if (__builtin_expect(kicked_runs != 0U && (int32_t)(dw->done_seq - seq) >= 0, 0)) {
+                dw->done_seq = seq - 1U;
+            }
+            dw_dma2_patch_tail_and_kick(ctrl, dw, c, ch, n, seq, seq, run_tag);
+            kicked_runs = 1U;
         }
-        pos = end;
+        p = q;
     }
     return seq;
 }
 
 static __attribute__((noinline)) void dw_dma2_wait_seq(uint32_t seq) {
     dw_hot_t *dw = &g_dw;
-    if (__builtin_expect((dw->active_mask & 1U) != 0U && dw->ch_seq[0] == seq, 1)) {
+    if (__builtin_expect((dw->active_mask & 1U) != 0U && dw->ch[0].seq == seq, 1)) {
         dw_dma2_wait_chan(0U);
-        return;
+        if (__builtin_expect((int32_t)(seq - dw->done_seq) <= 0, 1)) return;
+    }
+    if (__builtin_expect((dw->active_mask & 8U) != 0U && dw->ch[3].seq == seq, 0)) {
+        dw_dma2_wait_chan(3U);
+        if (__builtin_expect((int32_t)(seq - dw->done_seq) <= 0, 1)) return;
     }
     if (__builtin_expect(dw->stg_cnt != 0U &&
         (int32_t)(seq - dw->stg_min_seq) >= 0 &&
@@ -1397,8 +1367,8 @@ static __attribute__((noinline)) void dw_dma2_wait_seq(uint32_t seq) {
     while (act != 0U) {
         uint32_t c = dw_ctz4(act);
         act &= (act - 1U);
-        if ((int32_t)(seq - dw->ch_min_seq[c]) >= 0 &&
-            (int32_t)(seq - dw->ch_seq[c]) <= 0) {
+        if ((int32_t)(seq - dw->ch[c].min_seq) >= 0 &&
+            (int32_t)(seq - dw->ch[c].seq) <= 0) {
             dw_dma2_wait_chan(c);
         }
     }
@@ -1426,7 +1396,7 @@ static __attribute__((noinline)) int dw_dma2_fence_tag(uint32_t tag) {
     while (act != 0U) {
         uint32_t c = dw_ctz4(act);
         act &= (act - 1U);
-        if (dw->ch_tag[c] == tag) {
+        if (dw->ch[c].tag == tag) {
             dw_dma2_wait_chan(c);
         }
     }
@@ -3501,19 +3471,24 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                           SDI1_DLM_TX_SCRATCH_ADDR + 58U, h0, DMA2_TAG_PF_BASE);
     } else if (dmode == SDI1_DMA2_MODE_HW_SG && count > 0U) {
         uint32_t grp0 = (count < 2U) ? count : 2U;
-        sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[0];
-        for (uint32_t g = 0U; g < grp0; ++g) {
-            uint32_t sg_sl = (first_slot + g) & SDI1_DL_SLOT_MASK;
-            uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
-            uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
-            uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (g << 7) + 58U;
-            hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
-            hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
-            hdesc[g].length     = sg_h;
-            hdesc[g].client_idx = DMA2_TAG_PF_BASE + g;
+        if (__builtin_expect(g_dw_dma2_enabled != 0U && ctrl->inject_dma2_err_nth == 0U, 0)) {
+            set_phase(SDI1_PHASE_DMA);
+            sg_pf_seq = dw_dma2_submit_pf_sg(ctrl, first_slot, grp0, 0U);
+        } else {
+            sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[0];
+            for (uint32_t g = 0U; g < grp0; ++g) {
+                uint32_t sg_sl = (first_slot + g) & SDI1_DL_SLOT_MASK;
+                uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
+                uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
+                uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (g << 7) + 58U;
+                hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
+                hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
+                hdesc[g].length     = sg_h;
+                hdesc[g].client_idx = DMA2_TAG_PF_BASE + g;
+            }
+            set_phase(SDI1_PHASE_DMA);
+            sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, grp0, DMA2_TAG_PF_BASE);
         }
-        set_phase(SDI1_PHASE_DMA);
-        sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, grp0, DMA2_TAG_PF_BASE);
     }
 
     for (uint32_t i = 0; i < count; ++i) {
@@ -3572,18 +3547,22 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     if (sg_bank_seq[nb] != 0U) dma2_wait_seq(sg_bank_seq[nb]);
                     uint32_t ngrp = count - (i + 2U);
                     if (ngrp > 2U) ngrp = 2U;
-                    sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[nb];
-                    for (uint32_t g = 0U; g < ngrp; ++g) {
-                        uint32_t sg_sl = (first_slot + i + 2U + g) & SDI1_DL_SLOT_MASK;
-                        uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
-                        uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
-                        uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (((nb << 1) | g) << 7) + 58U;
-                        hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
-                        hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
-                        hdesc[g].length     = sg_h;
-                        hdesc[g].client_idx = DMA2_TAG_PF_BASE + ((nb << 1) | g);
+                    if (__builtin_expect(g_dw_dma2_enabled != 0U && ctrl->inject_dma2_err_nth == 0U, 0)) {
+                        sg_pf_seq = dw_dma2_submit_pf_sg(ctrl, first_slot + i + 2U, ngrp, nb);
+                    } else {
+                        sdi1_dma2_sg_desc_t *hdesc = sg_pf_banks[nb];
+                        for (uint32_t g = 0U; g < ngrp; ++g) {
+                            uint32_t sg_sl = (first_slot + i + 2U + g) & SDI1_DL_SLOT_MASK;
+                            uint32_t sg_l  = (uint32_t)ctrl->dl_slot_lens[sg_sl];
+                            uint32_t sg_h  = (sg_l < 64U) ? sg_l : 64U;
+                            uint32_t d_addr = SDI1_DLM_TX_SCRATCH_ADDR + (((nb << 1) | g) << 7) + 58U;
+                            hdesc[g].src_addr   = SDI1_DL_RX_POOL_BASE + sg_sl * SDI1_DL_SLOT_BYTES;
+                            hdesc[g].dst_addr   = dma2_maybe_inject_err(ctrl, d_addr);
+                            hdesc[g].length     = sg_h;
+                            hdesc[g].client_idx = DMA2_TAG_PF_BASE + ((nb << 1) | g);
+                        }
+                        sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, ngrp, DMA2_TAG_PF_BASE);
                     }
-                    sg_pf_seq = dma2_submit_sg_async((uint32_t)(uintptr_t)hdesc, ngrp, DMA2_TAG_PF_BASE);
                 }
                 dma2_wait_seq(cur_pf);
             }
@@ -4131,11 +4110,15 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                     sg_cnt++;
                 }
                 if (p4 > 0U) {
-                    sd[sg_cnt].src_addr   = SDI1_DLM_ZERO_PAD_ADDR;
-                    sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr + raw_len);
-                    sd[sg_cnt].length     = p4;
-                    sd[sg_cnt].client_idx = DMA2_TAG_SDIO_TX;
-                    sg_cnt++;
+                    if (__builtin_expect(g_dw_dma2_enabled != 0U && ctrl->inject_dma2_err_nth == 0U, 0)) {
+                        *(volatile uint32_t *)(uintptr_t)(cur_ddr + member_len - 4U) = 0U;
+                    } else {
+                        sd[sg_cnt].src_addr   = SDI1_DLM_ZERO_PAD_ADDR;
+                        sd[sg_cnt].dst_addr   = dma2_maybe_inject_err(ctrl, cur_ddr + raw_len);
+                        sd[sg_cnt].length     = p4;
+                        sd[sg_cnt].client_idx = DMA2_TAG_SDIO_TX;
+                        sg_cnt++;
+                    }
                 }
                 hw_sg_pending_cons++;
             }

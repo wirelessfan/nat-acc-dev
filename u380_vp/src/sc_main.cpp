@@ -98,6 +98,7 @@ int sc_main(int argc, char* argv[]) {
 #ifdef U380_VPPP
         else if (arg == "--elf" && i + 1 < argc) boot.elf = argv[++i];
         else if (arg == "--trace-insns") boot.trace_insns = true;
+        else if (arg == "--dw-profile" && i + 1 < argc) boot.dw_profile_out = argv[++i];
         else if (arg == "--inject-dma2-err" && i + 1 < argc) boot.inject_dma2_err = std::stoi(argv[++i]);
         else if (arg == "--irq-mode" && i + 1 < argc) boot.irq_mode = argv[++i];
         else if (arg == "--tick-us" && i + 1 < argc) boot.tick_us = std::stod(argv[++i]);

@@ -2481,6 +2481,17 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
         if (mask & 2U) cpu.clear_timer_interrupt();
     };
 
+    std::unique_ptr<DwCostProfiler> dw_profiler;
+    if (!boot.dw_profile_out.empty()) {
+        dw_profiler = std::make_unique<DwCostProfiler>(N22_ILM_BASE, N22_ILM_SIZE);
+        dw_profiler->is_active_fn = [&]() { return host.boot_done && host.is_active; };
+        dw_profiler->is_dma_phase_fn = [&]() {
+            return host.boot_done && host.is_active && host.phase == FwSdioReplayHost::Phase::DMA;
+        };
+        local_bus.profiler = dw_profiler.get();
+        instructions.profiler = dw_profiler.get();
+    }
+
     sc_core::sc_start(sim_us, sc_core::SC_US);
     if (host.is_active) {
         host.set_active_internal(false, sc_core::sc_time_stamp());
@@ -2893,6 +2904,83 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     if (!out_json_path.empty()) {
         std::ofstream ofs(out_json_path);
         ofs << out.dump(2) << "\n";
+    }
+    if (dw_profiler && !boot.dw_profile_out.empty()) {
+        nlohmann::json regs_j = nlohmann::json::object();
+        for (const auto& kv : dw_profiler->dma2_regs) {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "0x%03x", kv.first);
+            regs_j[buf] = {
+                {"reads", kv.second.reads},
+                {"writes", kv.second.writes},
+                {"read_cyc", kv.second.read_ns / period_ns},
+                {"write_cyc", kv.second.write_ns / period_ns}
+            };
+        }
+        nlohmann::json pc_arr = nlohmann::json::array();
+        for (uint32_t i = 0; i < dw_profiler->pc_count.size(); ++i) {
+            if (dw_profiler->pc_count[i] > 0U) {
+                pc_arr.push_back({
+                    N22_ILM_BASE + (i << 1U),
+                    dw_profiler->pc_count[i],
+                    dw_profiler->pc_ns[i] / period_ns,
+                    dw_profiler->pc_dma_count[i],
+                    dw_profiler->pc_dma_ns[i] / period_ns
+                });
+            }
+        }
+        nlohmann::json prof = {
+            {"period_ns", period_ns},
+            {"frames_total", total_frames},
+            {"cpu_busy_cyc", host.total_active_ns / period_ns},
+            {"dma_phase_cyc", host.dma_ns / period_ns},
+            {"fence", {
+                {"total_cnt", dw_profiler->fence_total_cnt},
+                {"total_cyc", dw_profiler->fence_total_ns / period_ns},
+                {"wo_cnt", dw_profiler->fence_wo_cnt},
+                {"wo_cyc", dw_profiler->fence_wo_ns / period_ns},
+                {"ir_cnt", dw_profiler->fence_ir_cnt},
+                {"ir_cyc", dw_profiler->fence_ir_ns / period_ns},
+                {"other_cnt", dw_profiler->fence_other_cnt},
+                {"other_cyc", dw_profiler->fence_other_ns / period_ns},
+                {"dma_wo_cnt", dw_profiler->dma_fence_wo_cnt},
+                {"dma_wo_cyc", dw_profiler->dma_fence_wo_ns / period_ns},
+                {"dma_ir_cnt", dw_profiler->dma_fence_ir_cnt},
+                {"dma_ir_cyc", dw_profiler->dma_fence_ir_ns / period_ns},
+                {"dma_other_cnt", dw_profiler->dma_fence_other_cnt},
+                {"dma_other_cyc", dw_profiler->dma_fence_other_ns / period_ns}
+            }},
+            {"dlm", {
+                {"reads_active", dw_profiler->dlm_reads_active},
+                {"writes_active", dw_profiler->dlm_writes_active},
+                {"reads_dma", dw_profiler->dlm_reads_dma},
+                {"writes_dma", dw_profiler->dlm_writes_dma},
+                {"read_cyc_dma", dw_profiler->dlm_read_ns_dma / period_ns},
+                {"write_cyc_dma", dw_profiler->dlm_write_ns_dma / period_ns}
+            }},
+            {"dma2_mmio", {
+                {"reads", dw_profiler->dma2_reads},
+                {"writes", dw_profiler->dma2_writes},
+                {"read_cyc", dw_profiler->dma2_read_ns / period_ns},
+                {"write_cyc", dw_profiler->dma2_write_ns / period_ns},
+                {"reads_dma_phase", dw_profiler->dma2_reads_dma_phase},
+                {"writes_dma_phase", dw_profiler->dma2_writes_dma_phase},
+                {"read_cyc_dma_phase", dw_profiler->dma2_read_ns_dma_phase / period_ns},
+                {"write_cyc_dma_phase", dw_profiler->dma2_write_ns_dma_phase / period_ns},
+                {"by_reg", regs_j}
+            }},
+            {"poll_wait", {
+                {"first_checks", dw_profiler->poll_first_checks},
+                {"first_check_cyc", dw_profiler->poll_first_check_ns / period_ns},
+                {"spin_iters", dw_profiler->poll_spin_iters},
+                {"spin_mmio_cyc", dw_profiler->poll_spin_mmio_ns / period_ns},
+                {"spin_loop_cyc", dw_profiler->poll_spin_loop_ns / period_ns},
+                {"spin_total_cyc", dw_profiler->poll_spin_total_ns / period_ns}
+            }},
+            {"pc_profile", pc_arr}
+        };
+        std::ofstream pfs(boot.dw_profile_out);
+        pfs << prof.dump() << "\n";
     }
 
     const bool ok = host.abi_ok && host.sim_done && !host.owner_err && !host.buf_overflow_err &&

@@ -416,6 +416,9 @@ def main() -> int:
     parser.add_argument("--opt", choices=["O2", "Os", "both"], default="both")
     args = parser.parse_args()
 
+    from n22_dw_completion_guard import run_guard as run_dw_completion_guard
+    assert run_dw_completion_guard() == 0, 'DW completion watermark invariant guard failed'
+
     vp_bin = build_vp_bin(with_vpp=True)
     opts = ["O2", "Os"] if args.opt == "both" else [args.opt]
 
