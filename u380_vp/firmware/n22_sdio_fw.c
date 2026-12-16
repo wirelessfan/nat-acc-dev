@@ -764,13 +764,19 @@ static inline void dw_dma2_reap_done_mask(uint32_t done_mask) {
     }
     uint32_t rem = (uint32_t)dw->active_mask & ~done_mask;
     dw->active_mask = (uint8_t)rem;
-    if (__builtin_expect((rem | dw->stg_cnt) == 0U, 1)) {
-        dw->done_seq = g_dma2_submitted;
-    } else if (__builtin_expect((rem & 0xEU) == 0U && dw->stg_cnt != 0U, 0)) {
-        dw->done_seq = dw->stg_min_seq - 1U;
-    } else if (__builtin_expect(!(done_mask == 1U && (rem & 0xEU) != 0U), 0)) {
-        dw_dma2_recompute_done_seq(done_mask);
+    if (__builtin_expect(dw->stg_cnt == 0U, 1)) {
+        if (__builtin_expect(rem == 0U, 1)) {
+            if (__builtin_expect((done_mask & (done_mask - 1U)) == 0U, 1)) {
+                uint32_t s = dw->ch[dw_ctz4(done_mask)].seq;
+                if ((int32_t)(s - dw->done_seq) > 0) dw->done_seq = s;
+                return;
+            }
+        } else if (__builtin_expect((rem & (rem - 1U)) == 0U, 1)) {
+            dw->done_seq = dw->ch[dw_ctz4(rem)].min_seq - 1U;
+            return;
+        }
     }
+    dw_dma2_recompute_done_seq(done_mask);
 }
 
 static inline void dw_dma2_wait_chan(uint32_t ch) {
@@ -1288,6 +1294,7 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_sg_async(
     ctrl->fw_dma2_sg_descs += desc_count;
 
     const uint32_t *ctl_w = dw->ctl_l_w;
+    uint32_t kicked_runs = 0U;
 
     while (p < end_all) {
         if (__builtin_expect(p->length == 0U, 0)) {
@@ -1330,7 +1337,11 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_sg_async(
 
         uint32_t n = (uint32_t)(it - pool);
         if (__builtin_expect(n > 0U, 1)) {
+            if (__builtin_expect(kicked_runs != 0U && (int32_t)(dw->done_seq - seq) >= 0, 0)) {
+                dw->done_seq = seq - 1U;
+            }
             dw_dma2_patch_tail_and_kick(ctrl, dw, c, ch, n, seq, seq, run_tag);
+            kicked_runs = 1U;
         }
         p = q;
     }
@@ -1341,11 +1352,11 @@ static __attribute__((noinline)) void dw_dma2_wait_seq(uint32_t seq) {
     dw_hot_t *dw = &g_dw;
     if (__builtin_expect((dw->active_mask & 1U) != 0U && dw->ch[0].seq == seq, 1)) {
         dw_dma2_wait_chan(0U);
-        return;
+        if (__builtin_expect((int32_t)(seq - dw->done_seq) <= 0, 1)) return;
     }
     if (__builtin_expect((dw->active_mask & 8U) != 0U && dw->ch[3].seq == seq, 0)) {
         dw_dma2_wait_chan(3U);
-        return;
+        if (__builtin_expect((int32_t)(seq - dw->done_seq) <= 0, 1)) return;
     }
     if (__builtin_expect(dw->stg_cnt != 0U &&
         (int32_t)(seq - dw->stg_min_seq) >= 0 &&

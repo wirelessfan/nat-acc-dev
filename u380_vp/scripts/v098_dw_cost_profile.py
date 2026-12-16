@@ -249,6 +249,8 @@ def summarize_profile(
         "poll_spin_iters_per_frame": float(prof["poll_wait"]["spin_iters"]) / frames,
         "poll_first_check_cnt_per_frame": float(prof["poll_wait"]["first_checks"]) / frames,
         "poll_first_check_cyc_per_frame": poll_first_cyc / frames,
+        "dma_non_spin_est_cyc_per_frame": pure_active_dma_cyc / frames,
+        "dma_non_spin_est_note": "Heuristic residual: dma_phase_cyc - detected_same_pc_400ns_poll_spin (includes first-check, MMIO, fence, and unclassified cycles)",
         "pure_active_dma_cyc_per_frame": pure_active_dma_cyc / frames,
         "mmio_reads_per_frame": float(prof["dma2_mmio"]["reads"]) / frames,
         "mmio_writes_per_frame": float(prof["dma2_mmio"]["writes"]) / frames,
@@ -357,17 +359,20 @@ def main() -> int:
         d_busy = float(res_on["cpu_busy_us"]) - float(res_off["cpu_busy_us"])
         d_dma = float(res_on["phase_cycles_per_frame"]["dma"]) - float(res_off["phase_cycles_per_frame"]["dma"])
         d_mbps = float(res_on["egress_total_mbps"]) - float(res_off["egress_total_mbps"])
+        full_eq = (res_on == res_off)
         calibration[opt] = {
             "cpu_busy_us_off": res_off["cpu_busy_us"],
             "cpu_busy_us_on": res_on["cpu_busy_us"],
             "delta_cpu_busy_us": d_busy,
             "delta_dma_us": d_dma,
             "delta_egress_mbps": d_mbps,
-            "zero_perturbation": (abs(d_busy) == 0.0 and abs(d_dma) == 0.0 and abs(d_mbps) == 0.0),
+            "full_json_identical": full_eq,
+            "zero_perturbation": (full_eq and abs(d_busy) == 0.0 and abs(d_dma) == 0.0 and abs(d_mbps) == 0.0),
         }
         print(
             f"[Calibration -{opt}] cpu_busy_delta={d_busy:.6f}us dma_delta={d_dma:.6f}us "
-            f"mbps_delta={d_mbps:.6f} zero_perturbation={calibration[opt]['zero_perturbation']}"
+            f"mbps_delta={d_mbps:.6f} full_json_identical={full_eq} "
+            f"zero_perturbation={calibration[opt]['zero_perturbation']}"
         )
 
     # 2. Full breakdown runs
@@ -418,6 +423,16 @@ def main() -> int:
     out_summary = out_dir / "dw_cost_profile.json"
     out_summary.write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nSaved DW cost breakdown JSON to {out_summary}")
+    hard_errs = []
+    for opt in opts:
+        if not elf_meta[opt]["gate_g7"].get("gate_g7_ok", False):
+            hard_errs.append(f"Gate G7 FAILED for -{opt}")
+        if not calibration[opt].get("zero_perturbation", False):
+            hard_errs.append(f"Probe zero-perturbation / full-JSON check FAILED for -{opt}")
+    if hard_errs:
+        for e in hard_errs:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
     return 0
 
 

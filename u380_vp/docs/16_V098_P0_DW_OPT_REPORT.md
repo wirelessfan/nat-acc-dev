@@ -145,3 +145,76 @@ python u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/dw_p0_stage3_
 # 5. DW 成本拆解与零扰动标定复验（可选，对比 master@51db2aa）
 python u380_vp/scripts/v098_dw_cost_profile.py --out-dir u380_vp/build/dw_cost_profile_andes_p0
 ```
+
+---
+
+## 7. P1 完成水位修复与永久守卫补充（2026-12-16，响应 `origin/master@3272268` 审查）
+
+针对 Windows + Andes 审查（`reviews/v098-843d07d/README.md`）定位的 **P1 完成序号提前推进缺陷** 与 **P2 探针脚本说明/退出码缺口**，本分支新增修复提交，关闭全部审查项并保留 P0 性能与 ILM/DLM 收益。
+
+### 7.1 根因与固件修复（`u380_vp/firmware/n22_sdio_fw.c`）
+
+1. **修复 `dw_dma2_reap_done_mask` 提前推进 `done_seq`（P1 根因）**：
+   - 旧代码在 `(rem | dw->stg_cnt) == 0U` 时直接执行 `dw->done_seq = g_dma2_submitted`。当新请求先分配 `seq = ++g_dma2_submitted`、再因通道/租约忙先收割旧通道时，会将尚未启动的新 `seq` 误标为已完成，导致后续 `dma2_wait_seq(new_seq)` 跳过物理等待。
+   - **修复**：移除 `dw->done_seq = g_dma2_submitted` 捷径。仅当 `dw->stg_cnt == 0U` 且：
+     - `rem == 0U` 且单通道收割（`(done_mask & (done_mask - 1U)) == 0U`）：仅按实际收割通道的 `dw->ch[dw_ctz4(done_mask)].seq` 单调推进 `done_seq`（有符号差值 `> 0`）；
+     - `rem != 0U` 且仅剩单个在途通道（`(rem & (rem - 1U)) == 0U`）：精确置为 `dw->ch[dw_ctz4(rem)].min_seq - 1U`（与 `dw_dma2_recompute_done_seq` 数学等价）；
+     - 其余情况（多通道收割、多在途通道、或存在 staged 请求）统一尾调用 `dw_dma2_recompute_done_seq(done_mask)`。
+2. **顺手加固两处多通道同 `seq` SG 边界**：
+   - **`dw_dma2_submit_sg_async`**：同一 `seq` 跨多个 run（`kicked_runs != 0U`）时，若 Run 1 在 Run 2 启动前已完成并推进了 `done_seq >= seq`，在 kick Run 2 前回退 `dw->done_seq = seq - 1U`，防止 Run 2 在途期间被误判完成。
+   - **`dw_dma2_wait_seq`**：Ch0 / Ch3 快路径在收割后增加 `(int32_t)(seq - dw->done_seq) <= 0` 校验后再返回，确保同 `seq` 跨 Ch0+Ch3 的多通道批次等待全部通道物理完成。
+
+### 7.2 永久回归守卫与 P2 探针加固
+
+1. **新增永久主机侧 C11 守卫 `u380_vp/scripts/n22_dw_completion_guard.py`**（已接入 Suite 24 `n22_sdio_dw_verify.py`）：直接从生产固件 `n22_sdio_fw.c` 提取 `dw_dma2_*` 源码，在 mock MMIO 下强制断言 **8/8 不变量**：
+   1. 分配新 `seq` 后先收割旧通道（原审查复现场景）；
+   2. 连续 3 次 `dw_dma2_submit_pf_sg` 顺序与完成水位；
+   3. 多 run 同 `seq` SG（Run 1 在 Run 2 kick 前完成）；
+   4. Ch0 + Ch3 并发同 `seq` 两步轮询（`wait_seq` 必须等待两通道均完成）；
+   5. `stg_cnt > 0` 且 Ch0 仍在途 / `rem == 0 && stg_cnt > 0`；
+   6. 多通道同时收割伴随未 kick 的新分配 `seq`；
+   7. 32-bit `seq` 回绕（`0xFFFFFFFE -> 0xFFFFFFFF -> 0x00000000`）；
+   8. 错误完成与 LLI 物理 quiesce 校验。
+2. **P2 探针脚本加固（`u380_vp/scripts/v098_dw_cost_profile.py`）**：
+   - 明确命名 `dma_non_spin_est_cyc_per_frame` 并附 `dma_non_spin_est_note`（保留 `pure_active_dma_cyc_per_frame` 兼容别名）；
+   - 零扰动标定升级为 `res_on == res_off` 全 JSON 精确相等校验；
+   - 任一 Gate G7 或 `zero_perturbation` 失败时强制以非零退出码（`return 1`）终止。
+
+### 7.3 P1 修复后更新指标（Linux GCC 12.2.0，对比基线 `51db2aa`）
+
+- **Gate G7 资源预算**：
+  - `-O2 ILM`：`61,340 -> 60,396 B`（**`-944 B`**，较 `843d07d` 再减 `16 B`，余量 `5,140 B`）；
+  - `-Os ILM`：`38,584 -> 38,276 B`（**`-308 B`**）；
+  - **DLM 静态**：`14,676 -> 14,644 B`（**`-32 B`**），`stack_headroom = 9,920 B`（**`+32 B`**）。
+- **核心场景性能（`dw_cost_profile_p1fix4` vs `51db2aa`）**：
+  - `sustain_t4_256f_100ms`：`-O2` `d_dma +485.7 -> +291.1`（**`-40.1%`**）、`cyc_tot 2096.1 -> 1902.7`（**`-9.2%`**）、出口 **`249.49 Mbps` (`+23.0`)**、Q2..Q4 DL P99 收敛至 **`290.3 / 289.8 / 289.8 us`**；`-Os` `d_dma +604.0 -> +351.7`（**`-41.8%`**）、`cyc_tot 2539.5 -> 2284.7`（**`-10.0%`**）、出口 **`207.82 Mbps` (`+20.8`)**、总 DL P99 **`9,431.4 us` (`-65.1%`)**（Q1..Q4 `4822.6 -> 6376.9 -> 7939.1 -> 9489.3 us`）。
+  - `cache_scale_512f`：`-O2` `d_dma -27.3%` / `cyc_tot -4.8%` / `+7.5 Mbps`；`-Os` `d_dma -30.2%` / `cyc_tot -4.7%` / `+6.2 Mbps`。
+  - `t4_256f_miss`：`-O2` `d_dma -24.8%` / `cyc_tot -3.9%` / `+6.2 Mbps`；`-Os` `d_dma -29.9%` / `cyc_tot -4.3%` / `+5.6 Mbps`。
+  - `t4_297b_125us`（`ASYNC` 模式，如实披露）：`-O2` `259.8 -> 256.0 Mbps`（Suite 24 实测 `254.78 >= 250`）；`-Os` `225.5 -> 221.9 Mbps`（Suite 24 实测 `220.88 >= 200`）。
+- **全量回归**：
+  - `python3 u380_vp/scripts/n22_dw_completion_guard.py`：**8/8 PASS**；
+  - `python3 u380_vp/test/run_all.py`：**24/24 PASS**（含 Suite 24 内嵌 8 项完成水位守卫）；
+  - `python3 u380_vp/scripts/v098_stage3_eval.py --self-test`：**PASS**；
+  - `python3 u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/dw_p0_p1fix_stage3`：**2,234/2,234 PASS**（38/38 输入审计 PASS）；
+  - `python3 u380_vp/scripts/v098_dw_cost_profile.py --out-dir u380_vp/build/dw_cost_profile_p1fix4 --cases t4_256f_miss,cache_scale_512f,sustain_t4_256f_100ms,t4_297b_125us`：**PASS（exit 0，`full_json_identical=True`）**。
+
+### 7.4 Windows + Andes 复验追加命令
+
+```bash
+# 1. 拉取更新后的 P0 分支
+git fetch origin
+git checkout codex/v098-dw-hwsg-opt
+git pull --ff-only origin codex/v098-dw-hwsg-opt
+
+# 2. 独立运行 8 项完成水位永久守卫（也已并入 Suite 24）
+python u380_vp/scripts/n22_dw_completion_guard.py
+
+# 3. 复跑原审查两项独立探针（来自 master@3272268，指向当前分支固件）
+#    python reviews/v098-843d07d/completion_probe.py
+#    python reviews/v098-843d07d/submit_probe.py
+
+# 4. 全量 24 项回归 + Stage 3 自检与 2,234 门禁复验
+python u380_vp/test/run_all.py
+python u380_vp/scripts/v098_stage3_eval.py --self-test
+python u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/dw_p0_p1fix_stage3_andes
+```
