@@ -483,25 +483,37 @@ static inline void nat_sw_cache_insert(
     }
 
     if (victim == NAT_SW_ELEPHANT_WAYS) {
+        const uint8_t full_mask = (uint8_t)((1U << NAT_SW_ELEPHANT_WAYS) - 1U);
+        uint8_t rm   = (uint8_t)(cache->ref_mask[set] & full_mask);
         uint32_t hand = cache->clock_hand[set] & (NAT_SW_ELEPHANT_WAYS - 1U);
-        while (1) {
-            uint8_t bit = (uint8_t)(1U << hand);
-            if ((cache->ref_mask[set] & bit) == 0U) {
-                victim = hand;
-                cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
-                break;
+        if (rm == full_mask) {
+            /* All ways are protected elephants: demote once and evict at clock_hand */
+            cache->ref_mask[set] = 0U;
+            victim = hand;
+            cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+        } else {
+            /* Non-destructive unreferenced-first scan: evict probation/mouse way (ref==0)
+             * without clearing ref_mask on protected elephant ways */
+            for (uint32_t step = 0; step < NAT_SW_ELEPHANT_WAYS; step++) {
+                uint8_t bit = (uint8_t)(1U << hand);
+                if ((rm & bit) == 0U) {
+                    victim = hand;
+                    cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+                    break;
+                }
+                hand = (hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U);
             }
-            cache->ref_mask[set] &= (uint8_t)(~bit);
-            hand = (hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U);
         }
     }
 
+    /* Probationary cold-insert: cold miss enters with ref=0 so 1-pkt mice yield
+     * immediately on the next conflict; a subsequent hit promotes ref=1. */
     uint8_t vbit = (uint8_t)(1U << victim);
     cache->tag_idx[set][victim]    = entry_idx;
     cache->cached_gen[set][victim] = gen_snapshot;
     cache->data[set][victim]       = *entry;
     cache->valid_mask[set]        |= vbit;
-    cache->ref_mask[set]          |= vbit;
+    cache->ref_mask[set]          &= (uint8_t)(~vbit);
 }
 
 static inline void nat_ch1_kick_batch(
