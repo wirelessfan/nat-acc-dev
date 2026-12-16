@@ -112,17 +112,23 @@ struct DwCostProfiler {
     const uint32_t ilm_size;
     std::function<bool()> is_active_fn;
     std::function<bool()> is_dma_phase_fn;
+    std::function<bool()> is_nat_phase_fn;
+    std::function<bool()> is_sched_phase_fn;
 
     std::vector<uint64_t> pc_count;
     std::vector<double>   pc_ns;
     std::vector<uint64_t> pc_dma_count;
     std::vector<double>   pc_dma_ns;
+    std::vector<double>   pc_nat_ns;
+    std::vector<double>   pc_sched_ns;
 
     bool     have_last_pc = false;
     uint32_t last_pc = 0;
     uint32_t last_word = 0;
     bool     last_active = false;
     bool     last_in_dma = false;
+    bool     last_in_nat = false;
+    bool     last_in_sched = false;
     double   last_time_ns = 0.0;
 
     uint64_t fence_total_cnt = 0;
@@ -147,6 +153,24 @@ struct DwCostProfiler {
     uint64_t dlm_writes_dma = 0;
     double   dlm_read_ns_dma = 0.0;
     double   dlm_write_ns_dma = 0.0;
+    uint64_t dlm_reads_nat = 0;
+    uint64_t dlm_writes_nat = 0;
+    uint64_t dlm_reads_sched = 0;
+    uint64_t dlm_writes_sched = 0;
+    uint64_t dlm_cmd_ring_reads = 0;
+    uint64_t dlm_cmd_ring_writes = 0;
+    uint64_t dlm_rsp_ring_reads = 0;
+    uint64_t dlm_rsp_ring_writes = 0;
+    uint64_t dlm_pkt_ctx_reads = 0;
+    uint64_t dlm_pkt_ctx_writes = 0;
+    uint64_t dlm_eslots_reads = 0;
+    uint64_t dlm_eslots_writes = 0;
+
+    std::map<uint32_t, RegStat> cmdq_regs;
+    uint64_t cmdq_reads = 0;
+    uint64_t cmdq_writes = 0;
+    double   cmdq_read_ns = 0.0;
+    double   cmdq_write_ns = 0.0;
 
     std::map<uint32_t, RegStat> dma2_regs;
     uint64_t dma2_reads = 0;
@@ -172,7 +196,8 @@ struct DwCostProfiler {
     explicit DwCostProfiler(uint32_t base, uint32_t size)
         : ilm_base(base), ilm_size(size),
           pc_count(size / 2U, 0U), pc_ns(size / 2U, 0.0),
-          pc_dma_count(size / 2U, 0U), pc_dma_ns(size / 2U, 0.0) {}
+          pc_dma_count(size / 2U, 0U), pc_dma_ns(size / 2U, 0.0),
+          pc_nat_ns(size / 2U, 0.0), pc_sched_ns(size / 2U, 0.0) {}
 
     void on_fetch(uint64_t pc64, uint32_t word, double now_ns) {
         const uint32_t pc = static_cast<uint32_t>(pc64);
@@ -182,6 +207,8 @@ struct DwCostProfiler {
                 const uint32_t idx = (last_pc - ilm_base) >> 1U;
                 pc_ns[idx] += dt;
                 if (last_in_dma) pc_dma_ns[idx] += dt;
+                if (last_in_nat) pc_nat_ns[idx] += dt;
+                if (last_in_sched) pc_sched_ns[idx] += dt;
                 if ((last_word & 0x707FU) == 0x000FU) {
                     const uint32_t pred = (last_word >> 24U) & 0xFU;
                     const uint32_t succ = (last_word >> 20U) & 0xFU;
@@ -202,6 +229,8 @@ struct DwCostProfiler {
         }
         const bool active = is_active_fn ? is_active_fn() : true;
         const bool in_dma = is_dma_phase_fn ? is_dma_phase_fn() : false;
+        const bool in_nat = is_nat_phase_fn ? is_nat_phase_fn() : false;
+        const bool in_sched = is_sched_phase_fn ? is_sched_phase_fn() : false;
         if (active && pc >= ilm_base && pc < ilm_base + ilm_size) {
             const uint32_t idx = (pc - ilm_base) >> 1U;
             ++pc_count[idx];
@@ -212,15 +241,42 @@ struct DwCostProfiler {
         last_word = word;
         last_active = active;
         last_in_dma = in_dma;
+        last_in_nat = in_nat;
+        last_in_sched = in_sched;
         last_time_ns = now_ns;
     }
 
-    void on_dlm_access(bool is_write, double delta_ns) {
+    void on_dlm_access(uint32_t off, bool is_write, double delta_ns) {
         if (is_active_fn && !is_active_fn()) return;
         if (is_write) ++dlm_writes_active; else ++dlm_reads_active;
         if (is_dma_phase_fn && is_dma_phase_fn()) {
             if (is_write) { ++dlm_writes_dma; dlm_write_ns_dma += delta_ns; }
             else          { ++dlm_reads_dma;  dlm_read_ns_dma  += delta_ns; }
+        } else if (is_nat_phase_fn && is_nat_phase_fn()) {
+            if (is_write) ++dlm_writes_nat; else ++dlm_reads_nat;
+        } else if (is_sched_phase_fn && is_sched_phase_fn()) {
+            if (is_write) ++dlm_writes_sched; else ++dlm_reads_sched;
+        }
+        if (off >= 0x7000U && off < 0x7400U) {
+            if (is_write) ++dlm_cmd_ring_writes; else ++dlm_cmd_ring_reads;
+        } else if (off >= 0x7400U && off < 0x7800U) {
+            if (is_write) ++dlm_rsp_ring_writes; else ++dlm_rsp_ring_reads;
+        } else if (off >= 0x8000U && off < 0x8800U) {
+            if (is_write) ++dlm_pkt_ctx_writes; else ++dlm_pkt_ctx_reads;
+        } else if (off >= 0x8800U && off < 0x8A20U) {
+            if (is_write) ++dlm_eslots_writes; else ++dlm_eslots_reads;
+        }
+    }
+
+    void on_cmdq_mmio(uint32_t off, bool is_write, double delta_ns) {
+        if (is_active_fn && !is_active_fn()) return;
+        auto& st = cmdq_regs[off];
+        if (is_write) {
+            ++st.writes; st.write_ns += delta_ns;
+            ++cmdq_writes; cmdq_write_ns += delta_ns;
+        } else {
+            ++st.reads; st.read_ns += delta_ns;
+            ++cmdq_reads; cmdq_read_ns += delta_ns;
         }
     }
 
@@ -325,7 +381,7 @@ struct N22LocalBus : sc_core::sc_module {
             ++stats.dlm_accesses;
             const double dlm_ns = dlm_latency.to_seconds() * 1e9;
             stats.dlm_delay_ns += dlm_ns;
-            if (profiler) profiler->on_dlm_access(tr.is_write(), dlm_ns);
+            if (profiler) profiler->on_dlm_access(off, tr.is_write(), dlm_ns);
             tr.set_response_status(tlm::TLM_OK_RESPONSE);
             return;
         }
@@ -336,9 +392,13 @@ struct N22LocalBus : sc_core::sc_module {
         const sc_core::sc_time after_abs  = sc_core::sc_time_stamp() + delay;
         const double delta_ns = (after_abs - before_abs).to_seconds() * 1e9;
         ++stats.ext_accesses;
-        if (profiler && addr >= DMA2_SG_MMIO_BASE && addr < DMA2_SG_MMIO_BASE + MMIO_REG_WINDOW_SIZE) {
-            profiler->on_dma2_mmio(addr - DMA2_SG_MMIO_BASE, tr.is_write(),
-                                   before_abs.to_seconds() * 1e9, after_abs.to_seconds() * 1e9);
+        if (profiler) {
+            if (addr >= DMA2_SG_MMIO_BASE && addr < DMA2_SG_MMIO_BASE + MMIO_REG_WINDOW_SIZE) {
+                profiler->on_dma2_mmio(addr - DMA2_SG_MMIO_BASE, tr.is_write(),
+                                       before_abs.to_seconds() * 1e9, after_abs.to_seconds() * 1e9);
+            } else if (addr >= DMA1_NAT_MMIO_BASE && addr < DMA1_NAT_MMIO_BASE + 0x80U) {
+                profiler->on_cmdq_mmio(addr - DMA1_NAT_MMIO_BASE, tr.is_write(), delta_ns);
+            }
         }
 
         const bool is_dma_status_poll = tr.is_read() && (
