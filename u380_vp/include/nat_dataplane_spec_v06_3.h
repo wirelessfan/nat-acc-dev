@@ -62,9 +62,9 @@ extern "C" {
 #endif
 #ifndef NAT_SW_ELEPHANT_WAYS
 #define NAT_SW_ELEPHANT_WAYS          4U      /* Tunable power-of-2 in [1, 8]: default 4-way */
-#ifndef NAT_SW_CACHE_AGING_EPOCH
-#define NAT_SW_CACHE_AGING_EPOCH 8U /* Bounded per-set conflict aging epoch */
 #endif
+#ifndef NAT_SW_CACHE_AGING_EPOCH
+#define NAT_SW_CACHE_AGING_EPOCH      8U      /* Admitted full-set conflicts before protection is cleared */
 #endif
 #define NAT_SW_ELEPHANT_SLOTS         (NAT_SW_ELEPHANT_SETS * NAT_SW_ELEPHANT_WAYS)
 #define NAT_SW_ELEPHANT_PROMOTE_MIN   2U      /* Fast admission: appears >=2x in same 16KB batch */
@@ -106,6 +106,8 @@ _Static_assert((NAT_SW_ELEPHANT_SETS >= 1U) && (NAT_SW_ELEPHANT_SETS <= 64U) &&
 _Static_assert((NAT_SW_ELEPHANT_WAYS >= 1U) && (NAT_SW_ELEPHANT_WAYS <= 8U) &&
                ((NAT_SW_ELEPHANT_WAYS & (NAT_SW_ELEPHANT_WAYS - 1U)) == 0U),
                "NAT_SW_ELEPHANT_WAYS must be a power of 2 in [1, 8]");
+_Static_assert((NAT_SW_CACHE_AGING_EPOCH >= 1U) && (NAT_SW_CACHE_AGING_EPOCH <= 255U),
+               "NAT_SW_CACHE_AGING_EPOCH must fit the uint8_t per-set conflict counter (1..255)");
 
 /* ============================================================================
  * 2. DMA Ch1 — Minimalist 32B Fixed-Size NAT Table Prefetch Engine MMIO Map
@@ -264,7 +266,7 @@ static inline uint16_t nat_ul_slot_idx(ul_hash_slot_t s) {
  * 6. Parameterized SoA Software Elephant-Flow Local Cache (in N22 DLM)
  *    - Zero alignment padding: 8x4=1,248 B, 16x4=2,496 B, 32x4=4,992 B (fits DLM 0x0200..0x1FFF)
  *    - Lock-free coherence via Shared SRAM set_inv_gen[SETS]
- *    - Eviction: Priority 1 Dead-Slot-First, Priority 2 1-bit Clock (Second-Chance)
+ *    - Eviction: dead-slot-first, probationary CLOCK with bounded conflict aging
  * ============================================================================ */
 typedef struct __attribute__((aligned(32))) {
     uint16_t        tag_idx[NAT_SW_ELEPHANT_SETS][NAT_SW_ELEPHANT_WAYS];
@@ -272,7 +274,7 @@ typedef struct __attribute__((aligned(32))) {
     uint8_t         valid_mask[NAT_SW_ELEPHANT_SETS];
     uint8_t         ref_mask[NAT_SW_ELEPHANT_SETS];
     uint8_t         clock_hand[NAT_SW_ELEPHANT_SETS];
-    uint8_t         rsvd_pad[NAT_SW_ELEPHANT_SETS];
+    uint8_t         rsvd_pad[NAT_SW_ELEPHANT_SETS]; /* Per-set admitted-conflict age; keeps the existing ABI */
     nat_hot_entry_t data[NAT_SW_ELEPHANT_SETS][NAT_SW_ELEPHANT_WAYS];
 } nat_sw_elephant_cache_t;
 

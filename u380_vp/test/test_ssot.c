@@ -3,7 +3,43 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_conflict_aging_epoch(void) {
+    nat_sw_elephant_cache_t c;
+    nat_sw_cache_inv_ctrl_t inv;
+    nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U};
+    memset(&c, 0, sizeof(c));
+    memset(&inv, 0, sizeof(inv));
+    const uint16_t stride = NAT_SW_ELEPHANT_SETS;
+
+    /* The protection budget belongs to this set and counts full-set replacements,
+     * not hits, same-tag refreshes, misses in another set, or rejected stale fills. */
+    for (uint16_t i = 0U; i < 3U; ++i) {
+        nat_sw_cache_insert(&c, &inv, (uint16_t)(i * stride), 0U, &e);
+        assert(nat_sw_cache_lookup(&c, &inv, (uint16_t)(i * stride)) != NULL);
+    }
+    nat_sw_cache_insert(&c, &inv, (uint16_t)(3U * stride), 0U, &e);
+    assert(c.rsvd_pad[0] == 0U);
+    for (uint32_t n = 1U; n <= NAT_SW_CACHE_AGING_EPOCH; ++n) {
+        const uint16_t incoming = (uint16_t)((3U + n) * stride);
+        nat_sw_cache_insert(&c, &inv, incoming, 0U, &e);
+        if (n < NAT_SW_CACHE_AGING_EPOCH) {
+            assert(c.ref_mask[0] == 0x07U);
+            assert(c.rsvd_pad[0] == n);
+            nat_sw_cache_insert(&c, &inv, 0U, 0U, &e); /* refresh is not a new conflict */
+            nat_sw_cache_insert(&c, &inv, incoming, 1U, &e); /* stale completion */
+            for (uint16_t j = 0U; j < 6U; ++j) {
+                nat_sw_cache_insert(&c, &inv, (uint16_t)(j * stride + 1U), 0U, &e);
+            }
+            assert(c.rsvd_pad[0] == n && c.ref_mask[0] == 0x07U);
+        } else {
+            assert(c.rsvd_pad[0] == 0U && c.ref_mask[0] == 0U);
+            assert(nat_sw_cache_lookup(&c, &inv, incoming) != NULL);
+        }
+    }
+}
+
 int main(void) {
+    test_conflict_aging_epoch();
     /* 1. Exhaustive 32,768 / 32,768 bijective WAN port round-trip test (8192 flows x 4 port_gen) */
     static uint8_t seen[NAT_WAN_PORT_SPAN];
     memset(seen, 0, sizeof(seen));

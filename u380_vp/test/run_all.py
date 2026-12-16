@@ -37,7 +37,7 @@ def main() -> int:
         run_step(
             f"1/24 SSOT C11 Verification (SETS={sets})",
             [gcc, "-std=c11", "-Wall", "-Wextra", "-Werror",
-             f"-DNAT_SW_ELEPHANT_SETS={sets}U", f"-I{ROOT / 'include'}",
+             f"-DNAT_SW_ELEPHANT_SETS={sets}U", "-DNAT_SW_ELEPHANT_WAYS=4U", f"-I{ROOT / 'include'}",
              str(ROOT / "test" / "test_ssot.c"), "-o", str(out_bin)],
         )
         run_step(f"1/24 Run SSOT C11 (SETS={sets})", [str(out_bin)])
