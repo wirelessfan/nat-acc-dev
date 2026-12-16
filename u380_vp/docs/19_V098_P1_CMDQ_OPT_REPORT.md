@@ -1,5 +1,7 @@
 # V0.9.8 P1 CMDQ 高 Miss 路径优化验收报告
 
+> Windows + Andes 验收更新（2026-12-16）：`d8ac906` 两项复验阻断已闭环，全量 **24/24、Stage 3 2234/2234 PASS** 并合入 master。标准 Suite 24 T4 ASYNC O2/Os 为 **253.38/226.40 Mbps**；Andes O2 ILM span **63,520 B，剩 2,016 B**，DLM 静态 **14,656 B**（相对 ff03a80 +12 B），静态栈余量 **9,920 B**。Andes `process_dl_batch` 静态栈 **928/924 B**，不采用下面 Linux 的预算作估算。完整复现、基线与增长说明见[独立验收](../../reviews/v098-d8ac906/README.md)；下文保留开发侧 Linux 结果。
+
 - **基线提交**：`origin/master@ff03a80`（含 DW P0 完成水位修复 `4eb6e76`）
 - **剖析提交**：`b13db57`（零扰动 CMDQ 高 miss 成本剖析器与基线拆解 `18_V098_P1_CMDQ_COST_BREAKDOWN.md`）
 - **优化与守卫提交**：`ec1d12b`、`f218e7e` 及本轮复验阻断修复提交（修复 Windows + Andes 复验确认的两项 P1 阻断并升级至 10 项永久守卫）

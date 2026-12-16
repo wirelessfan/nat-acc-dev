@@ -1,0 +1,5 @@
+CMDQ_BOUNDARY_GUARD_PASS (10/10 invariants verified against production firmware)
+PASS [DW Completion Watermark Guard] 8/8 invariants verified
+Stage 3 Self-Test PASS: payload flip, drop, same-flow OOO, bad fault recovery rejected
+Independent completion matrix: 1170/1170 PASS
+Independent direct-ASYNC PF reap: 648/648 PASS

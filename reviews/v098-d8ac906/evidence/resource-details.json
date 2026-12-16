@@ -1,0 +1,4322 @@
+[
+  {
+    "case": "res_inflight_1",
+    "version": "base",
+    "repeat": 0,
+    "result_sha256": "1a1ba54e3fb12f3247cc49bf03d32e4702c9e5bba97aeda1e49c225f27a3cb93",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1278,
+      "fw_dma2_sg_chains": 145,
+      "fw_dma2_sg_descs": 284,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 793,
+      "fw_dw_lli_chains": 328,
+      "fw_dw_lli_descs": 952,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45406,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 104,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 29,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 8,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 90069,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_1",
+    "version": "base",
+    "repeat": 1,
+    "result_sha256": "1a1ba54e3fb12f3247cc49bf03d32e4702c9e5bba97aeda1e49c225f27a3cb93",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1278,
+      "fw_dma2_sg_chains": 145,
+      "fw_dma2_sg_descs": 284,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 793,
+      "fw_dw_lli_chains": 328,
+      "fw_dw_lli_descs": 952,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45406,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 104,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 29,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 8,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 90069,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_1",
+    "version": "base",
+    "repeat": 2,
+    "result_sha256": "1a1ba54e3fb12f3247cc49bf03d32e4702c9e5bba97aeda1e49c225f27a3cb93",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1278,
+      "fw_dma2_sg_chains": 145,
+      "fw_dma2_sg_descs": 284,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 793,
+      "fw_dw_lli_chains": 328,
+      "fw_dw_lli_descs": 952,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45406,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 104,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 29,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 8,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 90069,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_1",
+    "version": "new",
+    "repeat": 0,
+    "result_sha256": "b94fef4911cd7cbfd7958dec6e9cf259b43d06e70701401fddd4f6981ecce85d",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1289,
+      "fw_dma2_sg_chains": 174,
+      "fw_dma2_sg_descs": 329,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 935,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 218,
+      "fw_isr_cycles": 54060,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 116,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 34,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 87628,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_1",
+    "version": "new",
+    "repeat": 1,
+    "result_sha256": "b94fef4911cd7cbfd7958dec6e9cf259b43d06e70701401fddd4f6981ecce85d",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1289,
+      "fw_dma2_sg_chains": 174,
+      "fw_dma2_sg_descs": 329,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 935,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 218,
+      "fw_isr_cycles": 54060,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 116,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 34,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 87628,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_1",
+    "version": "new",
+    "repeat": 2,
+    "result_sha256": "b94fef4911cd7cbfd7958dec6e9cf259b43d06e70701401fddd4f6981ecce85d",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1289,
+      "fw_dma2_sg_chains": 174,
+      "fw_dma2_sg_descs": 329,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 935,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 218,
+      "fw_isr_cycles": 54060,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 116,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 34,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 87628,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "base",
+    "repeat": 0,
+    "result_sha256": "6a15bc31038cba242680134a223f5369085c494f09b035273d353e92023b2b6c",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1276,
+      "fw_dma2_sg_chains": 143,
+      "fw_dma2_sg_descs": 282,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 791,
+      "fw_dw_lli_chains": 326,
+      "fw_dw_lli_descs": 950,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45440,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 102,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 32,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 89006,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "base",
+    "repeat": 1,
+    "result_sha256": "6a15bc31038cba242680134a223f5369085c494f09b035273d353e92023b2b6c",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1276,
+      "fw_dma2_sg_chains": 143,
+      "fw_dma2_sg_descs": 282,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 791,
+      "fw_dw_lli_chains": 326,
+      "fw_dw_lli_descs": 950,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45440,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 102,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 32,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 89006,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "base",
+    "repeat": 2,
+    "result_sha256": "6a15bc31038cba242680134a223f5369085c494f09b035273d353e92023b2b6c",
+    "unique_owner_generations": 34,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 91,
+      "fw_dma2_kicks": 1276,
+      "fw_dma2_sg_chains": 143,
+      "fw_dma2_sg_descs": 282,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 791,
+      "fw_dw_lli_chains": 326,
+      "fw_dw_lli_descs": 950,
+      "fw_dw_single_xfers": 465,
+      "fw_ext_irq_count": 175,
+      "fw_isr_cycles": 45440,
+      "fw_owner_releases": 34,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 102,
+      "fw_sched_irq_max_cyc": 227,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 32,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 89006,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 34,
+      "fw_sdio_tx_batches": 41,
+      "fw_sdio_tx_splits": 29,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 161,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 50,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "new",
+    "repeat": 0,
+    "result_sha256": "c406e881d467e0cfcb0d914b352a8fd307fac6ce35b9ce03d89f84f5e0df6c1b",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1291,
+      "fw_dma2_sg_chains": 176,
+      "fw_dma2_sg_descs": 331,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 937,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 217,
+      "fw_isr_cycles": 53768,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 122,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 44,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 91694,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "new",
+    "repeat": 1,
+    "result_sha256": "c406e881d467e0cfcb0d914b352a8fd307fac6ce35b9ce03d89f84f5e0df6c1b",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1291,
+      "fw_dma2_sg_chains": 176,
+      "fw_dma2_sg_descs": 331,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 937,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 217,
+      "fw_isr_cycles": 53768,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 122,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 44,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 91694,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  },
+  {
+    "case": "res_inflight_16",
+    "version": "new",
+    "repeat": 2,
+    "result_sha256": "c406e881d467e0cfcb0d914b352a8fd307fac6ce35b9ce03d89f84f5e0df6c1b",
+    "unique_owner_generations": 36,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "owner_err": false,
+    "ul_count_ok": true,
+    "dl_count_ok": true,
+    "end_sdio_inflight_frames": 0,
+    "stage1_sdio_dma2_frames": 128,
+    "stage2_cmd53_done_frames": 128,
+    "stage3_tx_cfm_done_frames": 128,
+    "owner_releases": [
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 1,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 2,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 5,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 6,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 3,
+        "msg_count": 1,
+        "owner_id": 7,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 1,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 4,
+        "msg_count": 1,
+        "owner_id": 4,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 2,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 5,
+        "msg_count": 1,
+        "owner_id": 3,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 6,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 7,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      },
+      {
+        "err_offset": 4294967295,
+        "frames_parsed": 0,
+        "generation": 8,
+        "msg_count": 1,
+        "owner_id": 0,
+        "pad_bytes": 0
+      }
+    ],
+    "fw_counters": {
+      "ctrl_events_applied": 0,
+      "fw_cmdq_bypass_hits": 0,
+      "fw_cmdq_dedup_hits": 0,
+      "fw_cmdq_enabled": 1,
+      "fw_cmdq_errs": 0,
+      "fw_cmdq_inflight": 0,
+      "fw_cmdq_peak_ctx": 16,
+      "fw_cmdq_reaped": 256,
+      "fw_cmdq_stale_drops": 0,
+      "fw_cmdq_submitted": 256,
+      "fw_ctrl_inv_processed": 0,
+      "fw_dl_preemptions": 0,
+      "fw_dl_tx_batches": 130,
+      "fw_dma2_kicks": 1291,
+      "fw_dma2_sg_chains": 176,
+      "fw_dma2_sg_descs": 331,
+      "fw_dma_err_count": 0,
+      "fw_dw_enabled": 1,
+      "fw_dw_errs": 0,
+      "fw_dw_kicks": 885,
+      "fw_dw_lli_chains": 376,
+      "fw_dw_lli_descs": 937,
+      "fw_dw_single_xfers": 509,
+      "fw_ext_irq_count": 217,
+      "fw_isr_cycles": 53768,
+      "fw_owner_releases": 36,
+      "fw_punt_enqueued": 0,
+      "fw_punt_ring_drops": 0,
+      "fw_ref_underflows": 0,
+      "fw_sched_fsm_yields": 98,
+      "fw_sched_high_runs": 122,
+      "fw_sched_irq_max_cyc": 225,
+      "fw_sched_irq_nest_max": 1,
+      "fw_sched_irq_preempt_posts": 44,
+      "fw_sched_low_runs": 6,
+      "fw_sched_med_runs": 7,
+      "fw_sched_stack_free_bytes": 0,
+      "fw_sched_stack_used_bytes": 0,
+      "fw_sched_worst_slice_cyc": 91694,
+      "fw_sdio_credit_stalls": 98,
+      "fw_sdio_rx_msgs": 36,
+      "fw_sdio_tx_batches": 49,
+      "fw_sdio_tx_splits": 31,
+      "fw_static_rule_reloads": 0,
+      "fw_sw_cache_evictions": 0,
+      "fw_timer_irq_count": 159,
+      "fw_tx_aborts": 0,
+      "fw_tx_slot_stalls": 0,
+      "fw_ul_agg_errors": 0,
+      "fw_ul_frames_parsed": 0,
+      "fw_usb_tx_batches": 81,
+      "fw_usb_tx_splits": 0,
+      "fw_wfi_count": 1,
+      "n45_flows_dedup": 0,
+      "n45_flows_installed": 0,
+      "n45_punt_busy_us": 0.0,
+      "n45_punt_consumed": 0,
+      "n45_punt_peak_depth": 0,
+      "punt_n45_service_us": 0.0,
+      "punt_ring_cap": 32
+    }
+  }
+]

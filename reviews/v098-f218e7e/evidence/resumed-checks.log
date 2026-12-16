@@ -1,0 +1,7 @@
+2026-12-16 continuation; same frozen VP and ELF; no rebuild.
+perf_gate.py: exit 1 (new O2 hard gate fails 3/3; base passes 3/3)
+resource_lifecycle.py: exit 1 (new resource lifecycle fails 6/6; base passes 6/6)
+n22_dw_completion_guard.py: exit 0, 8/8 PASS
+n22_cmdq_boundary_guard.py: exit 0, 9/9 PASS
+v098_stage3_eval.py --self-test: exit 0, PASS
+Before/after continuation reproduction summaries are identical.

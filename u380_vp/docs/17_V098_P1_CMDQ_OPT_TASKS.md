@@ -1,5 +1,7 @@
 # 下一批 P1：CMDQ 高 miss 上下文与发布/收割优化
 
+> 完成更新：`d8ac906` 已通过 Windows + Andes 全 24 组、Stage 3 2234/2234 及独立复现验收并合入；详见[验收记录](../../reviews/v098-d8ac906/README.md)。下一批转入[P2 测量与设计](20_V098_P2_RESUME_LATENCY_TASKS.md)。下文保留原 P1 交接要求。
+
 2026-12-16。前置条件：DW P0 修复 `4eb6e76` 通过 Windows + Andes 验收并合回 master。**本文件是交接任务，尚未启动 P1 实现。** 从包含验收记录和本文件的最新 `origin/master` 切出 `codex/v098-cmdq-miss-opt`，不从 DW 开发分支继续派生。
 
 目标是减少已有 DL 异步 miss 流水的每包 CPU 开销，保留“miss 挂起、独立 hit 前进、同流保序、N22 忙时主动收割/空闲中断唤醒”。首批保持现有 SSOT/ABI、16-context 池、CMD/RSP 深度、默认 cache 策略与内存布局，不同时扩大队列或迁移 UL 全异步。

@@ -1,0 +1,140 @@
+[
+  {
+    "case": "lease",
+    "opt": "O2",
+    "mode": 0,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  },
+  {
+    "case": "lease",
+    "opt": "O2",
+    "mode": 1,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  },
+  {
+    "case": "lease",
+    "opt": "O2",
+    "mode": 2,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  },
+  {
+    "case": "lease",
+    "opt": "Os",
+    "mode": 0,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  },
+  {
+    "case": "lease",
+    "opt": "Os",
+    "mode": 1,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  },
+  {
+    "case": "lease",
+    "opt": "Os",
+    "mode": 2,
+    "nth": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 16,
+      "102": 16,
+      "103": 16
+    },
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "dl_frames_done": 5,
+    "dl_fwd": 2,
+    "completed": 5,
+    "corrupt_outputs": 0,
+    "unclosed_tx_reqs": 0,
+    "errors": 0,
+    "aborts": 0,
+    "ok": true
+  }
+]

@@ -1,0 +1,236 @@
+Review target f218e7e5e309777076b7d89c2e4e00e0abec8505; output D:\bw\docs\nat_acc\u380_vp\build\review-f218e7e\independent
+Running compile
+[
+  {
+    "opt": "O2",
+    "src": "n22_sdio_fw.c",
+    "elf": "D:\\bw\\docs\\nat_acc\\u380_vp\\build\\review-f218e7e\\independent\\sdio_O2.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "process_dl_batch",
+        976
+      ],
+      [
+        "drain_dl_miss_ready.isra",
+        472
+      ],
+      [
+        "main",
+        300
+      ],
+      [
+        "drain_sdio_wait_q",
+        268
+      ],
+      [
+        "ul_process_l3_and_dtd",
+        208
+      ],
+      [
+        "step_ul_aggregate",
+        64
+      ],
+      [
+        "dw_dma2_submit_async_other.constprop",
+        52
+      ],
+      [
+        "cmdq_park_drain_slow",
+        52
+      ],
+      [
+        "dw_dma2_submit_sg_async.constprop",
+        48
+      ],
+      [
+        "dw_dma2_xfer_other",
+        48
+      ],
+      [
+        "finalize_sdio_tx",
+        48
+      ],
+      [
+        "dw_dma2_submit_pf_sg",
+        44
+      ]
+    ]
+  },
+  {
+    "opt": "O2",
+    "src": "n22_sched_test_fw.c",
+    "elf": "D:\\bw\\docs\\nat_acc\\u380_vp\\build\\review-f218e7e\\independent\\sched_O2.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "task_low",
+        24
+      ],
+      [
+        "main",
+        24
+      ],
+      [
+        "n22_sched_run_once.constprop",
+        20
+      ],
+      [
+        "task_high_a",
+        12
+      ],
+      [
+        "task_med",
+        12
+      ],
+      [
+        "n22_sched_post.part.0.constprop",
+        8
+      ],
+      [
+        "task_fsm",
+        8
+      ],
+      [
+        "p3_allow_sleep",
+        0
+      ],
+      [
+        "p3_on_wfi",
+        0
+      ],
+      [
+        "task_high_b",
+        0
+      ],
+      [
+        "n22_sched_irq_tail",
+        0
+      ]
+    ]
+  },
+  {
+    "opt": "Os",
+    "src": "n22_sdio_fw.c",
+    "elf": "D:\\bw\\docs\\nat_acc\\u380_vp\\build\\review-f218e7e\\independent\\sdio_Os.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "process_dl_batch",
+        980
+      ],
+      [
+        "drain_dl_miss_ready.isra",
+        484
+      ],
+      [
+        "main",
+        300
+      ],
+      [
+        "drain_sdio_wait_q",
+        280
+      ],
+      [
+        "ul_process_l3_and_dtd",
+        216
+      ],
+      [
+        "cmdq_park_drain_slow",
+        84
+      ],
+      [
+        "step_ul_aggregate",
+        76
+      ],
+      [
+        "dw_dma2_submit_sg_async.constprop",
+        72
+      ],
+      [
+        "finalize_sdio_tx",
+        64
+      ],
+      [
+        "finalize_usb_tx",
+        56
+      ],
+      [
+        "finalize_pure_l3_tx",
+        52
+      ],
+      [
+        "dw_dma2_submit_sdio_tx3",
+        48
+      ]
+    ]
+  },
+  {
+    "opt": "Os",
+    "src": "n22_sched_test_fw.c",
+    "elf": "D:\\bw\\docs\\nat_acc\\u380_vp\\build\\review-f218e7e\\independent\\sched_Os.elf",
+    "act_functions": {
+      "n22_sched_activate_locked.constprop.isra": 32
+    },
+    "stack_top_functions": [
+      [
+        "n22_sched_activate_locked.constprop.isra",
+        32
+      ],
+      [
+        "task_low",
+        24
+      ],
+      [
+        "main",
+        24
+      ],
+      [
+        "n22_sched_run_once.constprop",
+        20
+      ],
+      [
+        "task_high_b",
+        12
+      ],
+      [
+        "task_med",
+        12
+      ],
+      [
+        "task_high_a",
+        12
+      ],
+      [
+        "n22_irq_handler",
+        12
+      ],
+      [
+        "n22_sched_post.part.0.constprop",
+        8
+      ],
+      [
+        "task_fsm",
+        4
+      ],
+      [
+        "trace_push",
+        0
+      ],
+      [
+        "vp_issue_cmd",
+        0
+      ]
+    ]
+  }
+]

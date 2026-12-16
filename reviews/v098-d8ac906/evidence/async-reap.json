@@ -1,0 +1,5 @@
+{
+  "exit": 0,
+  "output": "ASYNC_PF_REAP_MATRIX cases=648 failed=0\n",
+  "scope": "Production direct-PF submit and completion functions; mock MMIO and error handler. Checks conservative watermark, error channel attribution, still-busy peers, staged work and wrap."
+}

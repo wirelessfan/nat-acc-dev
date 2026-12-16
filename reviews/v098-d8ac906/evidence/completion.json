@@ -1,0 +1,4 @@
+{
+  "exit": 0,
+  "output": "after_reap=100 allocated=101 old_completed=100 new_wait_calls=1 ok=1\r\n"
+}

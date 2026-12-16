@@ -1,6 +1,6 @@
 # V0.9.8 Stage 3 合并后的优化任务单
 
-> 进度更新：DW P0 与完成水位修复 `4eb6e76` 已通过 Windows 验收并合入；结果见[验收记录](../../reviews/v098-4eb6e76/README.md)。当前 Andes O2 ILM span 62,900 B，剩 2,636 B。下一个实现批次按[CMDQ P1 任务单](17_V098_P1_CMDQ_OPT_TASKS.md)从最新 master 开始，本文后续旧预算与首批计划作为历史基线保留。
+> 进度更新：DW P0 `4eb6e76` 与 CMDQ P1 修复 `d8ac906` 均已通过 Windows + Andes 验收并合入；P1 结果见[验收记录](../../reviews/v098-d8ac906/README.md)。当前 Andes O2 ILM span 63,520 B，剩 2,016 B。下一批按[P2 恢复时延任务单](20_V098_P2_RESUME_LATENCY_TASKS.md)从最新 master 开始，先交测量与设计，尚未实现 P2；本文后续旧预算与计划作为历史基线保留。
 
 2026-12-16。执行者：Gemini 开发，Windows + Andes GCC 14.2.0 独立验收。
 

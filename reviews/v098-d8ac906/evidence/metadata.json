@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-16",
+  "review_target": "d8ac9061d571a7a8a820216d3bcca790a55ede78",
+  "merge_commit": "c49589a0cd6d8b0e22591d47bf6f4cd2459bac36",
+  "baseline_master": "ff03a80",
+  "baseline_elf_source": "4eb6e762df6a3f9c743d48b3c6fb753d60726802",
+  "compiler": {
+    "path": "D:\\Andestech\\AndeSight_STD_v542\\toolchains\\nds32le-elf-mculib-v5e\\bin\\riscv32-elf-gcc.exe",
+    "version": "riscv32-elf-gcc.gnu.exe (2026-03-22_nds32le-elf-mculib-v5e-51225d7bd) 14.2.0"
+  },
+  "host": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "machine": "AMD64",
+    "python": "3.12.10"
+  },
+  "vp_sha256": "10d66e4df19b1bb5110b97084ac3b63a1f09665202c29f782b16679a19b861ef",
+  "tracked_source_modifications": false,
+  "dirty_note": "Only historical boot/replay logs and default traces untracked in detached checkout.",
+  "full24_exit": 0,
+  "stage3_exit": 0,
+  "stage3_self_test_exit": 0,
+  "cmdq_guard_exit": 0,
+  "dw_guard_exit": 0,
+  "elf_sha256": {
+    "O2": {
+      "base": "59a72ec04d0f7606e47f17a2e1360420ac389b123f9b81f514be96c3005c33b4",
+      "new": "e93aca2d02903dac5a38326de99bd57e95dde3a1bc5dd755a1fecd0ab3d697f3"
+    },
+    "Os": {
+      "base": "71a5b3ab4811048ae4fac3c0cbbf2a3db7553a19ccfa78955f964d046140aa95",
+      "new": "40c410c6788d4b48987f621b025531b5775771474b15ea5a80dfb91adcd3e39b"
+    }
+  },
+  "source_blobs": {
+    "u380_vp/firmware/n22_sdio_fw.c": "9acab754dc166d4e90ebfbd47727fc372afff3d3",
+    "u380_vp/scripts/n22_cmdq_boundary_guard.py": "429ddab07271e55ac85145bc3332a32d79c23c51",
+    "u380_vp/src/n22_vp.cpp": "93125ecd1cd758758f23183295d8785955148132",
+    "u380_vp/src/n22_sdio_host.hpp": "cef5b2d86773e62a86a1e82425485fedd2dcb567"
+  },
+  "process_dl_batch_stack_O2": [
+    "C:\\Users\\Administrator\\AppData\\Local\\Temp\\nat-c842320\\u380_vp\\firmware\\n22_sdio_fw.c:3487:13:process_dl_batch\t928\tstatic"
+  ],
+  "process_dl_batch_stack_Os": [
+    "C:\\Users\\Administrator\\AppData\\Local\\Temp\\nat-c842320\\u380_vp\\firmware\\n22_sdio_fw.c:3487:13:process_dl_batch\t924\tstatic"
+  ]
+}

@@ -1,0 +1,147 @@
+{
+  "vp_sha256": "10d66e4df19b1bb5110b97084ac3b63a1f09665202c29f782b16679a19b861ef",
+  "scenario_sha256": "013913a20c117afce9d0765a5175fb65e530188231f9e208611f1187e01371a8",
+  "rows": [
+    {
+      "version": "base",
+      "opt": "O2",
+      "repeat": 0,
+      "rc": 0,
+      "mbps": 250.43234023120007,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "O2",
+      "repeat": 0,
+      "rc": 0,
+      "mbps": 249.1792634843665,
+      "failed_gates": [
+        {
+          "gate": "egress_total_mbps",
+          "case_id": "t4_297b_125us",
+          "profile": "natacc_cmdq_dw",
+          "opt": "O2",
+          "threshold": ">= 250.00",
+          "measured": 249.179,
+          "passed": false,
+          "reason": "egress_total_mbps failed: measured=249.179, expected=>= 250.00"
+        }
+      ],
+      "passed": false
+    },
+    {
+      "version": "base",
+      "opt": "O2",
+      "repeat": 1,
+      "rc": 0,
+      "mbps": 250.43234023120007,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "O2",
+      "repeat": 1,
+      "rc": 0,
+      "mbps": 249.1792634843665,
+      "failed_gates": [
+        {
+          "gate": "egress_total_mbps",
+          "case_id": "t4_297b_125us",
+          "profile": "natacc_cmdq_dw",
+          "opt": "O2",
+          "threshold": ">= 250.00",
+          "measured": 249.179,
+          "passed": false,
+          "reason": "egress_total_mbps failed: measured=249.179, expected=>= 250.00"
+        }
+      ],
+      "passed": false
+    },
+    {
+      "version": "base",
+      "opt": "O2",
+      "repeat": 2,
+      "rc": 0,
+      "mbps": 250.43234023120007,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "O2",
+      "repeat": 2,
+      "rc": 0,
+      "mbps": 249.1792634843665,
+      "failed_gates": [
+        {
+          "gate": "egress_total_mbps",
+          "case_id": "t4_297b_125us",
+          "profile": "natacc_cmdq_dw",
+          "opt": "O2",
+          "threshold": ">= 250.00",
+          "measured": 249.179,
+          "passed": false,
+          "reason": "egress_total_mbps failed: measured=249.179, expected=>= 250.00"
+        }
+      ],
+      "passed": false
+    },
+    {
+      "version": "base",
+      "opt": "Os",
+      "repeat": 0,
+      "rc": 0,
+      "mbps": 225.0397554168488,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "Os",
+      "repeat": 0,
+      "rc": 0,
+      "mbps": 227.03235266246202,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "base",
+      "opt": "Os",
+      "repeat": 1,
+      "rc": 0,
+      "mbps": 225.0397554168488,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "Os",
+      "repeat": 1,
+      "rc": 0,
+      "mbps": 227.03235266246202,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "base",
+      "opt": "Os",
+      "repeat": 2,
+      "rc": 0,
+      "mbps": 225.0397554168488,
+      "failed_gates": [],
+      "passed": true
+    },
+    {
+      "version": "new",
+      "opt": "Os",
+      "repeat": 2,
+      "rc": 0,
+      "mbps": 227.03235266246202,
+      "failed_gates": [],
+      "passed": true
+    }
+  ]
+}

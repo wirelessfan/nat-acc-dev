@@ -1,0 +1,22 @@
+[
+  {
+    "case": "fault",
+    "exit": 0
+  },
+  {
+    "case": "lease",
+    "exit": 0
+  },
+  {
+    "case": "identity",
+    "exit": 0
+  },
+  {
+    "case": "dedup",
+    "exit": 0
+  },
+  {
+    "case": "unique",
+    "exit": 0
+  }
+]

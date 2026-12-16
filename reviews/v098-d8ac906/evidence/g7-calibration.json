@@ -1,0 +1,76 @@
+{
+  "gate_g7": {
+    "O2": {
+      "elf": "sdio_O2.elf",
+      "ilm_bytes": 63520,
+      "ilm_span": 63520,
+      "ilm_limit": 65536,
+      "ilm_util_pct": 96.92,
+      "dlm_static_bytes": 14656,
+      "dlm_static_span": 14656,
+      "dlm_data_limit": 24576,
+      "stack_headroom_bytes": 9920,
+      "min_stack_headroom": 4096,
+      "overlap_fixed_dlm": [],
+      "out_of_bounds_sections": [],
+      "out_of_bounds_segments": [],
+      "gate_g7_ok": true,
+      "sections": [
+        {
+          "name": ".text",
+          "addr": "0x00000000",
+          "size": 63520
+        },
+        {
+          "name": ".bss",
+          "addr": "0x1000a000",
+          "size": 14656
+        }
+      ]
+    },
+    "Os": {
+      "elf": "sdio_Os.elf",
+      "ilm_bytes": 39044,
+      "ilm_span": 39044,
+      "ilm_limit": 65536,
+      "ilm_util_pct": 59.58,
+      "dlm_static_bytes": 14656,
+      "dlm_static_span": 14656,
+      "dlm_data_limit": 24576,
+      "stack_headroom_bytes": 9920,
+      "min_stack_headroom": 4096,
+      "overlap_fixed_dlm": [],
+      "out_of_bounds_sections": [],
+      "out_of_bounds_segments": [],
+      "gate_g7_ok": true,
+      "sections": [
+        {
+          "name": ".text",
+          "addr": "0x00000000",
+          "size": 39044
+        },
+        {
+          "name": ".bss",
+          "addr": "0x1000a000",
+          "size": 14656
+        }
+      ]
+    }
+  },
+  "gate_g7_ok": true,
+  "calibration": {
+    "O2": {
+      "case_id": "t4_256f_miss",
+      "full_json_identical": true,
+      "diff_keys": [],
+      "zero_perturbation": true
+    },
+    "Os": {
+      "case_id": "t4_256f_miss",
+      "full_json_identical": true,
+      "diff_keys": [],
+      "zero_perturbation": true
+    }
+  },
+  "calibration_ok": true
+}

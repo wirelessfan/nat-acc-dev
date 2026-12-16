@@ -1,0 +1,93 @@
+[
+  {
+    "gate": "egress_total_mbps",
+    "case_id": "t4_297b_125us",
+    "profile": "natacc_cmdq_dw",
+    "opt": "O2",
+    "threshold": ">= 250.00",
+    "measured": 249.179,
+    "passed": false,
+    "reason": "egress_total_mbps failed: measured=249.179, expected=>= 250.00"
+  },
+  {
+    "gate": "exit_code",
+    "case_id": "res_inflight_1",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "== 0",
+    "measured": 1,
+    "passed": false,
+    "reason": "exit_code failed: measured=1, expected=== 0"
+  },
+  {
+    "gate": "sim_done",
+    "case_id": "res_inflight_1",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "True",
+    "measured": false,
+    "passed": false,
+    "reason": "sim_done failed: measured=False, expected=True"
+  },
+  {
+    "gate": "lifecycle_ok",
+    "case_id": "res_inflight_1",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "True",
+    "measured": false,
+    "passed": false,
+    "reason": "lifecycle_ok failed: measured=False, expected=True"
+  },
+  {
+    "gate": "zero_hw_fw_errs",
+    "case_id": "res_inflight_1",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "all == 0",
+    "measured": {
+      "owner_err": true,
+      "buf_overflow_err": false,
+      "tx_slot_err": false,
+      "hostid_err": false,
+      "punt_err": false,
+      "unclosed_tx_reqs": 0,
+      "sdio_credit_underflows": 0,
+      "fw_cmdq_errs": 0,
+      "fw_dw_errs": 0,
+      "dw_hw_err_cnt": 0
+    },
+    "passed": false,
+    "reason": "zero_hw_fw_errs failed: measured={'owner_err': True, 'buf_overflow_err': False, 'tx_slot_err': False, 'hostid_err': False, 'punt_err': False, 'unclosed_tx_reqs': 0, 'sdio_credit_underflows': 0, 'fw_cmdq_errs': 0, 'fw_dw_errs': 0, 'dw_hw_err_cnt': 0}, expected=all == 0"
+  },
+  {
+    "gate": "exit_code",
+    "case_id": "res_inflight_16",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "== 0",
+    "measured": 1,
+    "passed": false,
+    "reason": "exit_code failed: measured=1, expected=== 0"
+  },
+  {
+    "gate": "sim_done",
+    "case_id": "res_inflight_16",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "True",
+    "measured": false,
+    "passed": false,
+    "reason": "sim_done failed: measured=False, expected=True"
+  },
+  {
+    "gate": "lifecycle_ok",
+    "case_id": "res_inflight_16",
+    "profile": "natacc_cmdq_dw",
+    "opt": "Os",
+    "threshold": "True",
+    "measured": false,
+    "passed": false,
+    "reason": "lifecycle_ok failed: measured=False, expected=True"
+  }
+]
