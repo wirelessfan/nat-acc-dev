@@ -1,0 +1,12 @@
+ERROR: Gate G7 FAILED for -O2
+ERROR: Probe zero-perturbation / full-JSON check FAILED for -O2
+[Calibration -O2] cpu_busy_delta=0.000000us dma_delta=0.000000us mbps_delta=0.000000 full_json_identical=True zero_perturbation=True
+
+Saved DW cost breakdown JSON to D:\bw\docs\nat_acc\u380_vp\build\review-4eb6e76\profiler_exit\control\dw_cost_profile.json
+[Calibration -O2] cpu_busy_delta=0.000000us dma_delta=0.000000us mbps_delta=0.000000 full_json_identical=True zero_perturbation=True
+
+Saved DW cost breakdown JSON to D:\bw\docs\nat_acc\u380_vp\build\review-4eb6e76\profiler_exit\bad_g7\dw_cost_profile.json
+[Calibration -O2] cpu_busy_delta=0.000000us dma_delta=0.000000us mbps_delta=0.000000 full_json_identical=False zero_perturbation=False
+
+Saved DW cost breakdown JSON to D:\bw\docs\nat_acc\u380_vp\build\review-4eb6e76\profiler_exit\json_perturbed\dw_cost_profile.json
+Profiler failure-exit contract: 3/3 PASS

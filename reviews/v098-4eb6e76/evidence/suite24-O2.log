@@ -1,0 +1,28 @@
+-- SystemC include: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.2s)
+-- Generating done (0.2s)
+-- Build files have been written to: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+PASS [DW Completion Watermark Guard] 8/8 invariants verified (alloc-before-reap, 3x-PF, multi-run SG, Ch0+Ch3, staged+Ch0, multi-reap, wraparound, err+quiesce)
+[cache_stable_natacc_cmdq_dw_O2] PASS hot=90/90, total DMA1=63
+[cache_shift_natacc_cmdq_dw_O2] PASS hot=295/300, total DMA1=9
+[DW Stage2 T1-O2] Q1 Mixed USB+SDIO Bypass + tick=0 WFI PASS (order=[103, 104, 102], dw_xfers=32, dw_llis=15, dw_bytes=2290, wfi=11, usb_b_wire=435.6<rsp_a=450.3, sdio_c_bus_start=438.5<rsp_a, sdio_c_wire=461.2 [margin=-10.9us])
+[Q1 80us Full-Wire-natacc_cmdq_dw-O2] PASS (usb_b_wire=439.2<rsp_a=491.7, sdio_c_wire=480.7<rsp_a [margin=+11.0us], miss_a_comp=504.0>rsp_a)
+[DW Stage2 T2-SYNC-O2] Odd/Unaligned UL+DL+PUNT Exact-Byte Parity PASS (chs=[0, 1, 2, 3], xfers=45, llis=0, bytes=5551)
+[DW Stage2 T2-ASYNC-O2] Odd/Unaligned UL+DL+PUNT Exact-Byte Parity PASS (chs=[0, 1, 2, 3], xfers=35, llis=13, bytes=5544)
+[DW Stage2 T2-HW_SG-O2] Odd/Unaligned UL+DL+PUNT Exact-Byte Parity PASS (chs=[0, 1, 2, 3], xfers=31, llis=22, bytes=5544)
+[DW Stage2 T3-SYNC-O2] AXI Error Isolation & Recovery PASS (dw_err=1, fw_dma_err=1, exact_egress=7, rec={206: 7, 207: 7})
+[DW Stage2 T3-ASYNC-O2] AXI Error Isolation & Recovery PASS (dw_err=1, fw_dma_err=1, exact_egress=7, rec={206: 7, 207: 7})
+[DW Stage2 T3-HW_SG-O2] AXI Error Isolation & Recovery PASS (dw_err=1, fw_dma_err=1, exact_egress=7, rec={206: 7, 207: 7})
+[natacc_cmdq_dw O2] 16-Ctx Dedup-Full Exact-Byte Pressure (SYNC/ASYNC/HW_SG) PASS (20/20 exact, peak_ctx=16, nested_stack_used=1956B, free=7964B)
+[natacc_cmdq_dw O2] Mixed 4-SDIO+1-USB Isolation Latency PASS (usb_p99 SYNC/ASYNC/HW_SG = 74.26 / 74.26 / 75.26 us < 100 us)
+[Mid-Drain Inv Same-Flow Order-natacc_cmdq_dw-O2] PASS (18/18 exact wire-order)
+[DW Stage2 T4-O2] Credit Staging + Mid-Flight Invalidation PASS (order=[403, 401, 402], stalls=1, acts={500: 15, 501: 6, 502: 16})
+[DW Stage2 T5-O2] T2 3-Way PASS: target=173.31 Mbps | cmdq=173.31 Mbps | cmdq_dw=173.01 Mbps (hr=24.9%, xfers=268, llis=88)
+[DW Stage2 T5-O2] T4_297B_125us 3-Way PASS: target=282.34 Mbps | cmdq=281.86 Mbps | cmdq_dw=250.53 Mbps (hr=1.1%, xfers=1732, llis=1134)
+[DW Stage2 T5-O2] T4_256f_miss 3-Way PASS: target=234.79 Mbps | cmdq=150.77 Mbps | cmdq_dw=137.85 Mbps (hr=0.2%, xfers=686, llis=555)
+
+[V0.9.8 Stage 2 Product Native DW AXI DMAC Verification] ALL PASS

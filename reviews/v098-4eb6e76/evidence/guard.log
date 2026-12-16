@@ -1,0 +1,1 @@
+PASS [DW Completion Watermark Guard] 8/8 invariants verified (alloc-before-reap, 3x-PF, multi-run SG, Ch0+Ch3, staged+Ch0, multi-reap, wraparound, err+quiesce)

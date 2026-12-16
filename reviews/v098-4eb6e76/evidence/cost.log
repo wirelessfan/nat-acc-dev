@@ -1,0 +1,16 @@
+-- SystemC include: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.2s)
+-- Generating done (0.3s)
+-- Build files have been written to: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/vp-n22
+[ 97%] Built target softfloat
+Built target n22_iss
+Built target u380_vp
+[Calibration -O2] cpu_busy_delta=0.000000us dma_delta=0.000000us mbps_delta=0.000000 full_json_identical=True zero_perturbation=True
+[Calibration -Os] cpu_busy_delta=0.000000us dma_delta=0.000000us mbps_delta=0.000000 full_json_identical=True zero_perturbation=True
+[t4_256f_miss           -O2] dma:  517.8 ->  859.5 (+341.6) | tot: 2753.4 -> 3059.4 | DW active=734.8 poll_spin=124.7 mmio= 79.4 (R=29.0,W=10.7) fence= 4.7 mbps=170.5->154.3
+[t4_256f_miss           -Os] dma:  685.4 -> 1016.6 (+331.1) | tot: 3310.8 -> 3602.5 | DW active=890.2 poll_spin=126.4 mmio= 75.9 (R=27.3,W=10.7) fence= 4.5 mbps=142.6->131.2
+[t4_297b_125us          -O2] dma:  517.1 ->  711.8 (+194.7) | tot: 1656.4 -> 1865.8 | DW active=591.6 poll_spin=120.2 mmio= 74.4 (R=27.4,W= 9.8) fence= 3.4 mbps=281.5->250.4
+[t4_297b_125us          -Os] dma:  629.0 ->  778.8 (+149.8) | tot: 1893.2 -> 2079.7 | DW active=666.8 poll_spin=112.0 mmio= 69.8 (R=25.4,W= 9.4) fence= 3.2 mbps=246.9->225.0
+
+Saved DW cost breakdown JSON to D:\bw\docs\nat_acc\u380_vp\build\review-4eb6e76\cost\dw_cost_profile.json

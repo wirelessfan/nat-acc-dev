@@ -1,0 +1,20 @@
+[
+  {
+    "case": "control",
+    "exit": 0,
+    "expected": 0,
+    "ok": true
+  },
+  {
+    "case": "bad_g7",
+    "exit": 1,
+    "expected": 1,
+    "ok": true
+  },
+  {
+    "case": "json_perturbed",
+    "exit": 1,
+    "expected": 1,
+    "ok": true
+  }
+]

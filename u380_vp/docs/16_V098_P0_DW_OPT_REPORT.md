@@ -1,5 +1,7 @@
 # V0.9.8 P0 DW AXI DMAC `HW_SG` 热点优化与全量回归验收报告
 
+> Windows 验收更新：`4eb6e76` 已通过 Andes GCC 14.2.0 全量 24/24 与 Stage 3 2,234/2,234，并合回 master。具体实测、P1/P2 闭环与 ASYNC 性能余量见[验收记录](../../reviews/v098-4eb6e76/README.md)；本文 Linux 表格作为交叉对照保留，下一批执行 [CMDQ P1 任务单](17_V098_P1_CMDQ_OPT_TASKS.md)。
+
 - **日期**：2026-12-15
 - **分支**：`codex/v098-dw-hwsg-opt`（基于 `origin/master@51db2aa`）
 - **提交序列（仅 P0，严格不混入 P1 CMDQ / P2 N22 恢复探针）**：

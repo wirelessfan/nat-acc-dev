@@ -1,5 +1,7 @@
 # V0.9.8 Stage 3 合并后的优化任务单
 
+> 进度更新：DW P0 与完成水位修复 `4eb6e76` 已通过 Windows 验收并合入；结果见[验收记录](../../reviews/v098-4eb6e76/README.md)。当前 Andes O2 ILM span 62,900 B，剩 2,636 B。下一个实现批次按[CMDQ P1 任务单](17_V098_P1_CMDQ_OPT_TASKS.md)从最新 master 开始，本文后续旧预算与首批计划作为历史基线保留。
+
 2026-12-16。执行者：Gemini 开发，Windows + Andes GCC 14.2.0 独立验收。
 
 缓存有界老化 `5fe1090` 与 Stage 3 评测修复 `a4fb2bf` 已合入同一产品基线，组合实现提交为 `a96f575`。从包含本任务单的最新 `origin/master` 开始；首个实现分支建议 `codex/v098-dw-hwsg-opt`。每批完成验收后合回 master，下一批重新从 master 切出，避免继续嵌套开发分支。

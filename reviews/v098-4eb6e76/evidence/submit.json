@@ -1,0 +1,4 @@
+{
+  "exit": 0,
+  "output": "submitted=3 done_before_wait=2 hardware_busy_mask=1 wait_calls=1 ok=1\r\n"
+}
