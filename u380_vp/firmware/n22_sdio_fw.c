@@ -2001,6 +2001,7 @@ static __attribute__((noinline)) void drain_ctrl_inv_ring(
                 cache->valid_mask[s] = 0U;
                 cache->ref_mask[s]   = 0U;
                 cache->clock_hand[s] = 0U;
+                cache->rsvd_pad[s]   = 0U;
             }
             for (uint32_t pos = g_sdio_wait_head; pos != g_sdio_wait_tail; ++pos) {
                 g_sdio_wait_q[pos & SDI1_SDIO_WAIT_SLOT_MASK].inv_dirty = 1U;
@@ -2078,25 +2079,58 @@ static inline void sw_cache_insert(nat_sw_elephant_cache_t *c, uint16_t idx, uin
     }
     uint32_t victim = 0U;
     int found = 0;
+    int same_tag = 0;
     for (uint32_t w = 0; w < NAT_SW_ELEPHANT_WAYS; ++w) {
         if ((vm & (1U << w)) == 0U) { victim = w; found = 1; break; }
-        if (c->tag_idx[set][w] == idx) { victim = w; found = 1; break; }
+        if (c->tag_idx[set][w] == idx) { victim = w; found = 1; same_tag = 1; break; }
     }
     if (!found) {
+        const uint8_t full_mask = (uint8_t)((1U << NAT_SW_ELEPHANT_WAYS) - 1U);
+        uint8_t rm   = (uint8_t)(c->ref_mask[set] & full_mask);
         uint8_t hand = c->clock_hand[set] & (NAT_SW_ELEPHANT_WAYS - 1U);
-        for (uint32_t step = 0; step < NAT_SW_ELEPHANT_WAYS * 2U; ++step) {
-            uint8_t bit = (uint8_t)(1U << hand);
-            if ((c->ref_mask[set] & bit) == 0U) {
-                victim = hand;
-                c->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
-                break;
+        if (rm == full_mask) {
+            /* All ways are protected elephants: demote once and evict at clock_hand */
+            c->ref_mask[set] = 0U;
+            c->rsvd_pad[set] = 0U;
+            victim = hand;
+            c->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+        } else {
+            /* Non-destructive unreferenced-first scan: evict probation/mouse way (ref==0)
+             * without clearing ref_mask on protected elephant ways */
+            for (uint32_t step = 0; step < NAT_SW_ELEPHANT_WAYS; ++step) {
+                uint8_t bit = (uint8_t)(1U << hand);
+                if ((rm & bit) == 0U) {
+                    victim = hand;
+                    c->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+                    break;
+                }
+                hand = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
             }
-            c->ref_mask[set] &= (uint8_t)(~bit);
-            hand = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+            /* Bounded per-set conflict aging: demote protected ways after
+             * NAT_SW_CACHE_AGING_EPOCH conflicts so stale elephants yield on
+             * working-set shift while active elephants immediately re-promote. */
+            if (rm != 0U) {
+                uint8_t age = (uint8_t)(c->rsvd_pad[set] + 1U);
+                if (age >= NAT_SW_CACHE_AGING_EPOCH) {
+                    c->ref_mask[set] = 0U;
+                    c->clock_hand[set] = (uint8_t)victim;
+                    age = 0U;
+                }
+                c->rsvd_pad[set] = age;
+            }
         }
+    } else if (!same_tag) {
+        c->rsvd_pad[set] = 0U;
     }
-    c->valid_mask[set] |= (uint8_t)(1U << victim);
-    c->ref_mask[set]   |= (uint8_t)(1U << victim);
+    uint8_t vbit = (uint8_t)(1U << victim);
+    c->valid_mask[set] |= vbit;
+    /* Probationary cold-insert: cold miss enters with ref=0 so 1-pkt mice yield
+     * immediately on the next conflict; hit or same-tag refresh promotes ref=1. */
+    if (same_tag) {
+        c->ref_mask[set] |= vbit;
+    } else {
+        c->ref_mask[set] &= (uint8_t)(~vbit);
+    }
     c->tag_idx[set][victim] = idx;
     c->data[set][victim]    = *e;
 }
@@ -5166,6 +5200,7 @@ int main(void) {
         sw_cache_ptr->valid_mask[s] = 0U;
         sw_cache_ptr->ref_mask[s]   = 0U;
         sw_cache_ptr->clock_hand[s] = 0U;
+        sw_cache_ptr->rsvd_pad[s]   = 0U;
     }
     g_sw_cache_global = sw_cache_ptr;
     cmdq_init(ctrl);

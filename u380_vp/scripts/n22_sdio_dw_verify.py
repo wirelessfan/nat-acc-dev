@@ -50,6 +50,7 @@ from n22_sdio_cmdq_verify import (  # noqa: E402
     _expected_dl_l3,
     _make_dl_tcp,
     test_dedup_full_context_pressure,
+    test_cache_protection_and_shift,
     test_mid_drain_ctrl_inv_same_flow_order,
     test_mixed_usb_isolation_latency,
     test_q1_full_wire_overlap_80us,
@@ -422,6 +423,7 @@ def main() -> int:
         out_dir = Path(td)
         for opt in opts:
             elf = build_sdio_fw(out_dir, opt=opt)
+            test_cache_protection_and_shift(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_dw_t1_q1_bypass_wfi(vp_bin, elf, out_dir, opt)
             test_q1_full_wire_overlap_80us(vp_bin, elf, out_dir, opt, profile="natacc_cmdq_dw")
             test_dw_t2_modes_and_unaligned_parity(vp_bin, elf, out_dir, opt)

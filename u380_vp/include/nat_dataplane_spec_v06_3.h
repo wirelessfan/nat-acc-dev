@@ -63,6 +63,9 @@ extern "C" {
 #ifndef NAT_SW_ELEPHANT_WAYS
 #define NAT_SW_ELEPHANT_WAYS          4U      /* Tunable power-of-2 in [1, 8]: default 4-way */
 #endif
+#ifndef NAT_SW_CACHE_AGING_EPOCH
+#define NAT_SW_CACHE_AGING_EPOCH      8U      /* Admitted full-set conflicts before protection is cleared */
+#endif
 #define NAT_SW_ELEPHANT_SLOTS         (NAT_SW_ELEPHANT_SETS * NAT_SW_ELEPHANT_WAYS)
 #define NAT_SW_ELEPHANT_PROMOTE_MIN   2U      /* Fast admission: appears >=2x in same 16KB batch */
 #define NAT_SW_ELEPHANT_FLT_WIN_TICKS 2U      /* Slow admission: re-seen within 20ms (2 x 10ms FLT) */
@@ -103,6 +106,8 @@ _Static_assert((NAT_SW_ELEPHANT_SETS >= 1U) && (NAT_SW_ELEPHANT_SETS <= 64U) &&
 _Static_assert((NAT_SW_ELEPHANT_WAYS >= 1U) && (NAT_SW_ELEPHANT_WAYS <= 8U) &&
                ((NAT_SW_ELEPHANT_WAYS & (NAT_SW_ELEPHANT_WAYS - 1U)) == 0U),
                "NAT_SW_ELEPHANT_WAYS must be a power of 2 in [1, 8]");
+_Static_assert((NAT_SW_CACHE_AGING_EPOCH >= 1U) && (NAT_SW_CACHE_AGING_EPOCH <= 255U),
+               "NAT_SW_CACHE_AGING_EPOCH must fit the uint8_t per-set conflict counter (1..255)");
 
 /* ============================================================================
  * 2. DMA Ch1 — Minimalist 32B Fixed-Size NAT Table Prefetch Engine MMIO Map
@@ -261,7 +266,7 @@ static inline uint16_t nat_ul_slot_idx(ul_hash_slot_t s) {
  * 6. Parameterized SoA Software Elephant-Flow Local Cache (in N22 DLM)
  *    - Zero alignment padding: 8x4=1,248 B, 16x4=2,496 B, 32x4=4,992 B (fits DLM 0x0200..0x1FFF)
  *    - Lock-free coherence via Shared SRAM set_inv_gen[SETS]
- *    - Eviction: Priority 1 Dead-Slot-First, Priority 2 1-bit Clock (Second-Chance)
+ *    - Eviction: dead-slot-first, probationary CLOCK with bounded conflict aging
  * ============================================================================ */
 typedef struct __attribute__((aligned(32))) {
     uint16_t        tag_idx[NAT_SW_ELEPHANT_SETS][NAT_SW_ELEPHANT_WAYS];
@@ -269,7 +274,7 @@ typedef struct __attribute__((aligned(32))) {
     uint8_t         valid_mask[NAT_SW_ELEPHANT_SETS];
     uint8_t         ref_mask[NAT_SW_ELEPHANT_SETS];
     uint8_t         clock_hand[NAT_SW_ELEPHANT_SETS];
-    uint8_t         rsvd_pad[NAT_SW_ELEPHANT_SETS];
+    uint8_t         rsvd_pad[NAT_SW_ELEPHANT_SETS]; /* Per-set admitted-conflict age; keeps the existing ABI */
     nat_hot_entry_t data[NAT_SW_ELEPHANT_SETS][NAT_SW_ELEPHANT_WAYS];
 } nat_sw_elephant_cache_t;
 
@@ -483,25 +488,52 @@ static inline void nat_sw_cache_insert(
     }
 
     if (victim == NAT_SW_ELEPHANT_WAYS) {
+        const uint8_t full_mask = (uint8_t)((1U << NAT_SW_ELEPHANT_WAYS) - 1U);
+        uint8_t rm   = (uint8_t)(cache->ref_mask[set] & full_mask);
         uint32_t hand = cache->clock_hand[set] & (NAT_SW_ELEPHANT_WAYS - 1U);
-        while (1) {
-            uint8_t bit = (uint8_t)(1U << hand);
-            if ((cache->ref_mask[set] & bit) == 0U) {
-                victim = hand;
-                cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
-                break;
+        if (rm == full_mask) {
+            /* All ways are protected elephants: demote once and evict at clock_hand */
+            cache->ref_mask[set] = 0U;
+            cache->rsvd_pad[set] = 0U;
+            victim = hand;
+            cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+        } else {
+            /* Non-destructive unreferenced-first scan: evict probation/mouse way (ref==0)
+             * without clearing ref_mask on protected elephant ways */
+            for (uint32_t step = 0; step < NAT_SW_ELEPHANT_WAYS; step++) {
+                uint8_t bit = (uint8_t)(1U << hand);
+                if ((rm & bit) == 0U) {
+                    victim = hand;
+                    cache->clock_hand[set] = (uint8_t)((hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U));
+                    break;
+                }
+                hand = (hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U);
             }
-            cache->ref_mask[set] &= (uint8_t)(~bit);
-            hand = (hand + 1U) & (NAT_SW_ELEPHANT_WAYS - 1U);
+            /* Bounded per-set conflict aging: demote protected ways after
+             * NAT_SW_CACHE_AGING_EPOCH conflicts so stale elephants yield on
+             * working-set shift while active elephants immediately re-promote. */
+            if (rm != 0U) {
+                uint8_t age = (uint8_t)(cache->rsvd_pad[set] + 1U);
+                if (age >= NAT_SW_CACHE_AGING_EPOCH) {
+                    cache->ref_mask[set] = 0U;
+                    cache->clock_hand[set] = (uint8_t)victim;
+                    age = 0U;
+                }
+                cache->rsvd_pad[set] = age;
+            }
         }
+    } else {
+        cache->rsvd_pad[set] = 0U;
     }
 
+    /* Probationary cold-insert: cold miss enters with ref=0 so 1-pkt mice yield
+     * immediately on the next conflict; a subsequent hit promotes ref=1. */
     uint8_t vbit = (uint8_t)(1U << victim);
     cache->tag_idx[set][victim]    = entry_idx;
     cache->cached_gen[set][victim] = gen_snapshot;
     cache->data[set][victim]       = *entry;
     cache->valid_mask[set]        |= vbit;
-    cache->ref_mask[set]          |= vbit;
+    cache->ref_mask[set]          &= (uint8_t)(~vbit);
 }
 
 static inline void nat_ch1_kick_batch(

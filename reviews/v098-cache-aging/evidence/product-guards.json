@@ -1,0 +1,74 @@
+{
+  "natacc_target_O2": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 288,
+      "hot_frames": 300,
+      "dma1_kicks": 16
+    }
+  },
+  "natacc_cmdq_O2": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 295,
+      "hot_frames": 300,
+      "dma1_kicks": 9
+    }
+  },
+  "natacc_cmdq_dw_O2": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 295,
+      "hot_frames": 300,
+      "dma1_kicks": 9
+    }
+  },
+  "natacc_target_Os": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 288,
+      "hot_frames": 300,
+      "dma1_kicks": 16
+    }
+  },
+  "natacc_cmdq_Os": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 295,
+      "hot_frames": 300,
+      "dma1_kicks": 9
+    }
+  },
+  "natacc_cmdq_dw_Os": {
+    "stable": {
+      "hits": 90,
+      "hot_frames": 90,
+      "dma1_kicks": 63
+    },
+    "shift": {
+      "hits": 295,
+      "hot_frames": 300,
+      "dma1_kicks": 9
+    }
+  }
+}
