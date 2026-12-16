@@ -7,11 +7,18 @@ across three hardware profiles:
   - natacc_cmdq     (CMD/RSP async DMA1 + legacy DMA2)
   - natacc_cmdq_dw  (CMD/RSP async DMA1 + native 4-ch DW AXI DMAC)
 
-Every run persists:
-  - scenario JSON + SHA256
-  - git HEAD, compiler version, VP binary SHA256, ELF SHA256, Gate G7 audit
-  - exact CLI command, exit code, wall time, raw VP JSON
-  - machine-readable summary.json, summary.csv, and human-readable report.md
+Coverage groups (selectable via --groups or --cases):
+  - normal_load     : T1 delay-ACK, T1 per-pkt ACK, T2, T3, T4 297B, T4 256-flow miss
+  - topology        : Pure L3, USB only, D40L SDIO only, Mixed USB+SDIO, DW 25MB/s chip corner
+  - dma2_modes      : SYNC / ASYNC / HW_SG exact-byte 3-way parity
+  - cache_scale     : Cold start, warmed steady-state (warmup excluded), same-set conflict,
+                      16 / 64 / 128 / 256 / 512 flow scaling
+  - micro_timing    : tick=0 first/tail WFI, Q1 40us boundary, Q1 80us full-wire overlap,
+                      Pass0 mid-drain ctrl_inv same-flow order, mixed USB <100us isolation
+  - slow_path       : PUNT cap 1 / 4 / 32 with N45 1ms/pkt service + mixed fast-path closure
+  - sustained       : 20 ms / 100 ms / 500 ms T2 sustained + 100 ms T4 256f overload tail-growth
+  - resource_sweep  : cmdq_max_inflight = 1 / 2 / 4 / 8 / 16 under bursty miss load
+  - negative_faults : Explicit expected-fault DMA2 AXI error isolation & abort closure
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ import argparse
 import csv
 import dataclasses
 import hashlib
+import ipaddress
 import json
 import os
 import platform
@@ -47,18 +55,29 @@ from n22_sdio_cmdq_verify import (  # noqa: E402
 from n22_sdio_replay import (  # noqa: E402
     DP_PORT_USB_RNDIS,
     DP_PORT_WIFI_SDIO,
+    WAN_IP_STR,
     _make_flow_setup,
     build_sdio_fw,
+    encode_wan_port,
     generate_traffic_scenario,
     make_static_rules,
+    tcp_packet,
 )
-from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
 from rndis_models import decode_rndis_rx_aggregate  # noqa: E402
+from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
 from sdio_models import decode_sdio_tx_adma_aggregate  # noqa: E402
 
 DP_PORT_DTD = 0
 ALL_PROFILES = ("natacc_target", "natacc_cmdq", "natacc_cmdq_dw")
+CMDQ_PROFILES = ("natacc_cmdq", "natacc_cmdq_dw")
 ALL_OPTS = ("O2", "Os")
+
+# Action codes from include/n22_sdio_abi.h (SDI1_ACT_*)
+ACT_UL_DMA_HIT = 1
+ACT_UL_CACHE_HIT = 2
+ACT_DL_DMA_HIT = 6
+ACT_DL_CACHE_HIT = 7
+ACT_DMA_ERR = 14
 
 
 @dataclasses.dataclass
@@ -78,6 +97,7 @@ class CaseSpec:
     is_negative: bool = False
     check_3way_fwd_parity: bool = True
     check_exact_byte_parity: bool = False
+    warmup_frac: float = 0.0
     thresholds: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
     custom_validator: Callable[[dict[str, Any], str, str, dict[str, Any]], list[dict[str, Any]]] | None = None
 
@@ -102,10 +122,11 @@ def get_git_info() -> dict[str, Any]:
         except Exception:
             return "unknown"
 
-    head = _run(["git", "rev-parse", "HEAD"])
-    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
-    dirty = bool(_run(["git", "status", "--porcelain"]))
-    return {"head": head, "branch": branch, "dirty": dirty}
+    return {
+        "head": _run(["git", "rev-parse", "HEAD"]),
+        "branch": _run(["git", "rev-parse", "--abbrev-ref", "HEAD"]),
+        "dirty": bool(_run(["git", "status", "--porcelain"])),
+    }
 
 
 def get_compiler_info() -> dict[str, str]:
@@ -119,7 +140,6 @@ def get_compiler_info() -> dict[str, str]:
 
 
 def compute_offered_stats(sc: dict[str, Any]) -> dict[str, Any]:
-    """Compute exact offered UL/DL frame counts, L3 bytes, and offered window rate."""
     ul_frames = 0
     ul_bytes = 0
     dl_frames = 0
@@ -133,13 +153,8 @@ def compute_offered_stats(sc: dict[str, Any]) -> dict[str, Any]:
                 ul_frames += 1
                 ul_bytes += len(hx) // 2
         elif "raw_hex" in agg:
-            raw = bytes.fromhex(agg["raw_hex"])
-            port = agg.get("ingress_port", DP_PORT_WIFI_SDIO)
-            if port == DP_PORT_WIFI_SDIO:
-                dec = decode_sdio_tx_adma_aggregate(raw) if False else None
-                _ = dec
             ul_frames += int(agg.get("frame_count", 0))
-            ul_bytes += int(agg.get("l3_bytes", len(raw)))
+            ul_bytes += int(agg.get("l3_bytes", len(agg["raw_hex"]) // 2))
 
     for b in sc.get("dl_batches", []):
         times_us.append(float(b.get("arrival_us", 0.0)))
@@ -162,39 +177,587 @@ def compute_offered_stats(sc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_t2_mixed_4u32f() -> dict[str, Any]:
-    """T2 baseline: 4 clients (2 USB + 2 SDIO), 32 flows, D40L 100MHz 4-bit, HW_SG, 12 ms."""
+def compute_steady_cache_stats(res: dict[str, Any] | None, warmup_frac: float) -> dict[str, Any]:
+    """Compute true SW cache hit rate & DMA1 fetches, optionally excluding warmup frames."""
+    comps = (res or {}).get("frame_completions") or []
+    if not comps:
+        return {"steady_frames": 0, "steady_sw_hit_pct": 0.0, "steady_dma1_kicks": 0}
+    start_idx = int(len(comps) * warmup_frac) if warmup_frac > 0.0 else 0
+    sub = comps[start_idx:]
+    hits = sum(1 for c in sub if c.get("action_code") in (ACT_UL_CACHE_HIT, ACT_DL_CACHE_HIT))
+    dma_hits = sum(1 for c in sub if c.get("action_code") in (ACT_UL_DMA_HIT, ACT_DL_DMA_HIT))
+    denom = hits + dma_hits
+    kicks = sum(int(c.get("dma1_kicks", 0)) for c in sub)
+    return {
+        "steady_frames": len(sub),
+        "steady_sw_hit_pct": round((hits / denom * 100.0) if denom > 0 else 0.0, 2),
+        "steady_dma1_kicks": kicks,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Scenario Builders
+# ---------------------------------------------------------------------------
+
+def _mk_std(
+    tier: str,
+    ports: list[int],
+    *,
+    agg_us: float = 125.0,
+    n_flows: int = 32,
+    dur_ms: float = 12.0,
+    chip_profile: int = 1,
+    dma2_mode: int = 2,
+    static_rules: int = 16,
+    seed: int = 20260983,
+) -> dict[str, Any]:
     sc = generate_traffic_scenario(
-        "T2",
-        [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO],
-        agg_window_us=50.0,
-        n_flows=32,
-        duration_ms=12.0,
-        sdio_chip_profile=1,
-        seed=20260983,
+        tier, ports, agg_window_us=agg_us, n_flows=n_flows, duration_ms=dur_ms,
+        sdio_chip_profile=chip_profile, seed=seed,
     )
-    sc["dma2_mode"] = 2  # HW_SG default performance mode
-    sc["static_rules"] = make_static_rules(16)
+    sc["dma2_mode"] = dma2_mode
+    sc["static_rules"] = make_static_rules(static_rules) if static_rules > 0 else []
     return sc
 
 
+def _build_cache_same_set_conflict() -> dict[str, Any]:
+    """8 DL flows whose entry_idx all map to SW cache set 0 (idx = 0, 32, 64, ..., 224)."""
+    clients, _ = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], n_flows=2)
+    flows = []
+    for k in range(8):
+        idx = k * 64  # all 8 flows map to set 0 (64-set x 4-way = 256-entry SW cache -> >4-way conflict!)
+        c_idx = k % 2
+        flows.append({
+            "idx": idx,
+            "client_idx": c_idx,
+            "dst_port": clients[c_idx]["dst_port"],
+            "proto": 1,  # TCP
+            "lan_ip": clients[c_idx]["lan_ip"],
+            "lan_port": 40000 + k,
+            "remote_ip": int(ipaddress.IPv4Address(f"198.51.100.{10 + k}")),
+            "remote_port": 8080 + k,
+            "port_gen": 0,
+            "client_gen": 1,
+        })
+    batches = []
+    fid = 1000
+    for b in range(20):
+        pkts = [_make_dl_tcp(flows[k], f"SET0_B{b:02d}_F{k}".encode().ljust(200, b"X")).hex() for k in range(8)]
+        batches.append({"batch_id": b, "arrival_us": 50.0 + b * 200.0, "first_frame_id": fid, "now_tick": b + 1, "l3_hex": pkts})
+        fid += 8
+    return _base_scenario(clients, flows, dl_batches=batches, dma2_mode=2)
+
+
+def _build_bursty_miss_sweep() -> dict[str, Any]:
+    """16 batches x 16 distinct cold-miss DL flows (256 total) to exercise cmdq_max_inflight=1..16."""
+    clients, _ = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=4)
+    flows = []
+    for k in range(256):
+        c_idx = k % 4
+        flows.append({
+            "idx": 100 + k,
+            "client_idx": c_idx,
+            "dst_port": clients[c_idx]["dst_port"],
+            "proto": 1,  # TCP
+            "lan_ip": clients[c_idx]["lan_ip"],
+            "lan_port": 40000 + k,
+            "remote_ip": int(ipaddress.IPv4Address(f"198.51.{100 + (k // 200)}.{10 + (k % 200)}")),
+            "remote_port": 8080 + (k % 64),
+            "port_gen": 0,
+            "client_gen": 1,
+        })
+    batches = []
+    fid = 2000
+    for b in range(16):
+        pkts = [
+            _make_dl_tcp(flows[b * 16 + j], f"MISS_B{b:02d}_J{j:02d}".encode().ljust(240, b"M")).hex()
+            for j in range(16)
+        ]
+        batches.append({"batch_id": b, "arrival_us": 20.0 + b * 150.0, "first_frame_id": fid, "now_tick": b + 1, "l3_hex": pkts})
+        fid += 16
+    return _base_scenario(clients, flows, dl_batches=batches, dma2_mode=2)
+
+
+def _build_q1_scenario() -> dict[str, Any]:
+    clients, flows = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=6)
+    f_b, f_c, f_a = flows[0], flows[1], flows[3]
+    warm_b = _make_dl_tcp(f_b, b"WARM_USB_B" * 8)
+    warm_c = _make_dl_tcp(f_c, b"WARM_SDIO_C" * 8)
+    pkt_a = _make_dl_tcp(f_a, b"MISS_A_Q1_ENTRY__" * 8)
+    pkt_b = _make_dl_tcp(f_b, b"HIT_B_USB_BYPASS_" * 8)
+    pkt_c = _make_dl_tcp(f_c, b"HIT_C_SDIO_BYPASS" * 8)
+    return _base_scenario(
+        clients, flows,
+        dl_batches=[
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1, "l3_hex": [warm_b.hex(), warm_c.hex()]},
+            {"batch_id": 1, "arrival_us": 200.0, "first_frame_id": 102, "now_tick": 2, "l3_hex": [pkt_a.hex(), pkt_b.hex(), pkt_c.hex()]},
+        ],
+    )
+
+
+def _build_mid_drain_ctrl_inv_order(inv_us: float = 136.0) -> dict[str, Any]:
+    sc = generate_traffic_scenario("T2", [DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], 50.0, n_flows=2, duration_ms=1.0)
+    sc.update(
+        ul_aggregates=[], dl_batches=[], static_rules=[],
+        sdio_init_credits=3, sdio_reserved_credits=2, sdio_cfm_us=1000.0, dma2_mode=1,
+    )
+    pkts = [_make_dl_tcp(sc["flows"][fi], bytes([40 + i]) * 257).hex() for i, fi in enumerate((0, 0, 0, 0, 0, 0, 1))]
+    sc["dl_batches"] = [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1, "l3_hex": pkts}]
+    sc["ctrl_events"] = [{"time_us": inv_us, "type": "full_cache_inv"}]
+    return sc
+
+
+def _build_mixed_usb_isolation() -> dict[str, Any]:
+    sc = generate_traffic_scenario("T2", [DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], 50.0, n_flows=2, duration_ms=1.0)
+    sc.update(
+        ul_aggregates=[], dl_batches=[], static_rules=[],
+        sdio_init_credits=3, sdio_reserved_credits=2, sdio_cfm_us=1000.0, dma2_mode=2,
+    )
+    pkts = [_make_dl_tcp(sc["flows"][fi], bytes([50 + i]) * 257).hex() for i, fi in enumerate((0, 0, 0, 0, 1))]
+    sc["dl_batches"] = [{"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 100, "now_tick": 1, "l3_hex": pkts}]
+    return sc
+
+
+def _build_punt_slowpath(cap: int) -> dict[str, Any]:
+    """Mixed fast-path USB+SDIO + TTL=1 PUNT flood with N45 1ms/pkt service."""
+    sc = _mk_std("T2", [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], agg_us=125.0, n_flows=16, dur_ms=12.0)
+    sc["punt_ring_cap"] = cap
+    sc["punt_n45_service_us"] = 1000.0
+    # Inject 24 DL TTL=1 punt packets interspersed into dl_batches
+    f0 = sc["flows"][0]
+    rem_ip = str(ipaddress.IPv4Address(f0["remote_ip"]))
+    wan_port = encode_wan_port(f0["idx"], f0["port_gen"])
+    punt_hex = tcp_packet(rem_ip, f0["remote_port"], WAN_IP_STR, wan_port, b"PUNT_TTL1" * 10, ttl=1, flags=0x10).hex()
+    for idx, b in enumerate(sc["dl_batches"]):
+        if idx % 3 == 0:
+            b["l3_hex"].append(punt_hex)
+    return sc
+
+
+def _build_neg_dma2_err_isolation() -> dict[str, Any]:
+    """Negative fault case: inject DMA2 AXI error on 3rd transfer, verify abort & Batch 2 recovery."""
+    clients, flows = _make_flow_setup([DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], n_flows=4)
+    b0 = [_make_dl_tcp(flows[0], b"B0_USB_" * 16).hex(), _make_dl_tcp(flows[1], b"B0_SDIO" * 16).hex()]
+    b1 = [_make_dl_tcp(flows[2], b"B1_USB_" * 16).hex(), _make_dl_tcp(flows[3], b"B1_SDIO" * 16).hex()]
+    b2 = [_make_dl_tcp(flows[0], b"B2_REC_U" * 16).hex(), _make_dl_tcp(flows[1], b"B2_REC_S" * 16).hex()]
+    return _base_scenario(
+        clients, flows,
+        inject_dma2_err_nth=3,
+        dma2_mode=2,
+        dl_batches=[
+            {"batch_id": 0, "arrival_us": 10.0, "first_frame_id": 200, "now_tick": 1, "l3_hex": b0},
+            {"batch_id": 1, "arrival_us": 300.0, "first_frame_id": 202, "now_tick": 2, "l3_hex": b1},
+            {"batch_id": 2, "arrival_us": 600.0, "first_frame_id": 204, "now_tick": 3, "l3_hex": b2},
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Custom Validators
+# ---------------------------------------------------------------------------
+
+def _val_q1(require_sdio_wire: bool):
+    def _v(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+        gates: list[dict[str, Any]] = []
+        label = f"q1_{'80us' if require_sdio_wire else '40us'}_{profile}_{opt}"
+        try:
+            qt = _assert_q1_exact_timing(res, label, require_sdio_wire_before_rsp=require_sdio_wire)
+            gates.append({
+                "gate": "q1_exact_timing",
+                "case_id": label,
+                "profile": profile,
+                "opt": opt,
+                "threshold": "usb_b_wire<rsp_a & sdio_c_wire<rsp_a" if require_sdio_wire else "cpu/bus_start<rsp_a & usb_b_wire<rsp_a (sdio_c margin reported)",
+                "measured": (
+                    f"usb_b={qt['t_egress_done_b']:.2f}<rsp={qt['t_rsp_ready_a']:.2f}, "
+                    f"sdio_c_bs={qt['t_bus_start_c']:.2f}, sdio_c_wire={qt['t_egress_done_c']:.2f} "
+                    f"(margin={qt['sdio_c_margin_us']:+.2f}us)"
+                ),
+                "passed": True,
+                "reason": "",
+            })
+        except AssertionError as exc:
+            gates.append({
+                "gate": "q1_exact_timing",
+                "case_id": label,
+                "profile": profile,
+                "opt": opt,
+                "threshold": "q1 exact contract",
+                "measured": "AssertionError",
+                "passed": False,
+                "reason": str(exc),
+            })
+        return gates
+    return _v
+
+
+def _val_same_set_thrashing(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+    fwd = int(res.get("dl_fwd_frames", 0))
+    steady = compute_steady_cache_stats(res, 0.25)
+    ok = fwd == 160 and steady["steady_sw_hit_pct"] <= 55.0 and steady["steady_dma1_kicks"] >= 40
+    return [{
+        "gate": "same_set_conflict_thrashing",
+        "case_id": "cache_same_set_conflict",
+        "profile": profile,
+        "opt": opt,
+        "threshold": "dl_fwd==160 & steady_sw_hit_pct<=55% & steady_dma1_kicks>=40",
+        "measured": f"dl_fwd={fwd}, steady_sw_hit_pct={steady['steady_sw_hit_pct']:.2f}%, steady_dma1_kicks={steady['steady_dma1_kicks']}",
+        "passed": ok,
+        "reason": "" if ok else f"Expected 160 forwarded set-0 conflict frames (<=55% hit, >=40 DMA1 kicks), got fwd={fwd}, hit={steady['steady_sw_hit_pct']}%, dma1={steady['steady_dma1_kicks']}",
+    }]
+
+
+def _val_tick0(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+    fw = res.get("fw_counters", {})
+    ok = fw.get("fw_timer_irq_count", -1) == 0 and fw.get("fw_wfi_count", 0) >= 1
+    return [{
+        "gate": "tick0_pure_wfi_irq",
+        "case_id": "micro_tick0_first_tail",
+        "profile": profile,
+        "opt": opt,
+        "threshold": "timer_irq==0 & wfi>=1",
+        "measured": f"timer_irq={fw.get('fw_timer_irq_count')}, wfi={fw.get('fw_wfi_count')}",
+        "passed": ok,
+        "reason": "" if ok else f"tick=0 WFI wakeup failed: {fw}",
+    }]
+
+
+def _val_mid_inv_order(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+    sdio_seq = [
+        f.l3_bytes[-1]
+        for tx in res.get("tx_completions", [])
+        if tx.get("egress_port") == DP_PORT_WIFI_SDIO
+        for f in decode_sdio_tx_adma_aggregate(bytes.fromhex(tx["wire_hex"])).frames
+    ]
+    usb_seq = [
+        f.l3_bytes[-1]
+        for tx in res.get("tx_completions", [])
+        if tx.get("egress_port") == DP_PORT_USB_RNDIS
+        for f in decode_rndis_rx_aggregate(bytes.fromhex(tx["wire_hex"])[: tx["valid_bytes"]]).frames
+    ]
+    ok = sdio_seq == [40, 41, 42, 43, 44, 45] and usb_seq == [46]
+    return [{
+        "gate": "same_flow_wire_order",
+        "case_id": "micro_ctrl_inv_same_flow_order",
+        "profile": profile,
+        "opt": opt,
+        "threshold": "sdio==[40..45] & usb==[46]",
+        "measured": f"sdio={sdio_seq}, usb={usb_seq}",
+        "passed": ok,
+        "reason": "" if ok else f"Same-flow reordering detected: sdio={sdio_seq}, usb={usb_seq}",
+    }]
+
+
+def _val_neg_dma2_err(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+    fw = res.get("fw_counters", {})
+    err_cnt = int(fw.get("fw_dma_err_count", 0))
+    acts = {c["frame_id"]: c["action_code"] for c in res.get("frame_completions", [])}
+    rec_ok = acts.get(204) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT) and acts.get(205) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT)
+    # Verify all published non-aborted wire frames decode cleanly
+    dec_ok = True
+    try:
+        _decode_all_dl_l3(res)
+    except Exception:
+        dec_ok = False
+    ok = bool(res.get("lifecycle_ok")) and err_cnt >= 1 and rec_ok and dec_ok
+    return [{
+        "gate": "neg_dma2_err_isolation_and_recovery",
+        "case_id": "neg_dma2_err_isolation",
+        "profile": profile,
+        "opt": opt,
+        "threshold": "lifecycle_ok & fw_dma_err>=1 & Batch2 recovered & wire decodable",
+        "measured": f"lifecycle={res.get('lifecycle_ok')}, fw_dma_err={err_cnt}, b2=({acts.get(204)},{acts.get(205)}), dec={dec_ok}",
+        "passed": ok,
+        "reason": "" if ok else f"Fault isolation/recovery failed: err={err_cnt}, acts={acts}",
+    }]
+
+
 def build_case_registry() -> list[CaseSpec]:
+    mixed4 = [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO]
+    mixed16 = [DP_PORT_USB_RNDIS if (i % 2 == 0) else DP_PORT_WIFI_SDIO for i in range(16)]
     return [
+        # 1. Normal Load (T1-T4)
+        CaseSpec(
+            case_id="t1_delay_ack",
+            group="normal_load",
+            description="T1 delayed-ACK (220/110 Mbps, 4 clients, 16 flows, D40L, HW_SG, 12ms)",
+            builder=lambda: _mk_std("T1", mixed4, agg_us=125.0, n_flows=16, dur_ms=12.0),
+        ),
+        CaseSpec(
+            case_id="t1_per_pkt_ack",
+            group="normal_load",
+            description="T1 per-packet ACK (220/110 Mbps, 4 clients, 16 flows, D40L, HW_SG, 12ms)",
+            builder=lambda: _mk_std("T1_ack1", mixed4, agg_us=125.0, n_flows=16, dur_ms=12.0),
+        ),
         CaseSpec(
             case_id="t2_mixed_4u32f",
-            group="core_t2",
-            description="T2 4-client (2 USB + 2 SDIO) 32-flow mixed baseline, D40L 50MB/s, HW_SG, 12ms",
-            builder=_build_t2_mixed_4u32f,
-            irq_mode="irq",
-            tick_us=50.0,
-            sim_us=60000.0,
-            cmdq_copy_delay_us=0.0,
-            cmdq_max_inflight=4,
-            seed=20260983,
+            group="normal_load",
+            description="T2 4-client (2 USB + 2 SDIO) 32-flow mixed baseline, D40L, HW_SG, 12ms",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=50.0, n_flows=32, dur_ms=12.0),
+            thresholds={"O2": {"min_egress_total_mbps": 150.0}, "Os": {"min_egress_total_mbps": 150.0}},
+        ),
+        CaseSpec(
+            case_id="t3_mixed_16u128f",
+            group="normal_load",
+            description="T3 16-client 128-flow mixed load, D40L, HW_SG, 12ms",
+            builder=lambda: _mk_std("T3", mixed16, agg_us=125.0, n_flows=128, dur_ms=12.0),
+        ),
+        CaseSpec(
+            case_id="t4_297b_125us",
+            group="normal_load",
+            description="T4 297B peak load (4 SDIO, 16 flows, 125us, ASYNC, 6ms) — Suite 24 exact perf gate",
+            builder=lambda: _mk_std("T4", [DP_PORT_WIFI_SDIO] * 4, agg_us=125.0, n_flows=16, dur_ms=6.0, dma2_mode=1, static_rules=0),
             thresholds={
-                "O2": {"min_egress_total_mbps": 150.0},
-                "Os": {"min_egress_total_mbps": 150.0},
+                "natacc_cmdq_dw:O2": {"min_egress_total_mbps": 250.0},
+                "natacc_cmdq_dw:Os": {"min_egress_total_mbps": 200.0},
             },
+        ),
+        CaseSpec(
+            case_id="t4_256f_miss",
+            group="normal_load",
+            description="T4 256-flow high-miss stress (1 USB + 15 SDIO, 50us, HW_SG, 4ms) — Suite 24 exact perf gate",
+            builder=lambda: _mk_std("T4", [DP_PORT_USB_RNDIS] + [DP_PORT_WIFI_SDIO] * 15, agg_us=50.0, n_flows=256, dur_ms=4.0, dma2_mode=2, static_rules=0),
+            thresholds={
+                "natacc_cmdq_dw:O2": {"min_egress_total_mbps": 120.0},
+                "natacc_cmdq_dw:Os": {"min_egress_total_mbps": 100.0},
+            },
+        ),
+
+        # 2. Topology & Chip Profile Corners
+        CaseSpec(
+            case_id="topo_pure_l3",
+            group="topology",
+            description="Topology: Pure L3 baseline (4 DTD clients, T2 32 flows, HW_SG, 12ms)",
+            builder=lambda: _mk_std("T2", [DP_PORT_DTD] * 4, agg_us=125.0, n_flows=32, dur_ms=12.0),
+        ),
+        CaseSpec(
+            case_id="topo_usb_only",
+            group="topology",
+            description="Topology: USB RNDIS only (4 USB clients, T2 32 flows, HW_SG, 12ms)",
+            builder=lambda: _mk_std("T2", [DP_PORT_USB_RNDIS] * 4, agg_us=125.0, n_flows=32, dur_ms=12.0),
+        ),
+        CaseSpec(
+            case_id="topo_sdio_d40l_only",
+            group="topology",
+            description="Topology: D40L SDIO only (4 SDIO clients, 50MB/s SDR50, T2 32 flows, 12ms)",
+            builder=lambda: _mk_std("T2", [DP_PORT_WIFI_SDIO] * 4, agg_us=125.0, n_flows=32, dur_ms=12.0, chip_profile=1),
+        ),
+        CaseSpec(
+            case_id="topo_dw_chip_25mbs",
+            group="topology",
+            description="Topology corner: Legacy DW Wi-Fi chip profile (25MB/s 50MHz, 2 USB + 2 SDIO, T2)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=12.0, chip_profile=0),
+        ),
+
+        # 3. DMA2 Modes Exact-Byte 3-Way Parity
+        CaseSpec(
+            case_id="dma2_sync_parity",
+            group="dma2_modes",
+            description="DMA2 Mode 0 (SYNC) exact-byte 3-way parity (T2 32 flows, 4ms)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=4.0, dma2_mode=0),
+            check_exact_byte_parity=True,
+        ),
+        CaseSpec(
+            case_id="dma2_async_parity",
+            group="dma2_modes",
+            description="DMA2 Mode 1 (ASYNC) exact-byte 3-way parity (T2 32 flows, 4ms)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=4.0, dma2_mode=1),
+            check_exact_byte_parity=True,
+        ),
+        CaseSpec(
+            case_id="dma2_hw_sg_parity",
+            group="dma2_modes",
+            description="DMA2 Mode 2 (HW_SG) exact-byte 3-way parity (T2 32 flows, 4ms)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=4.0, dma2_mode=2),
+            check_exact_byte_parity=True,
+        ),
+
+        # 4. Cache & Concurrent Flow Scaling (excluding warmup from steady-state)
+        CaseSpec(
+            case_id="cache_cold_start",
+            group="cache_scale",
+            description="Cache cold start: 16 flows, 1ms burst (no warmup)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=50.0, n_flows=16, dur_ms=1.0),
+            warmup_frac=0.0,
+        ),
+        CaseSpec(
+            case_id="cache_warm_steady",
+            group="cache_scale",
+            description="Cache warmed steady-state: 16 flows, 12ms (first 25% warmup excluded from steady hit%)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=50.0, n_flows=16, dur_ms=12.0),
+            warmup_frac=0.25,
+        ),
+        CaseSpec(
+            case_id="cache_same_set_conflict",
+            group="cache_scale",
+            description="Cache same-set thrashing: 8 DL flows all hashing to set 0 (>4 ways, 0% steady hit)",
+            builder=_build_cache_same_set_conflict,
+            check_exact_byte_parity=True,
+            warmup_frac=0.25,
+            custom_validator=_val_same_set_thrashing,
+        ),
+        CaseSpec(
+            case_id="cache_scale_64f",
+            group="cache_scale",
+            description="Flow scaling: 64 concurrent flows (T4, 10ms, >1300 frames, steady hit% excludes 25% warmup)",
+            builder=lambda: _mk_std("T4", mixed4, agg_us=125.0, n_flows=64, dur_ms=10.0),
+            warmup_frac=0.25,
+        ),
+        CaseSpec(
+            case_id="cache_scale_128f",
+            group="cache_scale",
+            description="Flow scaling: 128 concurrent flows (T4, 10ms, >1300 frames, steady hit% excludes 25% warmup)",
+            builder=lambda: _mk_std("T4", mixed4, agg_us=125.0, n_flows=128, dur_ms=10.0),
+            warmup_frac=0.25,
+        ),
+        CaseSpec(
+            case_id="cache_scale_256f",
+            group="cache_scale",
+            description="Flow scaling: 256 concurrent flows (T4, 10ms, >1300 frames, steady hit% excludes 25% warmup)",
+            builder=lambda: _mk_std("T4", mixed4, agg_us=125.0, n_flows=256, dur_ms=10.0),
+            warmup_frac=0.25,
+        ),
+        CaseSpec(
+            case_id="cache_scale_512f",
+            group="cache_scale",
+            description="Flow scaling: 512 concurrent flows (T4, 10ms, >1300 frames, steady hit% excludes 25% warmup)",
+            builder=lambda: _mk_std("T4", mixed4, agg_us=125.0, n_flows=512, dur_ms=10.0),
+            warmup_frac=0.25,
+        ),
+
+        # 5. Micro-Timing & Ordering Contracts
+        CaseSpec(
+            case_id="micro_tick0_first_tail",
+            group="micro_timing",
+            description="tick=0 pure WFI/IRQ wakeup (first & tail batch, zero timer IRQs)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=16, dur_ms=4.0),
+            tick_us=0.0,
+            sim_us=30000.0,
+            custom_validator=_val_tick0,
+        ),
+        CaseSpec(
+            case_id="micro_q1_40us_boundary",
+            group="micro_timing",
+            description="Q1 40us boundary: CPU/bus_start overlap + USB B wire < RSP_READY (SDIO C margin reported)",
+            builder=_build_q1_scenario,
+            profiles=CMDQ_PROFILES,
+            tick_us=0.0,
+            sim_us=10000.0,
+            cmdq_copy_delay_us=40.0,
+            check_exact_byte_parity=True,
+            custom_validator=_val_q1(require_sdio_wire=False),
+        ),
+        CaseSpec(
+            case_id="micro_q1_80us_full_wire",
+            group="micro_timing",
+            description="Q1 80us full-wire overlap: BOTH USB B and SDIO C wire egress < A RSP_READY",
+            builder=_build_q1_scenario,
+            profiles=CMDQ_PROFILES,
+            tick_us=0.0,
+            sim_us=10000.0,
+            cmdq_copy_delay_us=80.0,
+            check_exact_byte_parity=True,
+            custom_validator=_val_q1(require_sdio_wire=True),
+        ),
+        CaseSpec(
+            case_id="micro_ctrl_inv_same_flow_order",
+            group="micro_timing",
+            description="Pass0 mid-drain full_cache_inv @136us same-flow SDIO wire order [40..45] + USB [46]",
+            builder=lambda: _build_mid_drain_ctrl_inv_order(136.0),
+            profiles=CMDQ_PROFILES,
+            tick_us=0.0,
+            sim_us=30000.0,
+            cmdq_copy_delay_us=100.0,
+            custom_validator=_val_mid_inv_order,
+        ),
+        CaseSpec(
+            case_id="micro_mixed_usb_isolation",
+            group="micro_timing",
+            description="Original mixed 4-SDIO + 1-USB credit-exhaustion isolation (USB P99 < 100 us gate)",
+            builder=_build_mixed_usb_isolation,
+            tick_us=0.0,
+            sim_us=30000.0,
+            thresholds={"O2": {"max_dl_usb_e2e_p99_us": 100.0}, "Os": {"max_dl_usb_e2e_p99_us": 100.0}},
+        ),
+
+        # 6. Slow Path (PUNT cap 1 / 4 / 32, N45 1ms/pkt)
+        CaseSpec(
+            case_id="slow_punt_cap1",
+            group="slow_path",
+            description="Slow-path PUNT cap=1, N45=1ms/pkt, mixed fast-path isolation",
+            builder=lambda: _build_punt_slowpath(1),
+        ),
+        CaseSpec(
+            case_id="slow_punt_cap4",
+            group="slow_path",
+            description="Slow-path PUNT cap=4, N45=1ms/pkt, mixed fast-path isolation",
+            builder=lambda: _build_punt_slowpath(4),
+        ),
+        CaseSpec(
+            case_id="slow_punt_cap32",
+            group="slow_path",
+            description="Slow-path PUNT cap=32, N45=1ms/pkt, mixed fast-path isolation",
+            builder=lambda: _build_punt_slowpath(32),
+        ),
+
+        # 7. Sustained Load (20ms / 100ms / 500ms + 100ms T4 256f overload tail-growth)
+        CaseSpec(
+            case_id="sustain_t2_20ms",
+            group="sustained",
+            description="Sustained T2 20ms short-window baseline (32 flows, D40L, HW_SG)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=20.0),
+            sim_us=60000.0,
+        ),
+        CaseSpec(
+            case_id="sustain_t2_100ms",
+            group="sustained",
+            description="Sustained T2 100ms medium-window stability (32 flows, D40L, HW_SG)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=100.0),
+            sim_us=160000.0,
+        ),
+        CaseSpec(
+            case_id="sustain_t2_500ms",
+            group="sustained",
+            description="Sustained T2 500ms long-window stability (32 flows, D40L, HW_SG)",
+            builder=lambda: _mk_std("T2", mixed4, agg_us=125.0, n_flows=32, dur_ms=500.0),
+            sim_us=600000.0,
+        ),
+        CaseSpec(
+            case_id="sustain_t4_256f_100ms",
+            group="sustained",
+            description="Sustained T4 256-flow 100ms overload corner: offered vs egress rate & tail backlog",
+            builder=lambda: _mk_std("T4", mixed4, agg_us=125.0, n_flows=256, dur_ms=100.0),
+            sim_us=350000.0,
+        ),
+
+        # 8. Queue Resource Sweep (cmdq_max_inflight = 1 / 2 / 4 / 8 / 16)
+        *[
+            CaseSpec(
+                case_id=f"res_inflight_{mi}",
+                group="resource_sweep",
+                description=f"CMDQ max_inflight={mi} sweep under 16x16 cold-miss burst (copy_delay=25us)",
+                builder=_build_bursty_miss_sweep,
+                profiles=CMDQ_PROFILES,
+                sim_us=60000.0,
+                cmdq_copy_delay_us=25.0,
+                cmdq_max_inflight=mi,
+            )
+            for mi in (1, 2, 4, 8, 16)
+        ],
+
+        # 9. Negative Fault Isolation (explicit expected fault, never blindly ignored)
+        CaseSpec(
+            case_id="neg_dma2_err_isolation",
+            group="negative_faults",
+            description="Negative fault: DMA2 AXI error injection (nth=3), verify isolation, wire integrity & Batch 2 recovery",
+            builder=_build_neg_dma2_err_isolation,
+            profiles=CMDQ_PROFILES,
+            tick_us=0.0,
+            sim_us=10000.0,
+            is_negative=True,
+            expected_rc=0,
+            check_3way_fwd_parity=False,
+            custom_validator=_val_neg_dma2_err,
         ),
     ]
 
@@ -225,7 +788,7 @@ def run_single_vp(
     ]
     if tick_us > 0.0:
         cmd += ["--tick-us", str(tick_us)]
-    if profile in ("natacc_cmdq", "natacc_cmdq_dw"):
+    if profile in CMDQ_PROFILES:
         cmd += [
             "--cmdq-copy-delay-us", str(cmdq_copy_delay_us),
             "--cmdq-max-inflight", str(cmdq_max_inflight),
@@ -268,7 +831,6 @@ def evaluate_run_gates(
         return gates
 
     fw = res.get("fw_counters", {})
-    cmdq_hw = res.get("cmdq_hw") or {}
     dw_hw = res.get("dw_hw") or {}
 
     if not spec.is_negative:
@@ -303,7 +865,7 @@ def evaluate_run_gates(
                 and dw_hw.get("err_cnt", 0) == 0
             ),
         )
-        exp_cmdq = 1 if profile in ("natacc_cmdq", "natacc_cmdq_dw") else 0
+        exp_cmdq = 1 if profile in CMDQ_PROFILES else 0
         exp_dw = 1 if profile == "natacc_cmdq_dw" else 0
         _add(
             "backend_enable",
@@ -314,7 +876,6 @@ def evaluate_run_gates(
         if exp_cmdq:
             _add("cmdq_inflight_zero", "== 0", fw.get("fw_cmdq_inflight"), fw.get("fw_cmdq_inflight") == 0)
 
-    # Configured threshold gates
     th = spec.thresholds.get(opt, {})
     th_prof = spec.thresholds.get(f"{profile}:{opt}", {})
     merged_th = {**th, **th_prof}
@@ -330,7 +891,6 @@ def evaluate_run_gates(
     if spec.custom_validator is not None:
         gates.extend(spec.custom_validator(res, profile, opt, sc))
 
-    _ = cmdq_hw
     return gates
 
 
@@ -352,11 +912,13 @@ def extract_row(
     dw_hw = (res or {}).get("dw_hw") or {}
     ph = (res or {}).get("phase_cycles_per_frame") or {}
     failed_gates = [g for g in gates if not g["passed"]]
+    steady = compute_steady_cache_stats(res, spec.warmup_frac)
 
     egress_span_us = float((res or {}).get("egress_span_us", 0.0))
+    offered_span_us = float(offered["offered_span_us"])
+    tail_stretch = round(egress_span_us / offered_span_us, 3) if offered_span_us > 1.0 and egress_span_us > 0.0 else 1.0
     cpu_busy_us = float((res or {}).get("cpu_busy_us", 0.0))
     dma_hw_busy_us = float((res or {}).get("dma_hw_busy_us", 0.0))
-    # Approximate overlap indicator: if CPU + DMA active time exceeds egress span, they overlapped
     overlap_ratio_pct = (
         max(0.0, (cpu_busy_us + dma_hw_busy_us - egress_span_us) / max(1e-6, dma_hw_busy_us) * 100.0)
         if dma_hw_busy_us > 0.0 and egress_span_us > 0.0
@@ -381,12 +943,14 @@ def extract_row(
         "cmd": " ".join(cmd),
         "offered_total_frames": offered["offered_total_frames"],
         "offered_total_mbps": round(offered["offered_total_mbps"], 3),
+        "offered_span_us": round(offered_span_us, 1),
         "ul_fwd_frames": (res or {}).get("ul_fwd_frames", 0),
         "dl_fwd_frames": (res or {}).get("dl_fwd_frames", 0),
         "egress_total_mbps": round(float((res or {}).get("egress_total_mbps", 0.0)), 3),
         "egress_ul_mbps": round(float((res or {}).get("egress_ul_mbps", 0.0)), 3),
         "egress_dl_mbps": round(float((res or {}).get("egress_dl_mbps", 0.0)), 3),
         "egress_span_us": round(egress_span_us, 3),
+        "tail_stretch_ratio": tail_stretch,
         "cfm_drain_span_us": round(float((res or {}).get("cfm_drain_span_us", 0.0)), 3),
         "cpu_util_pct": round(float((res or {}).get("cpu_util_pct", 0.0)), 2),
         "cpu_headroom_pct": round(float((res or {}).get("cpu_headroom_pct", 0.0)), 2),
@@ -395,6 +959,8 @@ def extract_row(
         "usb_busy_pct": round(float((res or {}).get("usb_busy_pct", 0.0)), 2),
         "sdio_busy_pct": round(float((res or {}).get("sdio_busy_pct", 0.0)), 2),
         "cpu_dma_overlap_pct": round(min(100.0, overlap_ratio_pct), 2),
+        "steady_sw_hit_pct": steady["steady_sw_hit_pct"],
+        "steady_dma1_kicks": steady["steady_dma1_kicks"],
         "ul_e2e_p99_us": round(float((res or {}).get("ul_e2e_p99_us", 0.0)), 3),
         "dl_e2e_p99_us": round(float((res or {}).get("dl_e2e_p99_us", 0.0)), 3),
         "dl_usb_e2e_p99_us": round(float((res or {}).get("dl_usb_e2e_p99_us", 0.0)), 3),
@@ -412,10 +978,14 @@ def extract_row(
         "cmdq_dedup_hits": fw.get("fw_cmdq_dedup_hits", 0),
         "cmdq_bypass_hits": fw.get("fw_cmdq_bypass_hits", 0),
         "cmdq_peak_ctx": fw.get("fw_cmdq_peak_ctx", 0),
+        "cmdq_peak_inflight": cmdq_hw.get("peak_inflight", 0),
         "cmdq_rsp_credit_stalls": cmdq_hw.get("rsp_credit_stalls", 0),
         "cmdq_inflight_stalls": cmdq_hw.get("inflight_stalls", 0),
         "dw_xfers_done": dw_hw.get("xfers_done", 0),
         "dw_lli_fetched": dw_hw.get("lli_fetched", 0),
+        "peak_dl_slots": (res or {}).get("peak_dl_slots", 0),
+        "peak_ul_owners": (res or {}).get("peak_ul_owners", 0),
+        "peak_sdio_inflight": (res or {}).get("peak_sdio_inflight_frames", 0),
         "sdio_credit_wait_us": round(float((res or {}).get("sdio_credit_wait_us", 0.0)), 3),
         "fw_sdio_credit_wait_us": round(float((res or {}).get("fw_sdio_credit_wait_us", 0.0)), 3),
         "dl_slot_wait_us": round(float((res or {}).get("dl_slot_wait_us", 0.0)), 3),
@@ -475,17 +1045,17 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         "",
         "## 3-Way Same-Traffic Summary",
         "",
-        "| Case | Group | Opt | Profile | Egress Mbps | Headroom % | Cyc/Frm (NAT/DMA/Sched) | DL P99 µs | USB P99 µs | SDIO P99 µs | CfmDrain µs | Status |",
-        "| --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |",
+        "| Case | Group | Opt | Profile | Egress Mbps | Offered Mbps | TailStretch | Headroom % | Cyc/Frm (NAT/DMA/Sched) | SW Hit% | DL P99 µs | USB P99 µs | SDIO P99 µs | Status |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |",
     ]
     for r in rows:
         cyc_str = f"{r['cyc_total']:.0f} ({r['cyc_nat']:.0f}/{r['cyc_dma']:.0f}/{r['cyc_sched']:.0f})"
         status = "PASS" if r["passed"] else f"FAIL ({r['fail_reasons']})"
         lines.append(
             f"| `{r['case_id']}` | {r['group']} | `-{r['opt']}` | `{r['profile']}` | "
-            f"{r['egress_total_mbps']:.2f} | {r['cpu_headroom_pct']:.1f} | {cyc_str} | "
-            f"{r['dl_e2e_p99_us']:.1f} | {r['dl_usb_e2e_p99_us']:.1f} | {r['dl_sdio_e2e_p99_us']:.1f} | "
-            f"{r['cfm_drain_span_us']:.1f} | {status} |"
+            f"{r['egress_total_mbps']:.2f} | {r['offered_total_mbps']:.1f} | {r['tail_stretch_ratio']:.2f}x | "
+            f"{r['cpu_headroom_pct']:.1f} | {cyc_str} | {r['steady_sw_hit_pct']:.1f} | "
+            f"{r['dl_e2e_p99_us']:.1f} | {r['dl_usb_e2e_p99_us']:.1f} | {r['dl_sdio_e2e_p99_us']:.1f} | {status} |"
         )
 
     failed = [g for g in gates if not g["passed"]]
@@ -541,7 +1111,7 @@ def main() -> int:
     registry = build_case_registry()
     if args.list:
         for spec in registry:
-            print(f"{spec.group:16s} {spec.case_id:28s} {spec.description}")
+            print(f"{spec.group:16s} {spec.case_id:32s} {spec.description}")
         return 0
 
     opts = [x.strip() for x in args.opts.split(",") if x.strip()]
@@ -640,13 +1210,12 @@ def main() -> int:
                 rows.append(row)
                 tag = "PASS" if row["passed"] else "FAIL"
                 print(
-                    f"[{tag}] {spec.case_id:24s} -{opt} {profile:15s} "
+                    f"[{tag}] {spec.case_id:30s} -{opt} {profile:15s} "
                     f"egress={row['egress_total_mbps']:6.2f} Mbps hr={row['cpu_headroom_pct']:5.1f}% "
                     f"dl_p99={row['dl_e2e_p99_us']:6.1f}us cyc={row['cyc_total']:6.1f} ({wall_s:.2f}s)",
                     flush=True,
                 )
 
-            # 3-way same-scenario forward count & optional exact-byte parity
             if spec.check_3way_fwd_parity and len(run_profiles) >= 2 and all(per_opt_res[p] is not None for p in run_profiles):
                 base_p = run_profiles[0]
                 base_r = per_opt_res[base_p]
