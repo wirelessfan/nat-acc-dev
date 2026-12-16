@@ -418,6 +418,8 @@ def main() -> int:
 
     from n22_dw_completion_guard import run_guard as run_dw_completion_guard
     assert run_dw_completion_guard() == 0, 'DW completion watermark invariant guard failed'
+    from n22_cmdq_boundary_guard import run_guard as run_cmdq_boundary_guard
+    assert run_cmdq_boundary_guard() == 0, 'CMDQ boundary invariant guard failed'
 
     vp_bin = build_vp_bin(with_vpp=True)
     opts = ["O2", "Os"] if args.opt == "both" else [args.opt]
