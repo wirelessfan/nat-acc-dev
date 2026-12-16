@@ -7,12 +7,12 @@ across three hardware profiles:
   - natacc_cmdq     (CMD/RSP async DMA1 + legacy DMA2)
   - natacc_cmdq_dw  (CMD/RSP async DMA1 + native 4-ch DW AXI DMAC)
 
-Coverage groups (selectable via --groups or --cases):
+Coverage groups (9 groups, 38 unique cases, 210 profile x opt runs):
   - normal_load     : T1 delay-ACK, T1 per-pkt ACK, T2, T3, T4 297B, T4 256-flow miss
-  - topology        : Pure L3, USB only, D40L SDIO only, Mixed USB+SDIO, DW 25MB/s chip corner
+  - topology        : Pure L3, USB only, D40L SDIO only, DW 25MB/s chip corner
   - dma2_modes      : SYNC / ASYNC / HW_SG exact-byte 3-way parity
   - cache_scale     : Cold start, warmed steady-state (warmup excluded), same-set conflict,
-                      16 / 64 / 128 / 256 / 512 flow scaling
+                      64 / 128 / 256 / 512 flow scaling
   - micro_timing    : tick=0 first/tail WFI, Q1 40us boundary, Q1 80us full-wire overlap,
                       Pass0 mid-drain ctrl_inv same-flow order, mixed USB <100us isolation
   - slow_path       : PUNT cap 1 / 4 / 32 with N45 1ms/pkt service + mixed fast-path closure
@@ -24,6 +24,7 @@ Coverage groups (selectable via --groups or --cases):
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import dataclasses
 import hashlib
@@ -32,10 +33,11 @@ import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,8 +50,6 @@ from build_vp import build as build_vp_bin, rv32_compiler  # noqa: E402
 from n22_sdio_cmdq_verify import (  # noqa: E402
     _assert_q1_exact_timing,
     _base_scenario,
-    _decode_all_dl_l3,
-    _expected_dl_l3,
     _make_dl_tcp,
 )
 from n22_sdio_replay import (  # noqa: E402
@@ -59,18 +59,24 @@ from n22_sdio_replay import (  # noqa: E402
     _make_flow_setup,
     build_sdio_fw,
     encode_wan_port,
+    expected_dnat,
+    expected_snat,
     generate_traffic_scenario,
     make_static_rules,
     tcp_packet,
 )
 from rndis_models import decode_rndis_rx_aggregate  # noqa: E402
 from sdio_capture_cal import audit_elf_gate_g7  # noqa: E402
-from sdio_models import decode_sdio_tx_adma_aggregate  # noqa: E402
+from sdio_models import (  # noqa: E402
+    decode_sdio_rx_aggregate,
+    decode_sdio_tx_adma_aggregate,
+)
 
 DP_PORT_DTD = 0
 ALL_PROFILES = ("natacc_target", "natacc_cmdq", "natacc_cmdq_dw")
 CMDQ_PROFILES = ("natacc_cmdq", "natacc_cmdq_dw")
 ALL_OPTS = ("O2", "Os")
+WAN_PORT_BASE = 32768
 
 # Action codes from include/n22_sdio_abi.h (SDI1_ACT_*)
 ACT_UL_DMA_HIT = 1
@@ -78,6 +84,27 @@ ACT_UL_CACHE_HIT = 2
 ACT_DL_DMA_HIT = 6
 ACT_DL_CACHE_HIT = 7
 ACT_DMA_ERR = 14
+
+
+@dataclasses.dataclass
+class ExpectedFrame:
+    frame_id: int
+    direction: str  # "UL" | "DL" | "PUNT"
+    port: int       # 0=DTD/PureL3, 1=USB, 2=SDIO
+    flow_idx: int   # -1 for PUNT
+    l3_bytes: bytes
+    arrival_us: float
+
+
+@dataclasses.dataclass
+class ScenarioOracle:
+    ul_expected: dict[int, ExpectedFrame]
+    dl_expected: dict[int, ExpectedFrame]
+    punt_expected: dict[int, ExpectedFrame]
+    dl_flow_order: dict[tuple[int, int], list[int]]  # (port, flow_idx) -> ordered frame_ids
+    ul_flow_order: dict[int, list[int]]              # flow_idx -> ordered frame_ids
+    dl_arrival_us: dict[int, float]
+    offered: dict[str, Any]
 
 
 @dataclasses.dataclass
@@ -99,7 +126,7 @@ class CaseSpec:
     check_exact_byte_parity: bool = False
     warmup_frac: float = 0.0
     thresholds: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
-    custom_validator: Callable[[dict[str, Any], str, str, dict[str, Any]], list[dict[str, Any]]] | None = None
+    custom_validator: Callable[[dict[str, Any], str, str, dict[str, Any], ScenarioOracle], list[dict[str, Any]]] | None = None
 
 
 def sha256_file(path: Path) -> str:
@@ -139,32 +166,80 @@ def get_compiler_info() -> dict[str, str]:
         return {"path": "unknown", "version": f"error: {exc}"}
 
 
+# ---------------------------------------------------------------------------
+# Independent Input Decoder, Offered-Load Accounting & Full-Path NAT Oracle
+# ---------------------------------------------------------------------------
+
+def _decode_ul_aggregate_l3(agg: dict[str, Any]) -> list[bytes]:
+    """Decode actual L3 IPv4 packets from a scenario UL aggregate (Pure L3 / RNDIS / SDIO)."""
+    if "l3_hex" in agg:
+        return [bytes.fromhex(hx) for hx in agg["l3_hex"]]
+    if "wire_hex" in agg:
+        wire = bytes.fromhex(agg["wire_hex"])
+        src_port = int(agg.get("src_port", DP_PORT_DTD))
+        if src_port == DP_PORT_DTD:
+            out: list[bytes] = []
+            pos = 0
+            while pos < len(wire):
+                if pos + 4 > len(wire):
+                    raise ValueError(f"Truncated Pure-L3 UL length prefix at offset {pos}")
+                n = int.from_bytes(wire[pos : pos + 4], "little")
+                if n < 20 or pos + 4 + n > len(wire):
+                    raise ValueError(f"Invalid Pure-L3 UL frame length {n} at offset {pos}")
+                out.append(wire[pos + 4 : pos + 4 + n])
+                pos += 4 + ((n + 3) // 4) * 4
+            return out
+        if src_port == DP_PORT_USB_RNDIS:
+            dec = decode_rndis_rx_aggregate(wire)
+            if dec.error_offset is not None:
+                raise ValueError(f"UL RNDIS decode error at offset {dec.error_offset}")
+            return [f.l3_bytes for f in dec.frames]
+        if src_port == DP_PORT_WIFI_SDIO:
+            dec = decode_sdio_rx_aggregate(wire)
+            if dec.error_offset is not None:
+                raise ValueError(f"UL SDIO RX decode error at offset {dec.error_offset}")
+            return [f.l3_bytes for f in dec.frames]
+        raise ValueError(f"Unsupported UL src_port={src_port}")
+    raise ValueError(f"UL aggregate missing l3_hex/wire_hex: keys={sorted(agg.keys())}")
+
+
 def compute_offered_stats(sc: dict[str, Any]) -> dict[str, Any]:
+    """Compute true offered L3 frame/byte load using original per-frame arrival timestamps."""
     ul_frames = 0
     ul_bytes = 0
     dl_frames = 0
     dl_bytes = 0
-    times_us: list[float] = []
+    orig_times_us: list[float] = []
+    agg_times_us: list[float] = []
 
     for agg in sc.get("ul_aggregates", []):
-        times_us.append(float(agg.get("arrival_us", 0.0)))
-        if "l3_hex" in agg:
-            for hx in agg["l3_hex"]:
-                ul_frames += 1
-                ul_bytes += len(hx) // 2
-        elif "raw_hex" in agg:
-            ul_frames += int(agg.get("frame_count", 0))
-            ul_bytes += int(agg.get("l3_bytes", len(agg["raw_hex"]) // 2))
+        arr = float(agg.get("arrival_us", 0.0))
+        agg_times_us.append(arr)
+        l3_list = _decode_ul_aggregate_l3(agg)
+        ul_frames += len(l3_list)
+        ul_bytes += sum(len(p) for p in l3_list)
+        f_arrs = agg.get("frame_arrivals_us")
+        if f_arrs:
+            orig_times_us.extend(float(t) for t in f_arrs)
+        else:
+            orig_times_us.extend([arr] * max(1, len(l3_list)))
 
     for b in sc.get("dl_batches", []):
-        times_us.append(float(b.get("arrival_us", 0.0)))
-        for hx in b.get("l3_hex", []):
-            dl_frames += 1
-            dl_bytes += len(hx) // 2
+        arr = float(b.get("arrival_us", 0.0))
+        agg_times_us.append(arr)
+        l3_list = [bytes.fromhex(hx) for hx in b.get("l3_hex", [])]
+        dl_frames += len(l3_list)
+        dl_bytes += sum(len(p) for p in l3_list)
+        f_arrs = b.get("frame_arrivals_us")
+        if f_arrs:
+            orig_times_us.extend(float(t) for t in f_arrs)
+        else:
+            orig_times_us.extend([arr] * max(1, len(l3_list)))
 
-    t_min = min(times_us) if times_us else 0.0
-    t_max = max(times_us) if times_us else 0.0
-    offer_span_us = max(1.0, t_max - t_min)
+    t_min = min(orig_times_us) if orig_times_us else 0.0
+    t_max = max(orig_times_us) if orig_times_us else 0.0
+    offer_span_us = (t_max - t_min) if t_max > t_min else 0.0
+    agg_span_us = (max(agg_times_us) - min(agg_times_us)) if len(agg_times_us) >= 2 else 0.0
     total_bytes = ul_bytes + dl_bytes
     return {
         "offered_ul_frames": ul_frames,
@@ -172,9 +247,328 @@ def compute_offered_stats(sc: dict[str, Any]) -> dict[str, Any]:
         "offered_total_frames": ul_frames + dl_frames,
         "offered_ul_l3_bytes": ul_bytes,
         "offered_dl_l3_bytes": dl_bytes,
+        "offered_total_l3_bytes": total_bytes,
         "offered_span_us": offer_span_us,
-        "offered_total_mbps": (total_bytes * 8.0) / offer_span_us if total_bytes > 0 and t_max > t_min else 0.0,
+        "offered_agg_span_us": agg_span_us,
+        "offered_total_mbps": (total_bytes * 8.0) / offer_span_us if total_bytes > 0 and offer_span_us > 0.0 else 0.0,
     }
+
+
+def _parse_ipv4_5tuple(l3: bytes) -> tuple[int, int, int, int, int, int]:
+    """Return (ttl, proto_id, src_ip_u32, src_port, dst_ip_u32, dst_port)."""
+    if len(l3) < 28 or (l3[0] >> 4) != 4:
+        raise ValueError(f"Invalid IPv4 packet len={len(l3)}")
+    ihl = (l3[0] & 0x0F) * 4
+    ttl = l3[8]
+    ip_proto = l3[9]
+    proto_id = 1 if ip_proto == 6 else (2 if ip_proto == 17 else 0)
+    src_ip, dst_ip = struct.unpack_from("!II", l3, 12)
+    src_port, dst_port = struct.unpack_from("!HH", l3, ihl)
+    return ttl, proto_id, src_ip, src_port, dst_ip, dst_port
+
+
+def build_scenario_oracle(sc: dict[str, Any]) -> ScenarioOracle:
+    """Independently derive expected UL, DL, PUNT L3 bytes and per-flow wire order from input scenario."""
+    offered = compute_offered_stats(sc)
+    flows = sc.get("flows", [])
+    ul_flow_map: dict[tuple[int, int, int, int, int], dict[str, Any]] = {}
+    dl_flow_map: dict[tuple[int, int, int, int], dict[str, Any]] = {}
+    for f in flows:
+        ul_key = (
+            int(f["proto"]),
+            int(f["lan_ip"]),
+            int(f["lan_port"]),
+            int(f["remote_ip"]),
+            int(f["remote_port"]),
+        )
+        ul_flow_map[ul_key] = f
+        wan_port = encode_wan_port(int(f["idx"]), int(f["port_gen"]))
+        dl_key = (int(f["proto"]), int(f["remote_ip"]), int(f["remote_port"]), wan_port)
+        dl_flow_map[dl_key] = f
+
+    ul_expected: dict[int, ExpectedFrame] = {}
+    dl_expected: dict[int, ExpectedFrame] = {}
+    punt_expected: dict[int, ExpectedFrame] = {}
+    dl_flow_order: dict[tuple[int, int], list[int]] = defaultdict(list)
+    ul_flow_order: dict[int, list[int]] = defaultdict(list)
+    dl_arrival_us: dict[int, float] = {}
+
+    for agg in sc.get("ul_aggregates", []):
+        base_fid = int(agg["first_frame_id"])
+        l3_list = _decode_ul_aggregate_l3(agg)
+        f_arrs = agg.get("frame_arrivals_us") or [float(agg.get("arrival_us", 0.0))] * len(l3_list)
+        for i, l3 in enumerate(l3_list):
+            fid = base_fid + i
+            arr = float(f_arrs[i]) if i < len(f_arrs) else float(agg.get("arrival_us", 0.0))
+            ttl, proto_id, src_ip, src_port, dst_ip, dst_port = _parse_ipv4_5tuple(l3)
+            if ttl <= 1:
+                punt_expected[fid] = ExpectedFrame(fid, "PUNT", DP_PORT_DTD, -1, l3, arr)
+                continue
+            fl = ul_flow_map.get((proto_id, src_ip, src_port, dst_ip, dst_port))
+            if fl is None:
+                punt_expected[fid] = ExpectedFrame(fid, "PUNT", DP_PORT_DTD, -1, l3, arr)
+                continue
+            wan_port = encode_wan_port(int(fl["idx"]), int(fl["port_gen"]))
+            exp_l3 = expected_snat(l3, WAN_IP_STR, wan_port)
+            ul_expected[fid] = ExpectedFrame(fid, "UL", DP_PORT_DTD, int(fl["idx"]), exp_l3, arr)
+            ul_flow_order[int(fl["idx"])].append(fid)
+
+    for b in sc.get("dl_batches", []):
+        base_fid = int(b["first_frame_id"])
+        l3_list = [bytes.fromhex(hx) for hx in b.get("l3_hex", [])]
+        f_arrs = b.get("frame_arrivals_us") or [float(b.get("arrival_us", 0.0))] * len(l3_list)
+        for i, l3 in enumerate(l3_list):
+            fid = base_fid + i
+            arr = float(f_arrs[i]) if i < len(f_arrs) else float(b.get("arrival_us", 0.0))
+            dl_arrival_us[fid] = arr
+            ttl, proto_id, src_ip, src_port, _dst_ip, dst_port = _parse_ipv4_5tuple(l3)
+            if ttl <= 1:
+                punt_expected[fid] = ExpectedFrame(fid, "PUNT", DP_PORT_DTD, -1, l3, arr)
+                continue
+            fl = dl_flow_map.get((proto_id, src_ip, src_port, dst_port))
+            if fl is None:
+                punt_expected[fid] = ExpectedFrame(fid, "PUNT", DP_PORT_DTD, -1, l3, arr)
+                continue
+            idx = int(fl["idx"])
+            eport = int(fl["dst_port"])
+            exp_l3 = expected_dnat(l3, str(ipaddress.IPv4Address(int(fl["lan_ip"]))), int(fl["lan_port"]))
+            dl_expected[fid] = ExpectedFrame(fid, "DL", eport, idx, exp_l3, arr)
+            dl_flow_order[(eport, idx)].append(fid)
+
+    return ScenarioOracle(
+        ul_expected=ul_expected,
+        dl_expected=dl_expected,
+        punt_expected=punt_expected,
+        dl_flow_order=dict(dl_flow_order),
+        ul_flow_order=dict(ul_flow_order),
+        dl_arrival_us=dl_arrival_us,
+        offered=offered,
+    )
+
+
+def decode_all_dl_outputs(res: dict[str, Any], sdio_chip_profile: int = 1) -> list[tuple[int, int, bytes, float]]:
+    """Decode ALL non-aborted DL TX completions (Pure L3 + USB RNDIS + SDIO ADMA).
+
+    Returns ordered list of (egress_port, frame_id, l3_bytes, t_egress_done_us).
+    Raises ValueError on any wire framing corruption or frame_ids count mismatch.
+    """
+    out: list[tuple[int, int, bytes, float]] = []
+    for tx in res.get("tx_completions", []):
+        port = int(tx.get("egress_port", 0))
+        if port & 0x80:
+            continue
+        raw = bytes.fromhex(tx["wire_hex"])
+        fids = [int(x) for x in tx.get("frame_ids", [])]
+        t_done = float(tx.get("t_egress_done_us", 0.0))
+        frames: list[bytes] = []
+        if port == DP_PORT_DTD:
+            valid = raw[: int(tx.get("valid_bytes", len(raw)))]
+            pos = 0
+            while pos < len(valid):
+                if pos + 20 > len(valid) or (valid[pos] >> 4) != 4:
+                    raise ValueError(f"Pure-L3 DL decode error at offset {pos} (req={tx.get('req_id')})")
+                l3_len = int.from_bytes(valid[pos + 2 : pos + 4], "big")
+                if l3_len < 20 or pos + l3_len > len(valid):
+                    raise ValueError(f"Pure-L3 DL invalid length {l3_len} at offset {pos} (req={tx.get('req_id')})")
+                frames.append(valid[pos : pos + l3_len])
+                pos += (l3_len + 3) & ~3
+        elif port == DP_PORT_USB_RNDIS:
+            dec = decode_rndis_rx_aggregate(raw[: int(tx["valid_bytes"])])
+            if dec.error_offset is not None:
+                raise ValueError(f"USB RNDIS decode error at offset {dec.error_offset} (req={tx.get('req_id')})")
+            frames = [f.l3_bytes for f in dec.frames]
+        elif port == DP_PORT_WIFI_SDIO:
+            cprof = "aic_dw_adma" if int(sdio_chip_profile) == 0 else "aic_d40l_adma"
+            dec = decode_sdio_tx_adma_aggregate(raw, profile=cprof)
+            if dec.error_offset is not None:
+                raise ValueError(f"SDIO ADMA decode error at offset {dec.error_offset} (req={tx.get('req_id')})")
+            frames = [f.l3_bytes for f in dec.frames]
+        else:
+            raise ValueError(f"Unknown egress_port={port} (req={tx.get('req_id')})")
+
+        if len(frames) != len(fids):
+            raise ValueError(
+                f"Decoded frame count {len(frames)} != frame_ids count {len(fids)} "
+                f"(port={port}, req={tx.get('req_id')})"
+            )
+        for fid, l3 in zip(fids, frames):
+            out.append((port, fid, l3, t_done))
+    return out
+
+
+def verify_run_against_oracle(
+    spec: CaseSpec,
+    res: dict[str, Any],
+    oracle: ScenarioOracle,
+    profile: str,
+    opt: str,
+    sdio_chip_profile: int = 1,
+) -> list[dict[str, Any]]:
+    """Verify UL, DL (all 3 egress ports), PUNT exact bytes and per-flow wire order against input oracle."""
+    gates: list[dict[str, Any]] = []
+
+    def _add(name: str, threshold: str, measured: Any, passed: bool, reason: str = "") -> None:
+        gates.append({
+            "gate": name,
+            "case_id": spec.case_id,
+            "profile": profile,
+            "opt": opt,
+            "threshold": threshold,
+            "measured": measured,
+            "passed": bool(passed),
+            "reason": "" if passed else reason,
+        })
+
+    # 1. UL exact-byte & count verification
+    dtd_map_raw = res.get("dtd_l3_hex") or {}
+    actual_ul = {int(k): bytes.fromhex(v) for k, v in dtd_map_raw.items()}
+    ul_mismatch = 0
+    ul_first_err = ""
+    if not spec.is_negative:
+        if len(actual_ul) != len(oracle.ul_expected) or int(res.get("ul_fwd_frames", -1)) != len(oracle.ul_expected):
+            ul_mismatch += 1
+            ul_first_err = (
+                f"UL count mismatch: dtd_l3_hex={len(actual_ul)}, ul_fwd_frames={res.get('ul_fwd_frames')}, "
+                f"expected={len(oracle.ul_expected)}"
+            )
+        for fid, exp in oracle.ul_expected.items():
+            got = actual_ul.get(fid)
+            if got != exp.l3_bytes:
+                ul_mismatch += 1
+                if not ul_first_err:
+                    ul_first_err = f"UL frame_id={fid} byte mismatch (got_len={len(got) if got else None}, exp_len={len(exp.l3_bytes)})"
+    else:
+        for fid, got in actual_ul.items():
+            exp = oracle.ul_expected.get(fid)
+            if exp is None or got != exp.l3_bytes:
+                ul_mismatch += 1
+                if not ul_first_err:
+                    ul_first_err = f"UL negative-case frame_id={fid} unexpected or corrupted"
+    _add(
+        "oracle_ul_exact_bytes",
+        f"exact match ({len(oracle.ul_expected)} UL frames)" if not spec.is_negative else "all emitted UL frames exact",
+        f"matched={len(actual_ul)}/{len(oracle.ul_expected)}, mismatches={ul_mismatch}",
+        ul_mismatch == 0,
+        ul_first_err,
+    )
+
+    # 2. DL decode + exact-byte + port + per-flow wire-order verification (Pure L3 + USB + SDIO)
+    try:
+        decoded_dl = decode_all_dl_outputs(res, sdio_chip_profile=sdio_chip_profile)
+    except Exception as exc:
+        _add("oracle_dl_exact_bytes", "decodable & byte-exact", "decode_error", False, str(exc))
+        _add("oracle_dl_per_flow_order", "strict per-flow FIFO", "decode_error", False, str(exc))
+        decoded_dl = []
+    else:
+        dl_mismatch = 0
+        dl_first_err = ""
+        seen_dl_fids: set[int] = set()
+        actual_flow_order: dict[tuple[int, int], list[int]] = defaultdict(list)
+
+        for port, fid, l3, _t_done in decoded_dl:
+            if fid in seen_dl_fids:
+                dl_mismatch += 1
+                if not dl_first_err:
+                    dl_first_err = f"Duplicate DL frame_id={fid} emitted"
+                continue
+            seen_dl_fids.add(fid)
+            exp = oracle.dl_expected.get(fid)
+            if exp is None:
+                dl_mismatch += 1
+                if not dl_first_err:
+                    dl_first_err = f"Unexpected DL frame_id={fid} on port={port}"
+                continue
+            if port != exp.port or l3 != exp.l3_bytes:
+                dl_mismatch += 1
+                if not dl_first_err:
+                    dl_first_err = (
+                        f"DL frame_id={fid} mismatch: port={port} (exp {exp.port}), "
+                        f"len={len(l3)} (exp {len(exp.l3_bytes)})"
+                    )
+                continue
+            actual_flow_order[(port, exp.flow_idx)].append(fid)
+
+        if not spec.is_negative:
+            if len(decoded_dl) != len(oracle.dl_expected) or int(res.get("dl_fwd_frames", -1)) != len(oracle.dl_expected):
+                dl_mismatch += 1
+                if not dl_first_err:
+                    dl_first_err = (
+                        f"DL count mismatch: decoded={len(decoded_dl)}, dl_fwd_frames={res.get('dl_fwd_frames')}, "
+                        f"expected={len(oracle.dl_expected)}"
+                    )
+            missing = len(oracle.dl_expected) - len(seen_dl_fids)
+            if missing > 0:
+                dl_mismatch += missing
+                if not dl_first_err:
+                    dl_first_err = f"Missing {missing} expected DL frames"
+
+        _add(
+            "oracle_dl_exact_bytes",
+            f"exact match ({len(oracle.dl_expected)} DL frames)" if not spec.is_negative else "all non-aborted DL frames exact",
+            f"decoded={len(decoded_dl)}/{len(oracle.dl_expected)}, mismatches={dl_mismatch}",
+            dl_mismatch == 0,
+            dl_first_err,
+        )
+
+        order_errs = 0
+        order_first_err = ""
+        if not spec.is_negative:
+            for key, exp_seq in oracle.dl_flow_order.items():
+                got_seq = actual_flow_order.get(key, [])
+                if got_seq != exp_seq:
+                    order_errs += 1
+                    if not order_first_err:
+                        order_first_err = f"Flow {key} wire order mismatch: got={got_seq[:6]} vs exp={exp_seq[:6]}"
+        else:
+            # For negative fault cases, any surviving frames of a flow must remain a strictly ordered subsequence
+            for key, got_seq in actual_flow_order.items():
+                exp_seq = oracle.dl_flow_order.get(key, [])
+                it = iter(exp_seq)
+                if not all(fid in it for fid in got_seq):
+                    order_errs += 1
+                    if not order_first_err:
+                        order_first_err = f"Negative-case flow {key} reordered: got={got_seq} vs exp={exp_seq}"
+        _add(
+            "oracle_dl_per_flow_order",
+            "strict per-flow wire FIFO",
+            f"flows_checked={len(oracle.dl_flow_order)}, order_errs={order_errs}",
+            order_errs == 0,
+            order_first_err,
+        )
+
+    # 3. PUNT exact-byte verification (when scenario has expected punts or actual punts emitted)
+    actual_punts = res.get("punt_packets") or []
+    fw = res.get("fw_counters") or {}
+    punt_drops = int(fw.get("fw_punt_ring_drops", 0))
+    if oracle.punt_expected or actual_punts:
+        punt_mismatch = 0
+        punt_first_err = ""
+        for p in actual_punts:
+            fid = int(p["frame_id"])
+            got = bytes.fromhex(p["pkt_hex"])
+            exp = oracle.punt_expected.get(fid)
+            if exp is None or got != exp.l3_bytes:
+                punt_mismatch += 1
+                if not punt_first_err:
+                    punt_first_err = f"PUNT frame_id={fid} unexpected or byte mismatch"
+        if not spec.is_negative:
+            accounted = len(actual_punts) + punt_drops
+            if accounted != len(oracle.punt_expected):
+                punt_mismatch += 1
+                if not punt_first_err:
+                    punt_first_err = (
+                        f"PUNT accounting mismatch: delivered={len(actual_punts)} + drops={punt_drops} "
+                        f"!= expected={len(oracle.punt_expected)}"
+                    )
+        _add(
+            "oracle_punt_exact_bytes",
+            f"exact PUNT match (exp={len(oracle.punt_expected)})",
+            f"delivered={len(actual_punts)}, drops={punt_drops}, mismatches={punt_mismatch}",
+            punt_mismatch == 0,
+            punt_first_err,
+        )
+
+    return gates
 
 
 def compute_steady_cache_stats(res: dict[str, Any] | None, warmup_frac: float) -> dict[str, Any]:
@@ -193,6 +587,40 @@ def compute_steady_cache_stats(res: dict[str, Any] | None, warmup_frac: float) -
         "steady_sw_hit_pct": round((hits / denom * 100.0) if denom > 0 else 0.0, 2),
         "steady_dma1_kicks": kicks,
     }
+
+
+def compute_quartile_dl_p99(res: dict[str, Any] | None, oracle: ScenarioOracle) -> list[float]:
+    """Compute Q1..Q4 time-segmented DL end-to-end P99 (us) aligned to VP epoch (same basis as dl_e2e_p99_us)."""
+    if not res:
+        return [0.0, 0.0, 0.0, 0.0]
+    samples: list[tuple[float, float]] = []
+    for tx in res.get("tx_completions", []):
+        if int(tx.get("egress_port", 0)) & 0x80:
+            continue
+        t_done = float(tx.get("t_egress_done_us", 0.0))
+        for fid in tx.get("frame_ids", []):
+            arr = oracle.dl_arrival_us.get(int(fid))
+            if arr is not None:
+                samples.append((arr, t_done - arr))
+    if len(samples) < 4:
+        return [0.0, 0.0, 0.0, 0.0]
+    # tx_completions.t_egress_done_us is absolute sim time (epoch_us + rel_us),
+    # whereas dl_e2e_p99_us is relative to epoch_us. Since epoch_us is a constant
+    # shift for all frames in a run, P99(t_done - arr) - dl_e2e_p99_us == epoch_us.
+    all_raw = sorted(x[1] for x in samples)
+    raw_p99 = all_raw[min(len(all_raw) - 1, int(0.99 * (len(all_raw) - 1)))]
+    vp_p99 = float(res.get("dl_e2e_p99_us", 0.0))
+    epoch_us = max(0.0, raw_p99 - vp_p99) if vp_p99 > 0.0 else 0.0
+    samples.sort(key=lambda x: x[0])
+    n = len(samples)
+    out: list[float] = []
+    for q in range(4):
+        lo = (q * n) // 4
+        hi = ((q + 1) * n) // 4
+        lats = sorted(max(0.0, x[1] - epoch_us) for x in samples[lo:hi])
+        idx = min(len(lats) - 1, int(0.99 * (len(lats) - 1)))
+        out.append(round(lats[idx], 3))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +649,7 @@ def _mk_std(
 
 
 def _build_cache_same_set_conflict() -> dict[str, Any]:
-    """8 DL flows whose entry_idx all map to SW cache set 0 (idx = 0, 32, 64, ..., 224)."""
+    """8 DL flows whose entry_idx all map to SW cache set 0 (idx = 0, 64, 128, ..., 448)."""
     clients, _ = _make_flow_setup([DP_PORT_WIFI_SDIO, DP_PORT_USB_RNDIS], n_flows=2)
     flows = []
     for k in range(8):
@@ -323,7 +751,7 @@ def _build_punt_slowpath(cap: int) -> dict[str, Any]:
     sc = _mk_std("T2", [DP_PORT_USB_RNDIS, DP_PORT_WIFI_SDIO], agg_us=125.0, n_flows=16, dur_ms=12.0)
     sc["punt_ring_cap"] = cap
     sc["punt_n45_service_us"] = 1000.0
-    # Inject 24 DL TTL=1 punt packets interspersed into dl_batches
+    # Inject DL TTL=1 punt packets interspersed into dl_batches
     f0 = sc["flows"][0]
     rem_ip = str(ipaddress.IPv4Address(f0["remote_ip"]))
     wan_port = encode_wan_port(f0["idx"], f0["port_gen"])
@@ -331,6 +759,8 @@ def _build_punt_slowpath(cap: int) -> dict[str, Any]:
     for idx, b in enumerate(sc["dl_batches"]):
         if idx % 3 == 0:
             b["l3_hex"].append(punt_hex)
+            if "frame_arrivals_us" in b:
+                b["frame_arrivals_us"].append(float(b["arrival_us"]))
     return sc
 
 
@@ -357,7 +787,9 @@ def _build_neg_dma2_err_isolation() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _val_q1(require_sdio_wire: bool):
-    def _v(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+    def _v(
+        res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any], _oracle: ScenarioOracle
+    ) -> list[dict[str, Any]]:
         gates: list[dict[str, Any]] = []
         label = f"q1_{'80us' if require_sdio_wire else '40us'}_{profile}_{opt}"
         try:
@@ -391,7 +823,9 @@ def _val_q1(require_sdio_wire: bool):
     return _v
 
 
-def _val_same_set_thrashing(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+def _val_same_set_thrashing(
+    res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any], _oracle: ScenarioOracle
+) -> list[dict[str, Any]]:
     fwd = int(res.get("dl_fwd_frames", 0))
     steady = compute_steady_cache_stats(res, 0.25)
     ok = fwd == 160 and steady["steady_sw_hit_pct"] <= 55.0 and steady["steady_dma1_kicks"] >= 40
@@ -407,7 +841,9 @@ def _val_same_set_thrashing(res: dict[str, Any], profile: str, opt: str, _sc: di
     }]
 
 
-def _val_tick0(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+def _val_tick0(
+    res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any], _oracle: ScenarioOracle
+) -> list[dict[str, Any]]:
     fw = res.get("fw_counters", {})
     ok = fw.get("fw_timer_irq_count", -1) == 0 and fw.get("fw_wfi_count", 0) >= 1
     return [{
@@ -422,7 +858,9 @@ def _val_tick0(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any])
     }]
 
 
-def _val_mid_inv_order(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+def _val_mid_inv_order(
+    res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any], _oracle: ScenarioOracle
+) -> list[dict[str, Any]]:
     sdio_seq = [
         f.l3_bytes[-1]
         for tx in res.get("tx_completions", [])
@@ -448,27 +886,39 @@ def _val_mid_inv_order(res: dict[str, Any], profile: str, opt: str, _sc: dict[st
     }]
 
 
-def _val_neg_dma2_err(res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any]) -> list[dict[str, Any]]:
+def _val_neg_dma2_err(
+    res: dict[str, Any], profile: str, opt: str, _sc: dict[str, Any], oracle: ScenarioOracle
+) -> list[dict[str, Any]]:
     fw = res.get("fw_counters", {})
     err_cnt = int(fw.get("fw_dma_err_count", 0))
     acts = {c["frame_id"]: c["action_code"] for c in res.get("frame_completions", [])}
-    rec_ok = acts.get(204) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT) and acts.get(205) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT)
-    # Verify all published non-aborted wire frames decode cleanly
-    dec_ok = True
+    rec_act_ok = acts.get(204) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT) and acts.get(205) in (ACT_DL_CACHE_HIT, ACT_DL_DMA_HIT)
+    # Verify recovery batch frames 204 & 205 actually egressed with exact expected DNAT L3 bytes
+    rec_bytes_ok = False
+    rec_reason = ""
     try:
-        _decode_all_dl_l3(res)
-    except Exception:
-        dec_ok = False
-    ok = bool(res.get("lifecycle_ok")) and err_cnt >= 1 and rec_ok and dec_ok
+        decoded_by_fid = {fid: (port, l3) for port, fid, l3, _t in decode_all_dl_outputs(res)}
+        b2_ok = True
+        for fid in (204, 205):
+            exp = oracle.dl_expected[fid]
+            got = decoded_by_fid.get(fid)
+            if got is None or got[0] != exp.port or got[1] != exp.l3_bytes:
+                b2_ok = False
+                rec_reason = f"Recovery frame {fid} missing or byte-corrupted"
+                break
+        rec_bytes_ok = b2_ok
+    except Exception as exc:
+        rec_reason = f"Wire decode error: {exc}"
+    ok = bool(res.get("lifecycle_ok")) and err_cnt >= 1 and rec_act_ok and rec_bytes_ok
     return [{
         "gate": "neg_dma2_err_isolation_and_recovery",
         "case_id": "neg_dma2_err_isolation",
         "profile": profile,
         "opt": opt,
-        "threshold": "lifecycle_ok & fw_dma_err>=1 & Batch2 recovered & wire decodable",
-        "measured": f"lifecycle={res.get('lifecycle_ok')}, fw_dma_err={err_cnt}, b2=({acts.get(204)},{acts.get(205)}), dec={dec_ok}",
+        "threshold": "lifecycle_ok & fw_dma_err>=1 & Batch2(204,205) exact-byte recovered",
+        "measured": f"lifecycle={res.get('lifecycle_ok')}, fw_dma_err={err_cnt}, b2_act=({acts.get(204)},{acts.get(205)}), b2_bytes={rec_bytes_ok}",
         "passed": ok,
-        "reason": "" if ok else f"Fault isolation/recovery failed: err={err_cnt}, acts={acts}",
+        "reason": "" if ok else (rec_reason or f"Fault isolation/recovery failed: err={err_cnt}, acts={acts}"),
     }]
 
 
@@ -590,7 +1040,7 @@ def build_case_registry() -> list[CaseSpec]:
         CaseSpec(
             case_id="cache_same_set_conflict",
             group="cache_scale",
-            description="Cache same-set thrashing: 8 DL flows all hashing to set 0 (>4 ways, 0% steady hit)",
+            description="Cache same-set thrashing: 8 DL flows all hashing to set 0 (>4 ways)",
             builder=_build_cache_same_set_conflict,
             check_exact_byte_parity=True,
             warmup_frac=0.25,
@@ -776,6 +1226,10 @@ def run_single_vp(
     cmdq_max_inflight: int,
     trace_path: Path | None = None,
 ) -> tuple[list[str], int, float, str, str, dict[str, Any] | None]:
+    # Remove any stale JSON before running so a failed run can never read old output
+    if out_json.exists():
+        out_json.unlink()
+
     cmd = [
         str(vp_bin),
         "--elf", str(elf_path),
@@ -797,7 +1251,8 @@ def run_single_vp(
         cmd += ["--trace-out", str(trace_path)]
 
     t0 = time.perf_counter()
-    cp = subprocess.run(cmd, capture_output=True, text=True)
+    # Run with cwd=out_json.parent so default u380_trace.json stays inside OUT/runs/ and never pollutes repo root
+    cp = subprocess.run(cmd, cwd=out_json.parent, capture_output=True, text=True)
     wall_s = time.perf_counter() - t0
     res = json.loads(out_json.read_text(encoding="utf-8")) if out_json.exists() else None
     return cmd, cp.returncode, wall_s, cp.stdout, cp.stderr, res
@@ -810,6 +1265,7 @@ def evaluate_run_gates(
     rc: int,
     res: dict[str, Any] | None,
     sc: dict[str, Any],
+    oracle: ScenarioOracle | None = None,
 ) -> list[dict[str, Any]]:
     gates: list[dict[str, Any]] = []
 
@@ -829,6 +1285,9 @@ def evaluate_run_gates(
     if res is None:
         _add("json_present", "True", False, False, "VP did not emit output JSON")
         return gates
+
+    if oracle is None:
+        oracle = build_scenario_oracle(sc)
 
     fw = res.get("fw_counters", {})
     dw_hw = res.get("dw_hw") or {}
@@ -876,6 +1335,13 @@ def evaluate_run_gates(
         if exp_cmdq:
             _add("cmdq_inflight_zero", "== 0", fw.get("fw_cmdq_inflight"), fw.get("fw_cmdq_inflight") == 0)
 
+    # Independent input-derived UL + DL (Pure L3 / USB / SDIO) + PUNT byte & per-flow order oracle
+    gates.extend(
+        verify_run_against_oracle(
+            spec, res, oracle, profile, opt, sdio_chip_profile=int(sc.get("sdio_chip_profile", 1))
+        )
+    )
+
     th = spec.thresholds.get(opt, {})
     th_prof = spec.thresholds.get(f"{profile}:{opt}", {})
     merged_th = {**th, **th_prof}
@@ -889,7 +1355,7 @@ def evaluate_run_gates(
         _add("dl_usb_e2e_p99_us", f"< {max_v:.2f}", round(got_v, 3), got_v < max_v)
 
     if spec.custom_validator is not None:
-        gates.extend(spec.custom_validator(res, profile, opt, sc))
+        gates.extend(spec.custom_validator(res, profile, opt, sc, oracle))
 
     return gates
 
@@ -904,25 +1370,22 @@ def extract_row(
     rc: int,
     wall_s: float,
     res: dict[str, Any] | None,
-    offered: dict[str, Any],
+    oracle: ScenarioOracle,
     gates: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    offered = oracle.offered
     fw = (res or {}).get("fw_counters") or {}
     cmdq_hw = (res or {}).get("cmdq_hw") or {}
     dw_hw = (res or {}).get("dw_hw") or {}
     ph = (res or {}).get("phase_cycles_per_frame") or {}
     failed_gates = [g for g in gates if not g["passed"]]
     steady = compute_steady_cache_stats(res, spec.warmup_frac)
+    q_p99 = compute_quartile_dl_p99(res, oracle)
 
     egress_span_us = float((res or {}).get("egress_span_us", 0.0))
     offered_span_us = float(offered["offered_span_us"])
-    tail_stretch = round(egress_span_us / offered_span_us, 3) if offered_span_us > 1.0 and egress_span_us > 0.0 else 1.0
-    cpu_busy_us = float((res or {}).get("cpu_busy_us", 0.0))
-    dma_hw_busy_us = float((res or {}).get("dma_hw_busy_us", 0.0))
-    overlap_ratio_pct = (
-        max(0.0, (cpu_busy_us + dma_hw_busy_us - egress_span_us) / max(1e-6, dma_hw_busy_us) * 100.0)
-        if dma_hw_busy_us > 0.0 and egress_span_us > 0.0
-        else 0.0
+    egress_to_offered_span_ratio = (
+        round(egress_span_us / offered_span_us, 3) if offered_span_us > 1.0 and egress_span_us > 0.0 else 1.0
     )
 
     return {
@@ -941,7 +1404,10 @@ def extract_row(
         "scenario_sha256": sc_sha,
         "elf_sha256": elf_sha,
         "cmd": " ".join(cmd),
+        "offered_ul_frames": offered["offered_ul_frames"],
+        "offered_dl_frames": offered["offered_dl_frames"],
         "offered_total_frames": offered["offered_total_frames"],
+        "offered_total_l3_bytes": offered["offered_total_l3_bytes"],
         "offered_total_mbps": round(offered["offered_total_mbps"], 3),
         "offered_span_us": round(offered_span_us, 1),
         "ul_fwd_frames": (res or {}).get("ul_fwd_frames", 0),
@@ -950,7 +1416,7 @@ def extract_row(
         "egress_ul_mbps": round(float((res or {}).get("egress_ul_mbps", 0.0)), 3),
         "egress_dl_mbps": round(float((res or {}).get("egress_dl_mbps", 0.0)), 3),
         "egress_span_us": round(egress_span_us, 3),
-        "tail_stretch_ratio": tail_stretch,
+        "egress_to_offered_span_ratio": egress_to_offered_span_ratio,
         "cfm_drain_span_us": round(float((res or {}).get("cfm_drain_span_us", 0.0)), 3),
         "cpu_util_pct": round(float((res or {}).get("cpu_util_pct", 0.0)), 2),
         "cpu_headroom_pct": round(float((res or {}).get("cpu_headroom_pct", 0.0)), 2),
@@ -958,11 +1424,14 @@ def extract_row(
         "hyperram_busy_pct": round(float((res or {}).get("hyperram_busy_pct", 0.0)), 2),
         "usb_busy_pct": round(float((res or {}).get("usb_busy_pct", 0.0)), 2),
         "sdio_busy_pct": round(float((res or {}).get("sdio_busy_pct", 0.0)), 2),
-        "cpu_dma_overlap_pct": round(min(100.0, overlap_ratio_pct), 2),
         "steady_sw_hit_pct": steady["steady_sw_hit_pct"],
         "steady_dma1_kicks": steady["steady_dma1_kicks"],
         "ul_e2e_p99_us": round(float((res or {}).get("ul_e2e_p99_us", 0.0)), 3),
         "dl_e2e_p99_us": round(float((res or {}).get("dl_e2e_p99_us", 0.0)), 3),
+        "dl_e2e_p99_q1_us": q_p99[0],
+        "dl_e2e_p99_q2_us": q_p99[1],
+        "dl_e2e_p99_q3_us": q_p99[2],
+        "dl_e2e_p99_q4_us": q_p99[3],
         "dl_usb_e2e_p99_us": round(float((res or {}).get("dl_usb_e2e_p99_us", 0.0)), 3),
         "dl_sdio_e2e_p99_us": round(float((res or {}).get("dl_sdio_e2e_p99_us", 0.0)), 3),
         "dl_sdio_e2e_p999_us": round(float((res or {}).get("dl_sdio_e2e_p999_us", 0.0)), 3),
@@ -1026,17 +1495,18 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         f"- **Host**: `{meta['host']['platform']}` ({meta['host']['machine']})",
         f"- **Compiler**: `{meta['compiler']['version']}`",
         f"- **VP Binary SHA256**: `{meta['vp_bin_sha256'][:16]}...`",
-        f"- **Trace Enabled**: `{meta['trace_enabled']}`"
-        + (" (NOTE: Perfetto trace enabled; adds host serialization overhead)" if meta["trace_enabled"] else ""),
+        f"- **Coverage**: {meta['num_groups']} groups, {meta['num_cases']} unique cases, {meta['num_runs']} profile x opt runs",
+        f"- **Per-Run Trace Saved**: `{meta['per_run_trace_saved']}`"
+        + (" (per-run Perfetto traces written to runs/)" if meta["per_run_trace_saved"] else " (VP default u380_trace.json confined to runs/)"),
         "",
         "## Gate G7 ELF Budget Audit (64 KiB ILM / 64 KiB DLM)",
         "",
-        "| Opt | ELF SHA256 (16B) | ILM Used (B) | ILM Free (B) | DLM Static (B) | Stack Headroom (B) | Gate G7 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+        "| Opt | ELF SHA256 (16B) | `.text` ILM (B) | ILM Span (B) | ILM Span Free (B) | DLM Static (B) | Stack Headroom (B) | Gate G7 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for opt, info in g7.items():
         lines.append(
-            f"| `-{opt}` | `{info['elf_sha256'][:16]}` | {info['ilm_bytes']} | "
+            f"| `-{opt}` | `{info['elf_sha256'][:16]}` | {info['ilm_bytes']} | {info['ilm_span']} | "
             f"{info['ilm_free_bytes']} | {info['dlm_static_bytes']} | "
             f"{info['stack_headroom_bytes']} | {'PASS' if info['gate_g7_ok'] else 'FAIL'} |"
         )
@@ -1045,7 +1515,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         "",
         "## 3-Way Same-Traffic Summary",
         "",
-        "| Case | Group | Opt | Profile | Egress Mbps | Offered Mbps | TailStretch | Headroom % | Cyc/Frm (NAT/DMA/Sched) | SW Hit% | DL P99 µs | USB P99 µs | SDIO P99 µs | Status |",
+        "| Case | Group | Opt | Profile | Egress Mbps | Offered Mbps | Egress/Offer Span | Headroom % | Cyc/Frm (NAT/DMA/Sched) | SW Hit% | DL P99 µs | USB P99 µs | SDIO P99 µs | Status |",
         "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |",
     ]
     for r in rows:
@@ -1053,7 +1523,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         status = "PASS" if r["passed"] else f"FAIL ({r['fail_reasons']})"
         lines.append(
             f"| `{r['case_id']}` | {r['group']} | `-{r['opt']}` | `{r['profile']}` | "
-            f"{r['egress_total_mbps']:.2f} | {r['offered_total_mbps']:.1f} | {r['tail_stretch_ratio']:.2f}x | "
+            f"{r['egress_total_mbps']:.2f} | {r['offered_total_mbps']:.1f} | {r['egress_to_offered_span_ratio']:.2f}x | "
             f"{r['cpu_headroom_pct']:.1f} | {cyc_str} | {r['steady_sw_hit_pct']:.1f} | "
             f"{r['dl_e2e_p99_us']:.1f} | {r['dl_usb_e2e_p99_us']:.1f} | {r['dl_sdio_e2e_p99_us']:.1f} | {status} |"
         )
@@ -1065,7 +1535,7 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         "",
     ]
     if not failed:
-        lines.append("All configured correctness, parity, and performance gates PASSED.")
+        lines.append("All configured independent-oracle, parity, and performance gates PASSED.")
     else:
         lines += [
             "| Case | Opt | Profile | Gate | Threshold | Measured | Reason |",
@@ -1079,6 +1549,100 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
 
     lines.append("")
     return "\n".join(lines)
+
+
+def run_evaluator_self_tests() -> None:
+    """Negative self-tests proving the evaluator rejects byte flips, drops, reordering, and bad recovery."""
+    # Build a synthetic normal case (Pure L3 + UL) and synthetic negative case
+    sc_norm = _build_q1_scenario()
+    oracle_norm = build_scenario_oracle(sc_norm)
+    spec_norm = CaseSpec(case_id="selftest_norm", group="selftest", description="selftest", builder=lambda: sc_norm)
+
+    # Synthesize a valid Pure-L3-like response using exact oracle bytes
+    def _make_good_dl_res(oracle: ScenarioOracle) -> dict[str, Any]:
+        txs = []
+        for fid in sorted(oracle.dl_expected):
+            exp = oracle.dl_expected[fid]
+            # Pad to 4B for Pure L3 test (override port to 0 for synthetic wire check)
+            pad = (-len(exp.l3_bytes)) & 3
+            txs.append({
+                "req_id": fid,
+                "egress_port": 0,
+                "valid_bytes": len(exp.l3_bytes) + pad,
+                "frame_ids": [fid],
+                "t_egress_done_us": exp.arrival_us + 10.0,
+                "wire_hex": (exp.l3_bytes + b"\x00" * pad).hex(),
+            })
+        return {
+            "abi_ok": True,
+            "sim_done": True,
+            "lifecycle_ok": True,
+            "ul_fwd_frames": 0,
+            "dl_fwd_frames": len(oracle.dl_expected),
+            "dtd_l3_hex": {},
+            "tx_completions": txs,
+            "punt_packets": [],
+            "fw_counters": {"fw_cmdq_enabled": 1, "fw_dw_enabled": 0, "fw_cmdq_inflight": 0},
+        }
+
+    # Adjust oracle ports to 0 for synthetic Pure L3 check
+    o_l3 = copy.deepcopy(oracle_norm)
+    for exp in o_l3.dl_expected.values():
+        exp.port = 0
+    o_l3.dl_flow_order = {(0, k[1]): v for k, v in o_l3.dl_flow_order.items()}
+    good_res = _make_good_dl_res(o_l3)
+    assert all(g["passed"] for g in verify_run_against_oracle(spec_norm, good_res, o_l3, "natacc_cmdq", "O2")), (
+        "Self-test baseline valid output failed oracle!"
+    )
+
+    # 1. Single-bit payload flip MUST FAIL
+    bad_flip = copy.deepcopy(good_res)
+    raw = bytearray.fromhex(bad_flip["tx_completions"][0]["wire_hex"])
+    raw[len(o_l3.dl_expected[100].l3_bytes) - 1] ^= 1
+    bad_flip["tx_completions"][0]["wire_hex"] = raw.hex()
+    g_flip = verify_run_against_oracle(spec_norm, bad_flip, o_l3, "natacc_cmdq", "O2")
+    assert any(not g["passed"] and g["gate"] == "oracle_dl_exact_bytes" for g in g_flip), (
+        "Self-test failed: 1-bit payload flip was not rejected!"
+    )
+
+    # 2. Dropped frame MUST FAIL
+    bad_drop = copy.deepcopy(good_res)
+    bad_drop["tx_completions"].pop()
+    bad_drop["dl_fwd_frames"] -= 1
+    g_drop = verify_run_against_oracle(spec_norm, bad_drop, o_l3, "natacc_cmdq", "O2")
+    assert any(not g["passed"] and g["gate"] == "oracle_dl_exact_bytes" for g in g_drop), (
+        "Self-test failed: dropped frame was not rejected!"
+    )
+
+    # 3. Same-flow reordering (swap frame 100 and 103, both on flow 0) MUST FAIL
+    bad_ooo = copy.deepcopy(good_res)
+    txs = bad_ooo["tx_completions"]
+    txs[0], txs[3] = txs[3], txs[0]
+    g_ooo = verify_run_against_oracle(spec_norm, bad_ooo, o_l3, "natacc_cmdq", "O2")
+    assert any(not g["passed"] and g["gate"] == "oracle_dl_per_flow_order" for g in g_ooo), (
+        "Self-test failed: same-flow reordering was not rejected!"
+    )
+
+    # 4. Negative fault case with corrupted recovery frame 204 MUST FAIL
+    sc_neg = _build_neg_dma2_err_isolation()
+    o_neg = build_scenario_oracle(sc_neg)
+    for exp in o_neg.dl_expected.values():
+        exp.port = 0
+    o_neg.dl_flow_order = {(0, k[1]): v for k, v in o_neg.dl_flow_order.items()}
+    neg_res = _make_good_dl_res(o_neg)
+    neg_res["fw_counters"]["fw_dma_err_count"] = 1
+    neg_res["frame_completions"] = [
+        {"frame_id": 204, "action_code": ACT_DL_CACHE_HIT},
+        {"frame_id": 205, "action_code": ACT_DL_CACHE_HIT},
+    ]
+    # Corrupt frame 204 (index 4)
+    raw204 = bytearray.fromhex(neg_res["tx_completions"][4]["wire_hex"])
+    raw204[len(o_neg.dl_expected[204].l3_bytes) - 1] ^= 1
+    neg_res["tx_completions"][4]["wire_hex"] = raw204.hex()
+    g_neg = _val_neg_dma2_err(neg_res, "natacc_cmdq", "O2", sc_neg, o_neg)
+    assert any(not g["passed"] for g in g_neg), (
+        "Self-test failed: corrupted negative recovery batch was not rejected!"
+    )
 
 
 def main() -> int:
@@ -1104,9 +1668,15 @@ def main() -> int:
     )
     parser.add_argument("--groups", default="", help="Comma-separated case groups to run (default: all)")
     parser.add_argument("--cases", default="", help="Comma-separated specific case IDs to run")
-    parser.add_argument("--trace", action="store_true", help="Enable Perfetto trace output (adds host overhead)")
+    parser.add_argument("--trace", action="store_true", help="Save per-run Perfetto trace JSON into runs/")
+    parser.add_argument("--self-test", action="store_true", help="Run negative oracle/gate self-tests and exit")
     parser.add_argument("--list", action="store_true", help="List available cases and exit")
     args = parser.parse_args()
+
+    if args.self_test:
+        run_evaluator_self_tests()
+        print("[Stage 3 Self-Test] PASS: payload flip, drop, same-flow OOO, and bad fault recovery all rejected.")
+        return 0
 
     registry = build_case_registry()
     if args.list:
@@ -1119,6 +1689,26 @@ def main() -> int:
     want_groups = {x.strip() for x in args.groups.split(",") if x.strip()}
     want_cases = {x.strip() for x in args.cases.split(",") if x.strip()}
 
+    valid_groups = {s.group for s in registry}
+    valid_cases = {s.case_id for s in registry}
+
+    bad_opts = [o for o in opts if o not in ALL_OPTS]
+    bad_profiles = [p for p in profiles if p not in ALL_PROFILES]
+    bad_groups = sorted(want_groups - valid_groups)
+    bad_cases = sorted(want_cases - valid_cases)
+    if not opts or bad_opts:
+        print(f"Invalid --opts: {bad_opts} (valid: {ALL_OPTS})", file=sys.stderr)
+        return 2
+    if not profiles or bad_profiles:
+        print(f"Invalid --profiles: {bad_profiles} (valid: {ALL_PROFILES})", file=sys.stderr)
+        return 2
+    if bad_groups:
+        print(f"Invalid --groups: {bad_groups} (valid: {sorted(valid_groups)})", file=sys.stderr)
+        return 2
+    if bad_cases:
+        print(f"Invalid --cases: {bad_cases}", file=sys.stderr)
+        return 2
+
     selected = [
         s for s in registry
         if (not want_groups or s.group in want_groups)
@@ -1127,6 +1717,21 @@ def main() -> int:
     if not selected:
         print("No matching cases selected.", file=sys.stderr)
         return 2
+
+    # Ensure at least one actual VP run will execute (never allow Gate G7 alone to pass an empty intersection)
+    planned_runs = sum(
+        len([p for p in profiles if p in s.profiles]) * len(opts)
+        for s in selected
+    )
+    if planned_runs == 0:
+        print(
+            f"Zero VP runs match --profiles={profiles} and selected cases={[s.case_id for s in selected]}.",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Always run fast evaluator self-tests before executing VP runs
+    run_evaluator_self_tests()
 
     out_dir = args.out_dir.resolve()
     sc_dir = out_dir / "scenarios"
@@ -1159,15 +1764,20 @@ def main() -> int:
         elf_hashes[opt] = sha256_file(elf_path)
         g7 = audit_elf_gate_g7(elf_path)
         g7["elf_sha256"] = elf_hashes[opt]
-        g7["ilm_free_bytes"] = 65536 - int(g7["ilm_bytes"])
+        # Report conservative span-based ILM free bytes (ilm_limit - ilm_span) alongside .text ilm_bytes
+        g7["ilm_text_free_bytes"] = int(g7["ilm_limit"]) - int(g7["ilm_bytes"])
+        g7["ilm_free_bytes"] = int(g7["ilm_limit"]) - int(g7["ilm_span"])
         g7_audit[opt] = g7
         all_gates.append({
             "gate": "gate_g7_elf_budget",
             "case_id": "_global",
             "profile": "_all",
             "opt": opt,
-            "threshold": "ILM<=65536B, DLM<=65536B, bounds_ok",
-            "measured": f"ILM={g7['ilm_bytes']}B (free={g7['ilm_free_bytes']}B), stack_hdrm={g7['stack_headroom_bytes']}B",
+            "threshold": "ILM_span<=65536B, DLM<=65536B, bounds_ok",
+            "measured": (
+                f"ILM_text={g7['ilm_bytes']}B, ILM_span={g7['ilm_span']}B "
+                f"(span_free={g7['ilm_free_bytes']}B), stack_hdrm={g7['stack_headroom_bytes']}B"
+            ),
             "passed": bool(g7["gate_g7_ok"]),
             "reason": "" if g7["gate_g7_ok"] else f"Gate G7 failed for -{opt}: {g7}",
         })
@@ -1175,14 +1785,16 @@ def main() -> int:
     rows: list[dict[str, Any]] = []
 
     for spec in selected:
+        run_profiles = [p for p in profiles if p in spec.profiles]
+        if not run_profiles:
+            continue
         sc = spec.builder()
         sc_bytes = (json.dumps(sc, indent=2, sort_keys=True) + "\n").encode("utf-8")
         sc_sha = sha256_bytes(sc_bytes)
         sc_path = sc_dir / f"{spec.case_id}.json"
         sc_path.write_bytes(sc_bytes)
-        offered = compute_offered_stats(sc)
+        oracle = build_scenario_oracle(sc)
 
-        run_profiles = [p for p in profiles if p in spec.profiles]
         for opt in opts:
             per_opt_res: dict[str, dict[str, Any] | None] = {}
             for profile in run_profiles:
@@ -1202,17 +1814,18 @@ def main() -> int:
                     trace_path=trace_path,
                 )
                 per_opt_res[profile] = res
-                gates = evaluate_run_gates(spec, profile, opt, rc, res, sc)
+                gates = evaluate_run_gates(spec, profile, opt, rc, res, sc, oracle=oracle)
                 all_gates.extend(gates)
                 row = extract_row(
-                    spec, profile, opt, sc_sha, elf_hashes[opt], cmd, rc, wall_s, res, offered, gates
+                    spec, profile, opt, sc_sha, elf_hashes[opt], cmd, rc, wall_s, res, oracle, gates
                 )
                 rows.append(row)
                 tag = "PASS" if row["passed"] else "FAIL"
                 print(
                     f"[{tag}] {spec.case_id:30s} -{opt} {profile:15s} "
-                    f"egress={row['egress_total_mbps']:6.2f} Mbps hr={row['cpu_headroom_pct']:5.1f}% "
-                    f"dl_p99={row['dl_e2e_p99_us']:6.1f}us cyc={row['cyc_total']:6.1f} ({wall_s:.2f}s)",
+                    f"egress={row['egress_total_mbps']:6.2f} Mbps offer={row['offered_total_mbps']:6.1f} "
+                    f"hr={row['cpu_headroom_pct']:5.1f}% dl_p99={row['dl_e2e_p99_us']:6.1f}us "
+                    f"cyc={row['cyc_total']:6.1f} ({wall_s:.2f}s)",
                     flush=True,
                 )
 
@@ -1237,21 +1850,24 @@ def main() -> int:
                         "reason": "" if ok_par else f"Forward count mismatch: {base_p}={base_sig} vs {p}={cur_sig}",
                     })
                 if spec.check_exact_byte_parity:
-                    base_l3 = Counter(_decode_all_dl_l3(base_r))
+                    sdio_cp = int(sc.get("sdio_chip_profile", 1))
+                    base_dl = Counter((port, l3) for port, _fid, l3, _t in decode_all_dl_outputs(base_r, sdio_chip_profile=sdio_cp))
+                    base_ul = {k: v for k, v in (base_r.get("dtd_l3_hex") or {}).items()}
                     for p in run_profiles[1:]:
                         cur_r = per_opt_res[p]
                         assert cur_r is not None
-                        cur_l3 = Counter(_decode_all_dl_l3(cur_r))
-                        ok_b = cur_l3 == base_l3
+                        cur_dl = Counter((port, l3) for port, _fid, l3, _t in decode_all_dl_outputs(cur_r, sdio_chip_profile=sdio_cp))
+                        cur_ul = {k: v for k, v in (cur_r.get("dtd_l3_hex") or {}).items()}
+                        ok_b = cur_dl == base_dl and cur_ul == base_ul
                         all_gates.append({
-                            "gate": "3way_exact_dl_byte_parity",
+                            "gate": "3way_exact_ul_dl_byte_parity",
                             "case_id": spec.case_id,
                             "profile": f"{base_p} vs {p}",
                             "opt": opt,
-                            "threshold": "exact decoded DL L3 Counter match",
-                            "measured": f"frames={sum(cur_l3.values())}",
+                            "threshold": "exact decoded UL+DL L3 parity across profiles",
+                            "measured": f"ul={len(cur_ul)}, dl={sum(cur_dl.values())}",
                             "passed": ok_b,
-                            "reason": "" if ok_b else f"Decoded DL L3 mismatch between {base_p} and {p}",
+                            "reason": "" if ok_b else f"Decoded UL/DL L3 mismatch between {base_p} and {p}",
                         })
 
     summary = {
@@ -1265,7 +1881,10 @@ def main() -> int:
             "compiler": get_compiler_info(),
             "vp_bin": str(vp_bin),
             "vp_bin_sha256": sha256_file(vp_bin),
-            "trace_enabled": bool(args.trace),
+            "per_run_trace_saved": bool(args.trace),
+            "num_groups": len({r["group"] for r in rows}),
+            "num_cases": len({r["case_id"] for r in rows}),
+            "num_runs": len(rows),
             "opts": opts,
             "profiles": profiles,
             "cases": [s.case_id for s in selected],
