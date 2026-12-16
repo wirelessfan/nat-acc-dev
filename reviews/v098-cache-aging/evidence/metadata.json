@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-16",
+  "timezone": "Asia/Shanghai",
+  "baseline": "5b0bacf",
+  "source_reviewed": "31f68692b41b5f8f969c7c3e5d85b7d439fce658",
+  "implementation_revision": "53da2461d47767cc9159f5afdd17f37fc361d9b9",
+  "full_24_revision": "53da246",
+  "expanded_suite_23_24_revision": "31f6869",
+  "full_24_exit": 0,
+  "expanded_23_exit": 0,
+  "expanded_24_exit": 0,
+  "product_guards_exit": 0,
+  "config_probe_exit": 0,
+  "native_probe_exit": 0,
+  "stable_ab_exit": 0,
+  "shift_background_ab_exit": 0,
+  "shift_plain_ab_exit": 0,
+  "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "compiler": "riscv32-elf-gcc.gnu.exe (2026-03-22_nds32le-elf-mculib-v5e-51225d7bd) 14.2.0",
+  "canonical_git_blob_sha1": {
+    "u380_vp/firmware/n22_sdio_fw.c": "10a3414c683b2ee1b8d080fa487ac36b609d87cf",
+    "u380_vp/include/nat_dataplane_spec_v06_3.h": "347004d132e3b03ed64406bddcbc2360e3711487",
+    "u380_vp/scripts/n22_sdio_cmdq_verify.py": "47201d5b2ccaaade834f3984e8a3432986f900c7",
+    "u380_vp/scripts/n22_sdio_dw_verify.py": "1b4a961dfddeceda30204da28c1169d3d0ae44fb",
+    "u380_vp/test/test_ssot.c": "0128b540643f1ef88a20d7e19e2cf57fe7200073",
+    "u380_vp/test/run_all.py": "5fabec345fc35d84541c123141fcb4ec49e57eef"
+  },
+  "artifact_sha256": {
+    "base_sdio_O2.elf": "13116d4796bc3e817da42f2a4aecea4323e73d4a92b6dc946b5c9ae9950b4235",
+    "base_sdio_Os.elf": "b2f5b4be0ec02c161f706bba6e65e6e6eb5071ec35bc47efa5cdb8bc744a2b23",
+    "new_sdio_O2.elf": "3559efb2c6e431ec2cbe2bfb4dada753b6ac47da577a39d8678f5055fa191695",
+    "new_sdio_Os.elf": "7a06ea347c4918465522c8d7fce4bf0d4389fa43681d2c386e6f77c58b97df18",
+    "vp.exe": "1cb1a6cc60d3426c601337870a89cf5e6df86264cba5b2a8d53fb99e6b041ff4"
+  },
+  "evidence_sha256": {
+    "standard-24.log": "eba0f0950792c3a9075006c12185c4ab29ad89b0c851bee2ffd89addcbc30f73",
+    "suite23-expanded.log": "b6e13b5a2754a1d36da25d07d3b4641a932afcb500fa22229630fb161a879513",
+    "suite24-expanded.log": "b71626037705bd207c0eea9238c0fc6ae561222c4e2b5f7307b3d04ce026f7de",
+    "g7.json": "fa12185976fe17742f091c6d3af50c968acb21263cf132713d0ed97e2af203af",
+    "stable-ab.json": "a6af31fe1e98e6f52c3e94e3cf331dae19e4c4ba31b63e2ffe9dd898ee555ff2",
+    "shift-background-ab.json": "0de9f792082a19218c942fb24dae45346a95101559a57a13eb65b9b1adfaae5e",
+    "shift-plain-ab.json": "0bb0a60ffe68d1ab8bc5bb273a3662c526b785754c37e0ecc0eadf37d031a91b",
+    "native-probe.json": "b713031797d97dc8a49434faaf3d3dc666fcb7b8aa57e0b6de7f913df2edf207",
+    "config-probe.json": "7ffe05ce623efad4a39ac604629e61f1575903da466597b59193fc3b3f7776ec",
+    "product-guards.json": "876df087a264f695d4437fefc2b7d4abe4cfb350bfc0972714cf52af1d5e9bda"
+  }
+}

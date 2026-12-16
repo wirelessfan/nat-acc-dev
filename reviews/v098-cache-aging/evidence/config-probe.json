@@ -1,0 +1,386 @@
+[
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 1,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 2,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 4,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "gcc",
+    "ways": 8,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 1,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 2,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 4,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": null,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": 1,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": 8,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": 255,
+    "expected_compile": true,
+    "compile_exit": 0,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": 0,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  },
+  {
+    "compiler": "g++",
+    "ways": 8,
+    "epoch": 256,
+    "expected_compile": false,
+    "compile_exit": 1,
+    "ok": true
+  }
+]

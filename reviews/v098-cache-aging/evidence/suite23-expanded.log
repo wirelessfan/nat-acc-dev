@@ -1,0 +1,40 @@
+-- SystemC include: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/include
+-- SystemC library: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/systemc-3.0.2/systemc-static.a
+-- Configuring done (0.1s)
+-- Generating done (0.6s)
+-- Build files have been written to: C:/Users/Administrator/AppData/Local/Temp/nat-c842320/u380_vp/build/vp-n22
+[ 95%] Built target softfloat
+[ 97%] Built target n22_iss
+[100%] Built target u380_vp
+[cache_stable_natacc_target_O2] PASS hot=90/90, total DMA1=63
+[cache_shift_natacc_target_O2] PASS hot=288/300, total DMA1=16
+[cache_stable_natacc_cmdq_O2] PASS hot=90/90, total DMA1=63
+[cache_shift_natacc_cmdq_O2] PASS hot=295/300, total DMA1=9
+[CMDQ Stage1 T1-O2] Q1 40us Boundary + tick=0 WFI PASS (order=[103, 104, 102], bypass=2, wfi=12, dma1_irq_wake=3, usb_b_wire=395.7<rsp_a=413.0, sdio_c_bus_start=392.0<rsp_a, sdio_c_wire=414.7 [margin=-1.7us])
+[Q1 80us Full-Wire-natacc_cmdq-O2] PASS (usb_b_wire=396.7<rsp_a=453.0, sdio_c_wire=437.7<rsp_a [margin=+15.3us], miss_a_comp=465.0>rsp_a)
+[CMDQ Stage1 T2-O2] Same-Entry Dedup & >16-Ctx Backpressure PASS (submitted=7, dedup=10, peak_ctx=16)
+[natacc_cmdq O2] 16-Ctx Dedup-Full Exact-Byte Pressure (SYNC/ASYNC/HW_SG) PASS (20/20 exact, peak_ctx=16, nested_stack_used=1908B, free=7980B)
+[natacc_cmdq O2] Mixed 4-SDIO+1-USB Isolation Latency PASS (usb_p99 SYNC/ASYNC/HW_SG = 68.26 / 67.26 / 68.26 us < 100 us)
+[Mid-Drain Inv Same-Flow Order-natacc_cmdq-O2] PASS (18/18 exact wire-order)
+[CMDQ Stage1 T3-O2] Mid-Flight Invalidation (flow_evict + client_update) PASS (stale_drops=1, acts_ev={300: 15, 301: 6, 302: 15}, acts_cl={310: 16, 311: 6})
+[CMDQ Stage1 T4-O2] Mixed USB/SDIO + Credit Exhaustion Staging PASS (order=[403, 401, 402], bypass=1, cred_stalls=1)
+[CMDQ Stage1 T5-O2] T2 A/B Parity PASS: target=173.31 Mbps (hr=36.4%) vs cmdq=173.31 Mbps (hr=31.9%, sub=32, bypass=1)
+[CMDQ Stage1 T5-O2] T4_297B_125us A/B Parity PASS: target=282.79 Mbps (hr=1.2%) vs cmdq=282.03 Mbps (hr=1.2%, sub=16, bypass=8)
+[CMDQ Stage1 T5-O2] T4_256f_miss A/B Parity PASS: target=236.79 Mbps (hr=0.3%) vs cmdq=150.59 Mbps (hr=0.2%, sub=185, bypass=0)
+[cache_stable_natacc_target_Os] PASS hot=90/90, total DMA1=63
+[cache_shift_natacc_target_Os] PASS hot=288/300, total DMA1=16
+[cache_stable_natacc_cmdq_Os] PASS hot=90/90, total DMA1=63
+[cache_shift_natacc_cmdq_Os] PASS hot=295/300, total DMA1=9
+[CMDQ Stage1 T1-Os] Q1 40us Boundary + tick=0 WFI PASS (order=[103, 104, 102], bypass=2, wfi=11, dma1_irq_wake=3, usb_b_wire=410.2<rsp_a=425.4, sdio_c_bus_start=408.5<rsp_a, sdio_c_wire=431.2 [margin=-5.8us])
+[Q1 80us Full-Wire-natacc_cmdq-Os] PASS (usb_b_wire=415.2<rsp_a=468.5, sdio_c_wire=457.2<rsp_a [margin=+11.3us], miss_a_comp=484.5>rsp_a)
+[CMDQ Stage1 T2-Os] Same-Entry Dedup & >16-Ctx Backpressure PASS (submitted=7, dedup=10, peak_ctx=16)
+[natacc_cmdq Os] 16-Ctx Dedup-Full Exact-Byte Pressure (SYNC/ASYNC/HW_SG) PASS (20/20 exact, peak_ctx=16, nested_stack_used=1952B, free=7936B)
+[natacc_cmdq Os] Mixed 4-SDIO+1-USB Isolation Latency PASS (usb_p99 SYNC/ASYNC/HW_SG = 80.76 / 80.76 / 80.76 us < 100 us)
+[Mid-Drain Inv Same-Flow Order-natacc_cmdq-Os] PASS (18/18 exact wire-order)
+[CMDQ Stage1 T3-Os] Mid-Flight Invalidation (flow_evict + client_update) PASS (stale_drops=1, acts_ev={300: 15, 301: 6, 302: 15}, acts_cl={310: 16, 311: 6})
+[CMDQ Stage1 T4-Os] Mixed USB/SDIO + Credit Exhaustion Staging PASS (order=[403, 401, 402], bypass=1, cred_stalls=1)
+[CMDQ Stage1 T5-Os] T2 A/B Parity PASS: target=173.09 Mbps (hr=25.1%) vs cmdq=173.09 Mbps (hr=20.3%, sub=32, bypass=1)
+[CMDQ Stage1 T5-Os] T4_297B_125us A/B Parity PASS: target=254.78 Mbps (hr=1.1%) vs cmdq=245.33 Mbps (hr=1.0%, sub=16, bypass=8)
+[CMDQ Stage1 T5-Os] T4_256f_miss A/B Parity PASS: target=200.36 Mbps (hr=0.3%) vs cmdq=124.63 Mbps (hr=0.2%, sub=185, bypass=0)
+
+[V0.9.8 Stage 1 Product CMD/RSP Verification] ALL PASS
