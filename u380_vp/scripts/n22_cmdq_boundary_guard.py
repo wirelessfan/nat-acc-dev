@@ -13,6 +13,8 @@ with mock MMIO + DLM verifying all required boundary invariants:
   7. Busy/idle transition RSP arrival (arm -> fence -> recheck race + idle event-bit 2U reap).
   8. Late / stale RSP after epoch bump or cookie mismatch (dropped safely, rsp_cons advances).
   9. Strict-align 2-mod-4 trimmed header copy (cmdq_copy_hdr_a2) across lengths 0..64 with canaries.
+ 10. MED_UL vs HIGH_DL preemption atomicity (sdi1_task_med_ul lock + drain_ul_step_if_ready):
+     zero duplicate (owner_id, generation) releases and zero leaked UL owners.
 """
 from __future__ import annotations
 
@@ -64,7 +66,17 @@ def build_harness(src: str) -> str:
         "cmdq_alloc_ctx",
         "cmdq_park_finish",
         "drain_ctrl_inv_ring",
+        "drain_ul_step_if_ready",
+        "sdi1_task_med_ul",
     ]
+    med_ul_src = extract_function(src, "sdi1_task_med_ul")
+    lock_pos = med_ul_src.find("n22_sched_lock(")
+    deq_pos = med_ul_src.find("if (!ul_st->active)")
+    if lock_pos < 0 or deq_pos < 0 or lock_pos > deq_pos:
+        raise RuntimeError(
+            "Invariant 10 violation: sdi1_task_med_ul must acquire n22_sched_lock() "
+            "before dequeuing ul_st (!ul_st->active) to prevent HIGH_DL preemption race"
+        )
     extracted = "\n\n".join(extract_function(src, n) for n in funcs)
 
     # Redirect fixed hardware/DLM addresses in extracted code to host mock buffers
@@ -168,6 +180,123 @@ static inline u380_cmdq_mmio_t *cmdq_mmio(void) {{
 }}
 static inline sdi1_dl_miss_ctx_t *dl_ctx_pool(void) {{ return g_mock_ctx_pool; }}
 static inline nat_hot_entry_t *dl_eslot_buf(uint32_t eidx) {{ return &g_mock_eslots[eidx]; }}
+
+/* --- Invariant 10: MED_UL vs HIGH_DL preemption & UL owner lifecycle mocks --- */
+typedef struct ul_parser_state_s {{
+    int      active;
+    uint32_t owner_id;
+    uint32_t generation;
+    uint32_t base_addr;
+    uint32_t valid_bytes;
+    uint32_t cursor;
+    uint32_t first_frame_id;
+    uint32_t now_tick;
+    uint32_t src_port;
+    uint32_t frames_parsed;
+    uint32_t msg_count;
+    uint32_t pad_bytes;
+    uint32_t err_offset;
+}} ul_parser_state_t;
+
+typedef struct {{
+    uint32_t dummy;
+}} tx_pool_state_t;
+
+typedef struct {{
+    n22_sdio_ctrl_t         *ctrl;
+    nat_sw_elephant_cache_t *sw_cache;
+    sdi1_static_cache_t     *sc;
+    tx_pool_state_t         *tx_pool;
+    ul_parser_state_t       *ul_st;
+    uint32_t                *dtd_slot_cursor;
+    uint32_t                *dtd_submitted;
+    uint32_t                 is_active;
+}} sdi1_sched_ctx_t;
+
+enum {{
+    N22_PRIO_HIGH = 0,
+    N22_PRIO_MED  = 1,
+    N22_PRIO_LOW  = 2,
+    SDIO_TID_HIGH_DL = 1,
+    SDIO_TID_MED_UL  = 2,
+}};
+
+typedef struct {{
+    uint32_t prio_ready_mask[3];
+    uint32_t fsm_yields;
+    int      lock_depth;
+}} mock_n22_sched_t;
+
+static mock_n22_sched_t g_n22_sched;
+static sdi1_sched_ctx_t *g_t10_ctx = NULL;
+static int g_t10_in_high_dl = 0;
+static int g_t10_preempt_enable = 0;
+static uint32_t g_t10_med_steps = 0U;
+static uint32_t g_t10_high_steps = 0U;
+static uint32_t g_t10_bad_lock_steps = 0U;
+static uint32_t g_t10_bad_inactive_steps = 0U;
+static uint32_t g_t10_bad_gen_rels = 0U;
+static uint32_t g_t10_rel_cnt[8];
+static uint32_t g_t10_total_frames = 0U;
+static uint32_t g_t10_post_med_cnt = 0U;
+
+static int drain_ul_step_if_ready(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *ul_st,
+                                  nat_sw_elephant_cache_t *cache,
+                                  uint32_t *dtd_slot_cursor, uint32_t *dtd_submitted);
+
+static inline void sdi1_mark_active(sdi1_sched_ctx_t *ctx) {{ ctx->is_active = 1U; }}
+static inline int sdio_wait_ready(n22_sdio_ctrl_t *ctrl, tx_pool_state_t *pool) {{
+    (void)ctrl; (void)pool; return 0;
+}}
+static inline void n22_sched_post(mock_n22_sched_t *s, uint32_t tid, uint32_t ev) {{
+    (void)s; (void)ev;
+    if (tid == SDIO_TID_MED_UL) g_t10_post_med_cnt++;
+}}
+static inline void n22_sched_lock(mock_n22_sched_t *s) {{
+    s->lock_depth++;
+}}
+static inline void n22_sched_unlock(mock_n22_sched_t *s) {{
+    s->lock_depth--;
+    if (s->lock_depth == 0 && g_t10_preempt_enable && !g_t10_in_high_dl && g_t10_ctx != NULL) {{
+        g_t10_in_high_dl = 1;
+        /* Simulate HIGH_DL preempting MED_UL right at unlock boundary and calling drain_ul_step_if_ready */
+        drain_ul_step_if_ready(g_t10_ctx->ctrl, g_t10_ctx->ul_st, g_t10_ctx->sw_cache,
+                               g_t10_ctx->dtd_slot_cursor, g_t10_ctx->dtd_submitted);
+        g_t10_in_high_dl = 0;
+    }}
+}}
+static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
+                              nat_sw_elephant_cache_t *cache, uint32_t *dtd_slot_cursor,
+                              uint32_t *dtd_submitted) {{
+    (void)ctrl; (void)cache;
+    if (!g_t10_in_high_dl) {{
+        g_t10_med_steps++;
+        if (g_n22_sched.lock_depth != 1) g_t10_bad_lock_steps++;
+    }} else {{
+        g_t10_high_steps++;
+    }}
+    if (!st->active) {{
+        g_t10_bad_inactive_steps++;
+        return;
+    }}
+    if (st->cursor < st->valid_bytes) {{
+        st->cursor += 64U;
+        st->frames_parsed++;
+        g_t10_total_frames++;
+        (*dtd_slot_cursor)++;
+        (*dtd_submitted)++;
+        /* Retire immediately so DTD depth doesn't stall test */
+        ctrl->dtd_retired_cnt = *dtd_submitted;
+    }}
+    if (st->cursor >= st->valid_bytes) {{
+        if (st->owner_id < 8U && st->generation == (100U + st->owner_id)) {{
+            g_t10_rel_cnt[st->owner_id]++;
+        }} else {{
+            g_t10_bad_gen_rels++;
+        }}
+        st->active = 0;
+    }}
+}}
 
 {extracted}
 
@@ -459,7 +588,69 @@ int main(void) {{
         }}
     }}
 
-    printf("CMDQ_BOUNDARY_GUARD_PASS (9/9 invariants verified against production firmware)\\n");
+    /* 10. MED_UL vs HIGH_DL preemption atomicity & UL owner lifecycle (zero dup/leak) */
+    {{
+        reset_all();
+        memset(&g_n22_sched, 0, sizeof(g_n22_sched));
+        memset(g_t10_rel_cnt, 0, sizeof(g_t10_rel_cnt));
+        g_t10_med_steps = 0U;
+        g_t10_high_steps = 0U;
+        g_t10_bad_lock_steps = 0U;
+        g_t10_bad_inactive_steps = 0U;
+        g_t10_bad_gen_rels = 0U;
+        g_t10_total_frames = 0U;
+        g_t10_post_med_cnt = 0U;
+        g_t10_in_high_dl = 0;
+        g_t10_preempt_enable = 1;
+
+        ul_parser_state_t ul_st;
+        memset(&ul_st, 0, sizeof(ul_st));
+        tx_pool_state_t tx_pool;
+        memset(&tx_pool, 0, sizeof(tx_pool));
+        uint32_t dtd_cursor = 0U, dtd_sub = 0U;
+        sdi1_sched_ctx_t sctx = {{
+            .ctrl = &g_mock_ctrl,
+            .sw_cache = &g_mock_cache,
+            .sc = &g_mock_sc,
+            .tx_pool = &tx_pool,
+            .ul_st = &ul_st,
+            .dtd_slot_cursor = &dtd_cursor,
+            .dtd_submitted = &dtd_sub,
+            .is_active = 0U,
+        }};
+        g_t10_ctx = &sctx;
+        g_mock_ctrl.dtd_depth = 4U;
+        g_mock_ctrl.dtd_retired_cnt = 0U;
+        for (uint32_t i = 0U; i < 8U; ++i) {{
+            g_mock_ctrl.owners[i].base_addr = 0x40200000U + i * 0x1000U;
+            g_mock_ctrl.ul_agg_ring[i].owner_id = i;
+            g_mock_ctrl.ul_agg_ring[i].generation = 100U + i;
+            g_mock_ctrl.ul_agg_ring[i].valid_bytes = 128U; /* 2 frames per owner */
+            g_mock_ctrl.ul_agg_ring[i].first_frame_id = i * 2U;
+            g_mock_ctrl.ul_agg_ring[i].now_tick = 10U + i;
+            g_mock_ctrl.ul_agg_ring[i].src_port = 0U;
+        }}
+        g_mock_ctrl.ul_agg_cons = 0U;
+        g_mock_ctrl.ul_agg_prod = 8U;
+
+        for (uint32_t iter = 0U; iter < 16U && (ul_st.active || g_mock_ctrl.ul_agg_cons != g_mock_ctrl.ul_agg_prod); ++iter) {{
+            sdi1_task_med_ul(1U, &sctx);
+            CHECK(g_n22_sched.lock_depth == 0, "T10 lock_depth balanced after sdi1_task_med_ul");
+        }}
+        CHECK(g_mock_ctrl.ul_agg_cons == 8U && ul_st.active == 0, "T10 all 8 UL owners drained");
+        CHECK(g_t10_total_frames == 16U, "T10 all 16 UL frames parsed");
+        CHECK(g_t10_med_steps > 0U && g_t10_high_steps > 0U, "T10 both MED_UL and preempting HIGH_DL stepped");
+        CHECK(g_t10_bad_lock_steps == 0U, "T10 every MED_UL step held n22_sched_lock");
+        CHECK(g_t10_bad_inactive_steps == 0U, "T10 no inactive ul_st stepped");
+        CHECK(g_t10_bad_gen_rels == 0U, "T10 no corrupted owner/gen release");
+        for (uint32_t i = 0U; i < 8U; ++i) {{
+            CHECK(g_t10_rel_cnt[i] == 1U, "T10 exact-once (owner_id, generation) release");
+        }}
+        g_t10_preempt_enable = 0;
+        g_t10_ctx = NULL;
+    }}
+
+    printf("CMDQ_BOUNDARY_GUARD_PASS (10/10 invariants verified against production firmware)\\n");
     return 0;
 }}
 '''

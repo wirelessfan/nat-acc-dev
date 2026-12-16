@@ -2,13 +2,15 @@
 
 - **基线提交**：`origin/master@ff03a80`（含 DW P0 完成水位修复 `4eb6e76`）
 - **剖析提交**：`b13db57`（零扰动 CMDQ 高 miss 成本剖析器与基线拆解 `18_V098_P1_CMDQ_COST_BREAKDOWN.md`）
-- **优化提交**：`ec1d12b`（CMDQ 高 miss 上下文、对齐头部拷贝、位图分配/唤醒、零拷贝收割与调度热路径优化）
+- **优化与守卫提交**：`ec1d12b`、`f218e7e` 及本轮复验阻断修复提交（修复 Windows + Andes 复验确认的两项 P1 阻断并升级至 10 项永久守卫）
 - **开发分支**：`codex/v098-cmdq-miss-opt`
 - **环境说明**：本报告数据在 Linux + `riscv64-unknown-elf-gcc 12.2.0` (`-march=rv32emac -mabi=ilp32e`) 实测，文末附 Windows + Andes GCC 14.2.0 复验命令。
 
 ---
 
-## 1. 优化内容总览（不改 SSOT/ABI、池深与缓存策略）
+## 1. 优化内容与复验阻断修复总览（不改 SSOT/ABI、池深与缓存策略）
+
+### 1.1 P1 高 Miss 路径优化（`ec1d12b`）
 
 基于 `18_V098_P1_CMDQ_COST_BREAKDOWN.md` 的实测瓶颈，实施了 6 项经 A/B 验证成立的热路径优化：
 
@@ -19,74 +21,93 @@
 5. **消除 `.data` 段与减少空轮询**：将 CMDQ 静态全局全部零初始化并紧凑排布（`CMDQ_RING_DEPTH`/`CMDQ_RING_MASK` 改为编译期常量），`HIGH_REAP` 增加 ISR 事件位 `2U` 门控与 `dl_has_runnable_work` 短路，避免空闲/高命中稳态下多余 `RSP_PROD` MMIO 读（`t4_297b_125us` / `sustain` 中 CMDQ MMIO 从 `0.07` 降至 `0.05/frame`）。
 6. **负向 A/B 实证（延迟 `CMD_PROD + DOORBELL` 批量发布被证伪并回退）**：在 Pass 3 实测 `CMDQ_PUBLISH_BATCH_MAX = 4` 延迟门铃合并时，虽然 `t4_256f_miss` 的 `n+s` 略降，但延迟了第 2~4 个 miss 的 DMA1 启动，导致 `cache_scale_512f -O2` 实测吞吐回退（`cmdq 203.24 -> 200.21 Mbps`，`cmdq_dw 176.18 -> 172.56 Mbps`）、`t4_297b_125us -O2` 回退（`258.42 -> 254.31 Mbps`）且 `-O2` ILM 膨胀至 `60,620 B`。因此最终保留**立即 `u380_dma_publish_barrier() -> cmd_prod -> doorbell = 1U`** 语义。
 
+### 1.2 Windows + Andes 复验两项 P1 阻断根因与修复
+
+针对 `f218e7e` 在 Windows + Andes GCC 14.2.0 复验中暴露的两项阻断，完成根因定位、修复及永久守卫覆盖：
+
+1. **阻断 1 — `DW T4_297B_125us (ASYNC -O2)` 吞吐余量不足（Andes `248.31 < 250 Mbps`）**：
+   - **根因**：`process_dl_batch` 展开 miss 路径后 `cur_hdr_raw[33]` 留在热函数栈帧内，且 `dw_dma2_submit_async` / `dl_push_consumed` 在高吞吐 DW ASYNC 路径存在多余通道收割轮询与分支。
+   - **修复**：
+     - 将 `cur_hdr_raw[33]` 迁入冷路径 `noinline cmdq_park_drain_slow()`，将 `process_dl_batch` 静态栈压至 `880 B (-O2)` / `856 B (-Os)`，同时保留快路径直接写 `mc->...` 与高 miss 收益；
+     - `dw_dma2_reap_done_mask` 显式标记 `static __attribute__((noinline))`，在 `dw_dma2_submit_async` 中增加机会式多通道空闲收割（`done = active_mask & ~chen`，单通道快路径内联，多通道完成时调用 `noinline dw_dma2_reap_done_mask(done)`）；
+     - 拆分 `dl_push_consumed` 为轻量内联快路径（`g_dw_dma2_enabled != 0U && (t - h) < 16U`）+ `noinline dl_push_consumed_slow()`。
+   - **效果**：Suite 24 `DW T4_297B_125us (ASYNC -O2)` 从 `253.41 Mbps` 提升至 **`259.87 Mbps`**（**+6.46 Mbps**，相较 Andes `~5.1 Mbps` 差值具备充分过关余量）；`cmdq_cost_profile` 中 `t4_297b_125us -O2 natacc_cmdq_dw` 从基线 `255.96` / `f218e7e` `258.42` 升至 **`262.19 Mbps`**；DW 成本剖析中 `t4_297b_125us -O2` DMA 周期差额由 `+178.7` 降至 **`+145.4 cyc/f`**。
+
+2. **阻断 2 — `-Os` 压力场景（`res_inflight_1..16`）资源生命周期未闭合与同 `(owner_id, generation)` 重复释放**：
+   - **根因**：`sdi1_task_med_ul` 在未持 `n22_sched_lock` 时检查 `if (!ul_st->active)` 并推进 `ul_agg_cons++` 与 `step_ul_aggregate()`；若在出队/推进窗口被 `HIGH_DL` 抢占并调用 `drain_ul_step_if_ready()`，两者会交错推进同一 `ul_st` 状态机，导致同 `(owner_id, generation)` 重复释放与 UL 生命周期未闭合。
+   - **修复**：在 `sdi1_task_med_ul` 中将 `dtd_can_push` 检查、`if (!ul_st->active)` 出队与 `ul_agg_cons++`、`drain_ctrl_inv_ring()` 及 `step_ul_aggregate()` 原子包裹在 `n22_sched_lock(&g_n22_sched)` / `n22_sched_unlock(&g_n22_sched)` 内（所有早退 `break` 路径均成对释放锁），并在 `step_ul_aggregate()` 入口增加 `if (__builtin_expect(!st->active, 0)) return;` 防御守卫。
+   - **永久守卫**：在 `n22_cmdq_boundary_guard.py` 新增 **Invariant 10**，从生产固件提取真实 `drain_ul_step_if_ready` 与 `sdi1_task_med_ul`，静态断言加锁顺序并在 `n22_sched_unlock` 点动态注入 `HIGH_DL` 抢占（8 个 UL owner / 16 帧），验证每个 `(owner_id, generation)` 严格释放一次（0 重复、0 泄漏、锁深平衡）。
+
 ---
 
-## 2. 核心 A/B 性能对比（基线 `ff03a80` vs 优化后 `ec1d12b`）
+## 2. 核心 A/B 性能对比（基线 `ff03a80` vs 最终修复版）
 
 ### 2.1 代表性高 Miss 与关键参考场景
 
 | 场景 | 编译 | Profile | `cyc_nat+sched` (Base -> Opt) | 降幅 | `cyc_total` (Base -> Opt) | 降幅 | 实际出向 Mbps (Base -> Opt) | 增益 | CMDQ MMIO/f |
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| `t4_256f_miss` | `-O2` | `natacc_cmdq` | 1720.3 -> 1475.1 | **-14.26%** | 2669.7 -> 2376.6 | **-10.98%** | 175.14 -> 196.45 | **+21.31** | 1.96 -> 1.50 |
-| `t4_256f_miss` | `-O2` | `natacc_cmdq_dw` | 1683.4 -> 1438.5 | **-14.55%** | 2970.1 -> 2666.8 | **-10.21%** | 158.46 -> 176.43 | **+17.98** | 1.97 -> 1.50 |
-| `t4_256f_miss` | `-Os` | `natacc_cmdq` | 2019.4 -> 1677.1 | **-16.95%** | 3226.2 -> 2833.3 | **-12.18%** | 146.26 -> 166.48 | **+20.22** | 1.97 -> 1.52 |
-| `t4_256f_miss` | `-Os` | `natacc_cmdq_dw` | 1976.0 -> 1634.1 | **-17.30%** | 3538.2 -> 3144.7 | **-11.12%** | 133.51 -> 150.11 | **+16.59** | 1.96 -> 1.52 |
-| `cache_scale_512f` | `-O2` | `natacc_cmdq` | 1721.5 -> 1419.2 | **-17.56%** | 2629.4 -> 2272.6 | **-13.57%** | 179.40 -> 207.35 | **+27.94** | 3.72 -> 3.26 |
-| `cache_scale_512f` | `-O2` | `natacc_cmdq_dw` | 1723.2 -> 1421.0 | **-17.54%** | 3002.1 -> 2634.0 | **-12.26%** | 157.28 -> 179.10 | **+21.82** | 3.70 -> 3.23 |
-| `cache_scale_512f` | `-Os` | `natacc_cmdq` | 2019.4 -> 1637.3 | **-18.92%** | 3131.6 -> 2691.4 | **-14.06%** | 150.82 -> 175.31 | **+24.50** | 3.67 -> 3.38 |
-| `cache_scale_512f` | `-Os` | `natacc_cmdq_dw` | 2022.4 -> 1639.9 | **-18.91%** | 3548.3 -> 3107.9 | **-12.41%** | 133.20 -> 151.96 | **+18.76** | 3.69 -> 3.39 |
-| `t4_297b_125us` | `-O2` | `natacc_cmdq_dw` | 837.6 -> 829.9 | -0.92% | 1824.5 -> 1806.9 | -0.97% | 255.96 -> 258.42 | **+2.46** | 0.07 -> 0.05 |
-| `t4_297b_125us` | `-Os` | `natacc_cmdq_dw` | 983.6 -> 967.0 | -1.69% | 2109.8 -> 2091.2 | -0.88% | 221.88 -> 223.82 | **+1.94** | 0.07 -> 0.05 |
-| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq_dw` | 883.9 -> 876.7 | -0.82% | 1902.7 -> 1892.5 | -0.54% | 249.49 -> 250.84 | **+1.34** | 0.07 -> 0.05 |
-| `micro_ctrl_inv_same_flow_order` | `-O2` | `natacc_cmdq` | 3002.8 -> 2600.4 | **-13.40%** | 33117.8 -> 23759.5 | **-28.26%** | 2.88 -> 3.15 | +0.27 | 6930.7 -> 4761.6 |
+| `t4_256f_miss` | `-O2` | `natacc_cmdq` | 1720.3 -> 1474.4 | **-14.29%** | 2669.7 -> 2375.1 | **-11.03%** | 175.14 -> 196.65 | **+21.51** | 1.96 -> 1.50 |
+| `t4_256f_miss` | `-O2` | `natacc_cmdq_dw` | 1683.4 -> 1446.5 | **-14.07%** | 2970.1 -> 2675.4 | **-9.92%** | 158.46 -> 175.84 | **+17.38** | 1.97 -> 1.50 |
+| `t4_256f_miss` | `-Os` | `natacc_cmdq` | 2019.4 -> 1672.9 | **-17.16%** | 3226.2 -> 2831.2 | **-12.24%** | 146.26 -> 166.61 | **+20.35** | 1.97 -> 1.52 |
+| `t4_256f_miss` | `-Os` | `natacc_cmdq_dw` | 1976.0 -> 1647.9 | **-16.60%** | 3538.2 -> 3152.4 | **-10.90%** | 133.51 -> 149.77 | **+16.26** | 1.96 -> 1.52 |
+| `cache_scale_512f` | `-O2` | `natacc_cmdq` | 1721.5 -> 1427.5 | **-17.08%** | 2629.4 -> 2281.1 | **-13.25%** | 179.40 -> 206.58 | **+27.18** | 3.72 -> 3.26 |
+| `cache_scale_512f` | `-O2` | `natacc_cmdq_dw` | 1723.2 -> 1430.4 | **-16.99%** | 3002.1 -> 2658.6 | **-11.44%** | 157.28 -> 177.46 | **+20.18** | 3.70 -> 3.22 |
+| `cache_scale_512f` | `-Os` | `natacc_cmdq` | 2019.4 -> 1651.0 | **-18.24%** | 3131.6 -> 2706.5 | **-13.57%** | 150.82 -> 174.34 | **+23.52** | 3.67 -> 3.36 |
+| `cache_scale_512f` | `-Os` | `natacc_cmdq_dw` | 2022.4 -> 1653.1 | **-18.26%** | 3548.3 -> 3118.8 | **-12.10%** | 133.20 -> 151.44 | **+18.24** | 3.69 -> 3.39 |
+| `t4_297b_125us` | `-O2` | `natacc_cmdq_dw` | 837.6 -> 837.5 | -0.01% | 1824.5 -> 1780.4 | **-2.42%** | 255.96 -> 262.19 | **+6.23** | 0.07 -> 0.05 |
+| `t4_297b_125us` | `-Os` | `natacc_cmdq_dw` | 983.6 -> 979.5 | -0.42% | 2109.8 -> 2078.3 | **-1.49%** | 221.88 -> 225.19 | **+3.31** | 0.07 -> 0.05 |
+| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq_dw` | 883.9 -> 883.9 | 0.00% | 1902.7 -> 1897.7 | -0.26% | 249.49 -> 250.16 | **+0.67** | 0.07 -> 0.05 |
+| `micro_ctrl_inv_same_flow_order` | `-O2` | `natacc_cmdq` | 3002.8 -> 2597.9 | **-13.48%** | 33117.8 -> 23754.0 | **-28.27%** | 2.88 -> 3.15 | +0.27 | 6930.7 -> 4761.6 |
 
 - **指标达成度如实评估**：
-  - `cache_scale_512f` 全 4 路（`-O2`/`-Os` × `cmdq`/`cmdq_dw`）`cyc_nat+sched` 降幅 **-17.54% ~ -18.92%**（超额达成 `>= 15%` 目标），总周期降幅 **-12.26% ~ -14.06%**（远超 `>= 5%` 目标）。
-  - `t4_256f_miss` `-Os` 降幅 **-16.95% / -17.30%**（达标），`-O2` 降幅 **-14.26% / -14.55%**（距 15% 软目标仅差 0.45~0.74 个百分点），总周期降幅 **-10.21% ~ -12.18%**（超额达成 `>= 5%` 目标），实测出向吞吐提升 **+16.59 ~ +21.31 Mbps**。
-  - `t4_297b_125us` (`natacc_cmdq_dw -O2`) 从 `255.96 Mbps` 升至 `258.42 Mbps`（**+2.46 Mbps**，为 Andes 250 Mbps 紧门禁增加明显余量）；Suite 24 ASYNC 模式亦稳居 `253.41 Mbps`。
+  - `cache_scale_512f` 全 4 路（`-O2`/`-Os` × `cmdq`/`cmdq_dw`）`cyc_nat+sched` 降幅 **-16.99% ~ -18.26%**（超额达成 `>= 15%` 目标），总周期降幅 **-11.44% ~ -13.57%**（远超 `>= 5%` 目标）。
+  - `t4_256f_miss` `-Os` 降幅 **-16.60% / -17.16%**（达标），`-O2` 降幅 **-14.07% / -14.29%**（距 15% 软目标差 0.71~0.93 个百分点），总周期降幅 **-9.92% ~ -12.24%**（超额达成 `>= 5%` 目标），实测出向吞吐提升 **+16.26 ~ +21.51 Mbps**。
+  - `t4_297b_125us` (`natacc_cmdq_dw -O2`) 从基线 `255.96 Mbps` 升至 **`262.19 Mbps`**（**+6.23 Mbps**）；Suite 24 ASYNC 模式由 `253.41` 升至 **`259.87 Mbps`**（**+6.46 Mbps**），显著拓宽 Andes 250 Mbps 紧门禁余量。
 
 ### 2.2 DLM 与 MMIO 访问降幅（`t4_256f_miss -O2 natacc_cmdq`）
 
-- 热点函数：`memcpy`（原 `225.1 cyc/f`）与 `cmdq_park_dl_miss`（原 `136.0 cyc/f`）均退出 Top-6 热点；`drain_dl_miss_ready` 由 `446.2 -> 402.2 cyc/f`。
-- DLM 分区访问：`dlm_pkt_ctx` R/W 由 `[28.58, 25.37]` 降至 `[14.30, 15.22]`（**-45.3%**）；`dlm_rsp_ring` 读由 `3.69 -> 2.31`（**-37.4%**）；`NAT+SCHED` 总 DLM 访问由 `481.7 -> 395.8/frame`（**-17.8%**）。
+- 热点函数：`memcpy`（原 `225.1 cyc/f`）与 `cmdq_park_dl_miss`（原 `136.0 cyc/f`）均退出 Top-6 热点；`drain_dl_miss_ready.isra.0` 由 `446.2 -> 402.9 cyc/f`。
+- DLM 分区访问：`dlm_pkt_ctx` R/W 由 `[28.58, 25.37]` 降至 `[14.30, 15.22]`（**-45.3%**）；`dlm_rsp_ring` 读由 `3.69 -> 2.31`（**-37.4%**）；`NAT+SCHED` 总 DLM 访问由 `481.7 -> 396.8/frame`（**-17.6%**）。
 - MMIO 访问：`CMD_CONS` 读 `256 -> 7`（**-97.3%**），`RSP_PROD` 读 `270 -> 264`。
 
 ---
 
 ## 3. Gate G7 内存预算（Linux GCC 12.2.0）
 
-| 编译 | 指标 | 基线 (`ff03a80`) | 优化后 (`ec1d12b`) | 变化 | 状态 |
+| 编译 | 指标 | 基线 (`ff03a80`) | 优化后（最终版） | 变化 | 状态 |
 |---|---|---:|---:|---:|---|
-| `-O2` | `ilm_span` | 60,396 B (92.16%) | **60,368 B (92.11%)** | **-28 B** | PASS |
+| `-O2` | `ilm_span` | 60,396 B (92.16%) | **60,692 B (92.61%)** | +296 B | PASS |
 | `-O2` | `.data` | 20 B | **0 B** | **-20 B** | PASS |
 | `-O2` | `dlm_static_span` | 14,656 B | **14,656 B** | **0 B** | PASS |
 | `-O2` | `stack_headroom` | 9,920 B | **9,920 B** | **0 B** | PASS |
-| `-Os` | `ilm_span` | 38,276 B (58.40%) | 38,584 B (58.87%) | +308 B | PASS |
+| `-Os` | `ilm_span` | 38,276 B (58.40%) | 38,896 B (59.35%) | +620 B | PASS |
 | `-Os` | `dlm_static_span` | 14,656 B | **14,656 B** | **0 B** | PASS |
 | `-Os` | `stack_headroom` | 9,920 B | **9,920 B** | **0 B** | PASS |
 
+注：Linux `-O2` ILM 剩余 `4,844 B`（估算 Andes GCC 14.2.0 剩余约 `2,340 B`），DLM 与栈余量零回退。
+
 ---
 
-## 4. 长稳态四分位 P99 与斜率（Stage 3 `cmdq_p1_stage3_after`）
+## 4. 长稳态四分位 P99 与斜率（Stage 3 `cmdq_p1_stage3_fix`）
 
 | 场景 | 编译 | Profile | Egress Mbps | 全程 DL P99 (us) | Q1 / Q2 / Q3 / Q4 (us) | 斜率 (us/Q) |
 |---|---|---|---:|---:|---|---:|
 | `sustain_t2_500ms` | `-O2` | `natacc_cmdq` | 174.98 | 218.3 | 218.3 / 218.3 / 218.3 / 218.3 | +0.0 |
 | `sustain_t2_500ms` | `-O2` | `natacc_cmdq_dw` | 174.98 | 218.3 | 218.3 / 218.3 / 218.3 / 218.3 | +0.0 |
 | `sustain_t2_500ms` | `-Os` | `natacc_cmdq` | 174.97 | 218.3 | 218.3 / 218.3 / 218.3 / 218.3 | +0.0 |
-| `sustain_t2_500ms` | `-Os` | `natacc_cmdq_dw` | 174.97 | 225.7 | 226.2 / 225.7 / 225.7 / 225.7 | -0.2 |
-| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq` | 289.21 | 846.4 | 952.2 / 269.7 / 269.7 / 269.6 | -227.5 |
-| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq_dw` | 250.84 | 1467.7 | 1556.6 / 290.4 / 289.8 / 289.7 | -422.3 |
-| `sustain_t4_256f_100ms` | `-Os` | `natacc_cmdq` | 248.61 | 1592.2 | 1681.6 / 289.2 / 289.0 / 288.5 | -464.4 |
-| `sustain_t4_256f_100ms` | `-Os` | `natacc_cmdq_dw` | 209.56 | 8012.8 | 3681.7 / 5147.4 / 6605.5 / 8067.8 | +1462.0 |
+| `sustain_t2_500ms` | `-Os` | `natacc_cmdq_dw` | 174.97 | 225.2 | 225.2 / 225.2 / 225.2 / 225.2 | +0.0 |
+| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq` | 287.79 | 850.3 | 956.2 / 271.3 / 270.8 / 270.9 | -228.4 |
+| `sustain_t4_256f_100ms` | `-O2` | `natacc_cmdq_dw` | 250.16 | 1516.7 | 1605.6 / 289.5 / 290.2 / 290.0 | -438.5 |
+| `sustain_t4_256f_100ms` | `-Os` | `natacc_cmdq` | 247.04 | 1596.2 | 1684.6 / 288.9 / 289.0 / 289.4 | -465.1 |
+| `sustain_t4_256f_100ms` | `-Os` | `natacc_cmdq_dw` | 210.10 | 6968.8 | 3461.6 / 4649.7 / 5840.0 / 7018.5 | +1185.6 |
 
-注：`sustain_t4_256f_100ms -Os natacc_cmdq_dw` 在 `330 Mbps` 供给下处于 CPU 饱和态（吞吐由 `207.82` 升至 `209.56 Mbps`），属过载排队斜率；其余 7 路均零漂移或冷启后完全收敛。
+注：`sustain_t4_256f_100ms -Os natacc_cmdq_dw` 在 `330 Mbps` 供给下处于 CPU 饱和态（吞吐由基线 `207.82` 升至 `210.10 Mbps`，全程 P99 由 `8012.8 us` 降至 `6968.8 us`），属过载排队斜率；其余 7 路均零漂移或冷启后完全收敛。
 
 ---
 
 ## 5. 永久边界守卫与全量回归清单
 
-- **新增永久 CMDQ 边界守卫**：`u380_vp/scripts/n22_cmdq_boundary_guard.py`（已接入 Suite 24 `n22_sdio_dw_verify.py`），直接提取生产固件 `n22_sdio_fw.c` 中的真实 CMDQ 结构体与函数，通过 9/9 项核心边界测试：
+- **永久 CMDQ 边界守卫**：`u380_vp/scripts/n22_cmdq_boundary_guard.py`（已接入 Suite 24 `n22_sdio_dw_verify.py`），直接提取生产固件 `n22_sdio_fw.c` 中的真实 CMDQ 与 UL/DL 调度函数，通过 **10/10** 项核心边界测试：
   1. 批量 1 / 2 / 近满（30–32）/ 尾部短批与缓存 `cmd_cons`；
   2. 同项多等待者去重（`waiter_mask` 唤醒 + FIFO 到达序 + READY 后加入）；
   3. 单次 `cmdq_reap_rsps` 多 RSP 同周期收割；
@@ -95,15 +116,16 @@
   6. 错误 RSP 与短字节 RSP 穿插正常 RSP 的隔离；
   7. 忙闲切换 `arm -> fence -> recheck -> WFI` 竞态与空闲期事件位 `2U` 收割；
   8. `queue_epoch` 递增/错 cookie 迟到 RSP 丢弃与 `rsp_cons` 推进；
-  9. `cmdq_copy_hdr_a2` 在 `2 mod 4` 对齐及 `0..64 B` 全长度下的逐字节一致性与哨兵保护。
+  9. `cmdq_copy_hdr_a2` 在 `2 mod 4` 对齐及 `0..64 B` 全长度下的逐字节一致性与哨兵保护；
+  10. `MED_UL` vs `HIGH_DL` 抢占原子性（静态检查 `n22_sched_lock` 先于 `if (!ul_st->active)`，动态在解锁点注入 `HIGH_DL` 抢占，验证 8 个 owner / 16 帧全部严格单次释放、0 重复释放、0 泄漏、锁深平衡）。
 - **全量回归结果**：
-  - `python3 u380_vp/scripts/n22_cmdq_boundary_guard.py`：**9/9 PASS**
+  - `python3 u380_vp/scripts/n22_cmdq_boundary_guard.py`：**10/10 PASS**
   - `python3 u380_vp/scripts/n22_dw_completion_guard.py`：**8/8 PASS**
-  - `python3 u380_vp/scripts/v098_cmdq_cost_profile.py --out-dir u380_vp/build/cmdq_cost_profile_opt4`：**Gate G7 PASS，双编译 `cal_zero_pert=True`**
-  - `python3 u380_vp/scripts/v098_dw_cost_profile.py --out-dir u380_vp/build/dw_cost_profile_chk --cases t4_256f_miss`：**向后兼容 PASS，`full_json_identical=True`**
-  - `python3 u380_vp/test/run_all.py`：**24/24 PASS**（含 Suite 23/24 混合 USB P99 `53.26~71.26 us < 100 us`、`T4_297B` O2 `253.41 Mbps` / Os `222.58 Mbps`、`T4_256f_miss` O2 `163.89 Mbps` / Os `138.46 Mbps`）
+  - `python3 u380_vp/scripts/v098_cmdq_cost_profile.py --out-dir u380_vp/build/cmdq_cost_profile_fix`：**Gate G7 PASS，双编译 `cal_zero_pert=True`**
+  - `python3 u380_vp/scripts/v098_dw_cost_profile.py --out-dir u380_vp/build/dw_cost_profile_fix --cases t4_256f_miss,t4_297b_125us`：**向后兼容 PASS，`full_json_identical=True`，`zero_perturbation=True`**
+  - `python3 u380_vp/test/run_all.py`：**24/24 PASS**（Suite 24 `T4_297B_125us ASYNC` O2 **`259.87 Mbps`** / Os `224.00 Mbps`、`T4_256f_miss` O2 `163.09 Mbps` / Os `137.70 Mbps`、混合 USB P99 `59.76~71.26 us < 100 us`、Suite 19 `process_dl_batch` 静态栈 `880 B (-O2)` / `856 B (-Os)`）
   - `python3 u380_vp/scripts/v098_stage3_eval.py --self-test`：**PASS**
-  - `python3 u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/cmdq_p1_stage3_after`：**2,234/2,234 PASS**
+  - `python3 u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/cmdq_p1_stage3_fix`：**2,234/2,234 PASS**（含 `-Os res_inflight_1..16` 全通过）
 
 ---
 
@@ -112,15 +134,17 @@
 ```powershell
 git fetch origin
 git checkout codex/v098-cmdq-miss-opt
+git pull --ff-only origin codex/v098-cmdq-miss-opt
 python u380_vp/scripts/n22_cmdq_boundary_guard.py
 python u380_vp/scripts/n22_dw_completion_guard.py
 python u380_vp/test/run_all.py
 python u380_vp/scripts/v098_stage3_eval.py --self-test
-python u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/andes_cmdq_p1_stage3
-python u380_vp/scripts/v098_cmdq_cost_profile.py --out-dir u380_vp/build/andes_cmdq_p1_profile
+python u380_vp/scripts/v098_stage3_eval.py --out-dir u380_vp/build/andes_cmdq_p1_stage3_fix
+python u380_vp/scripts/v098_cmdq_cost_profile.py --out-dir u380_vp/build/andes_cmdq_p1_profile_fix
 ```
 
 验收重点关注：
-1. Andes GCC 14.2.0 下 `-O2` ILM 余量（基线 `2,636 B`）与 DLM 静态占用不回退；
-2. Suite 24 `DW T4_297B_125us` (`ASYNC -O2`) 在基线 `250.53 Mbps` 基础上保持提升；
-3. `t4_256f_miss` / `cache_scale_512f` 高 miss 收益与全部 24/24 + 2,234/2,234 门禁一致通过。
+1. Suite 24 `DW T4_297B_125us` (`ASYNC -O2`) 在 Andes GCC 14.2.0 下稳定超过 `250 Mbps` 门禁并高于基线 `250.53 Mbps`；
+2. Stage 3 全量 `2,234/2,234 PASS`，重点确认 `-Os res_inflight_1..16` 资源生命周期闭合且无重复释放；
+3. Andes GCC 14.2.0 下 `-O2` ILM 余量满足 Gate G7 且 DLM 静态占用与栈余量零回退；
+4. `t4_256f_miss` / `cache_scale_512f` 高 miss 收益与全部 24/24 + 10/10 CMDQ + 8/8 DW 守卫一致通过。

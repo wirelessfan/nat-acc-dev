@@ -811,7 +811,7 @@ static __attribute__((noinline)) void dw_dma2_recompute_done_seq(uint32_t done_m
     dw->done_seq = mn - 1U;
 }
 
-static inline void dw_dma2_reap_done_mask(uint32_t done_mask) {
+static __attribute__((noinline)) void dw_dma2_reap_done_mask(uint32_t done_mask) {
     dw_hot_t *dw = &g_dw;
     u380_dw_io_fence_ir();
     uint32_t err_chans = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & done_mask;
@@ -1199,14 +1199,23 @@ static __attribute__((noinline)) uint32_t dw_dma2_submit_async(
         ctl_l    = dw->ctl_l_w[w];
     }
     if (__builtin_expect((dw->active_mask & 1U) != 0U, 1)) {
-        while ((u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L) & 1U) != 0U) { }
-        u380_dw_io_fence_ir();
-        uint32_t err0 = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & 1U;
-        if (__builtin_expect(err0 != 0U, 0)) {
-            dw_dma2_handle_err_chans(err0);
+        uint32_t chen;
+        while (((chen = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_CHEN_L)) & 1U) != 0U) { }
+        uint32_t done = (uint32_t)dw->active_mask & ~chen;
+        if (__builtin_expect(done == 1U, 1)) {
+            u380_dw_io_fence_ir();
+            uint32_t err0 = u380_dw_mmio_r32(DMA2_SG_MMIO_BASE, U380_DW_REG_INTSTATUS) & 1U;
+            if (__builtin_expect(err0 != 0U, 0)) {
+                dw_dma2_handle_err_chans(err0);
+            }
+            dw->active_mask &= (uint8_t)~1U;
+            if ((dw->active_mask | dw->stg_cnt) == 0U) {
+                uint32_t s0 = dw->ch[0].seq;
+                if ((int32_t)(s0 - dw->done_seq) > 0) dw->done_seq = s0;
+            }
+        } else {
+            dw_dma2_reap_done_mask(done);
         }
-        dw->active_mask &= (uint8_t)~1U;
-        if ((dw->active_mask | dw->stg_cnt) == 0U) dw->done_seq = dw->ch[0].seq;
     }
     uintptr_t ch0 = DMA2_SG_MMIO_BASE + U380_DW_CHAN_BASE(0U);
     u380_dw_mmio_w32(ch0, U380_DW_CH_SAR_L, s);
@@ -1722,11 +1731,11 @@ static inline void dl_drain_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     }
 }
 
-static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
-                                    uint32_t *head, uint32_t *tail,
-                                    uint32_t seq, uint32_t cnt) {
-    if (cnt == 0U) return;
-    if (__builtin_expect(g_dw_dma2_enabled == 0U, 1)) {
+static __attribute__((noinline)) void dl_push_consumed_slow(
+    n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
+    uint32_t *head, uint32_t *tail,
+    uint32_t seq, uint32_t cnt) {
+    if (g_dw_dma2_enabled == 0U) {
         uint32_t done = dma2_completed_cnt();
         while (*head != *tail && q[*head & 31U].seq <= done) {
             dl_account_consumed(ctrl, q[*head & 31U].cnt);
@@ -1736,7 +1745,7 @@ static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
             dl_account_consumed(ctrl, cnt);
             return;
         }
-    } else if ((*tail - *head) >= 16U) {
+    } else {
         dl_drain_consumed(ctrl, q, head, tail);
     }
     if (*head != *tail) {
@@ -1753,6 +1762,28 @@ static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
     q[*tail & 31U].seq = seq;
     q[*tail & 31U].cnt = cnt;
     (*tail)++;
+}
+
+static inline void dl_push_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
+                                    uint32_t *head, uint32_t *tail,
+                                    uint32_t seq, uint32_t cnt) {
+    if (__builtin_expect(cnt == 0U, 0)) return;
+    uint32_t h = *head;
+    uint32_t t = *tail;
+    if (__builtin_expect(g_dw_dma2_enabled != 0U && (t - h) < 16U, 0)) {
+        if (h != t) {
+            uint32_t last = (t - 1U) & 31U;
+            if (q[last].seq >= seq) {
+                q[last].cnt += cnt;
+                return;
+            }
+        }
+        q[t & 31U].seq = seq;
+        q[t & 31U].cnt = cnt;
+        *tail = t + 1U;
+        return;
+    }
+    dl_push_consumed_slow(ctrl, q, head, tail, seq, cnt);
 }
 
 static inline void dl_drain_all_consumed(n22_sdio_ctrl_t *ctrl, dl_cons_ent_t *q,
@@ -3359,8 +3390,14 @@ static __attribute__((noinline)) int cmdq_park_drain_slow(
     uint32_t *dl_cons_tail,
     uint32_t *hw_sg_pending_cons,
     uint32_t batch_id,
-    uint16_t entry_idx
+    uint16_t entry_idx,
+    const uint8_t *l3,
+    uint32_t save_hdr,
+    int *out_cid
 ) {
+    uint16_t cur_hdr_raw[33];
+    uint8_t *cur_hdr = (uint8_t *)&cur_hdr_raw[1];
+    cmdq_copy_hdr_a2(cur_hdr, l3, save_hdr);
     if (dmode == SDI1_DMA2_MODE_HW_SG && *sg_cnt > 0U) {
         sg_bank_seq[sg_bank] = dma2_submit_sg_async((uint32_t)(uintptr_t)sg_banks[sg_bank], *sg_cnt, 0U);
         dl_push_consumed(ctrl, dl_cons_q, dl_cons_head, dl_cons_tail, sg_bank_seq[sg_bank], *hw_sg_pending_cons);
@@ -3380,6 +3417,11 @@ static __attribute__((noinline)) int cmdq_park_drain_slow(
             drain_dl_miss_ready(ctrl, cache, sc, pool, ul_st, dtd_slot_cursor, dtd_submitted);
         }
     }
+    int cid = cmdq_alloc_ctx();
+    if (cid >= 0) {
+        cmdq_copy_hdr_a2(dl_ctx_pool()[cid].hdr_copy, cur_hdr, save_hdr);
+    }
+    *out_cid = cid;
     return cmdq_find_active_eslot_for_idx(entry_idx);
 }
 
@@ -3721,19 +3763,18 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                 if (g_cmdq_enabled) {
                                     uint32_t save_hdr = ihl + ((ip_proto == 6U) ? 20U : 8U);
                                     if (save_hdr > hdr_fetch) save_hdr = hdr_fetch;
-                                    uint16_t cur_hdr_raw[33];
-                                    uint8_t *cur_hdr = (uint8_t *)&cur_hdr_raw[1];
                                     int did_drain = 0;
+                                    int cid = -1;
                                     if (__builtin_expect(g_dl_miss_active_cnt >= SDI1_DL_CTX_COUNT || g_dl_deferred_cons >= 64U, 0)) {
-                                        cmdq_copy_hdr_a2(cur_hdr, l3, save_hdr);
                                         did_drain = 1;
                                         active_e = cmdq_park_drain_slow(
                                             ctrl, cache, sc, pool, ul_st, dtd_slot_cursor, dtd_submitted,
                                             &usb_b, &sdio_b, &l3_b, dmode, sg_banks, sg_bank,
                                             &sg_cnt, sg_bank_seq, dl_cons_q, &dl_cons_head, &dl_cons_tail,
-                                            &hw_sg_pending_cons, batch_id, idx);
+                                            &hw_sg_pending_cons, batch_id, idx, l3, save_hdr, &cid);
+                                    } else {
+                                        cid = cmdq_alloc_ctx();
                                     }
-                                    int cid = cmdq_alloc_ctx();
                                     int park_rc = 0;
                                     if (cid >= 0) {
                                         sdi1_dl_miss_ctx_t *mc = &dl_ctx_pool()[cid];
@@ -3755,7 +3796,9 @@ static void process_dl_batch(n22_sdio_ctrl_t *ctrl, nat_sw_elephant_cache_t *cac
                                         mc->nat_proto  = nat_proto;
                                         mc->ttl        = ttl;
                                         mc->pgen       = pgen;
-                                        cmdq_copy_hdr_a2(mc->hdr_copy, did_drain ? cur_hdr : l3, save_hdr);
+                                        if (!did_drain) {
+                                            cmdq_copy_hdr_a2(mc->hdr_copy, l3, save_hdr);
+                                        }
                                         if (cmdq_park_finish(ctrl, mc, (uint32_t)cid, active_e)) {
                                             park_rc = did_drain ? 2 : 1;
                                         }
@@ -4675,6 +4718,7 @@ static void ul_process_l3_and_dtd(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
 static void step_ul_aggregate(n22_sdio_ctrl_t *ctrl, ul_parser_state_t *st,
                               nat_sw_elephant_cache_t *cache, uint32_t *dtd_slot_cursor,
                               uint32_t *dtd_submitted) {
+    if (__builtin_expect(!st->active, 0)) return;
     uint8_t *rx_scratch = (uint8_t *)(uintptr_t)SDI1_DLM_RX_SCRATCH_ADDR;
     uint32_t T = st->valid_bytes;
     uint32_t C = st->cursor;
@@ -5105,8 +5149,18 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
     /* Bounded UL mini-batch (up to 8 frames per RTC slice); per-frame lock/unlock
      * preserves 1-frame HIGH preemption latency while amortizing dispatch overhead. */
     for (uint32_t k = 0U; k < 8U; ++k) {
+        /* Protect dtd_can_push, ul_st dequeue, and shared DMA2/SW-cache window atomically
+         * against HIGH_DL preemption (hardware ISRs still preempt immediately). */
+        n22_sched_lock(&g_n22_sched);
+        if ((*ctx->dtd_submitted - ctrl->dtd_retired_cnt) >= ctrl->dtd_depth) {
+            n22_sched_unlock(&g_n22_sched);
+            break;
+        }
         if (!ul_st->active) {
-            if (ctrl->ul_agg_cons == ctrl->ul_agg_prod) break;
+            if (ctrl->ul_agg_cons == ctrl->ul_agg_prod) {
+                n22_sched_unlock(&g_n22_sched);
+                break;
+            }
             uint32_t uidx = ctrl->ul_agg_cons & SDI1_AGG_OWNER_MASK;
             ul_st->owner_id       = ctrl->ul_agg_ring[uidx].owner_id;
             ul_st->generation     = ctrl->ul_agg_ring[uidx].generation;
@@ -5123,9 +5177,6 @@ static void sdi1_task_med_ul(uint32_t events, void *arg) {
             ul_st->active         = 1;
             ctrl->ul_agg_cons     = ctrl->ul_agg_cons + 1U;
         }
-        /* Protect shared DMA2/SW-cache critical window against task-level preemption
-         * (hardware ISRs still preempt immediately; LOW_DIAG stays fully preemptible). */
-        n22_sched_lock(&g_n22_sched);
         if (__builtin_expect(ctrl->ctrl_inv_cons != ctrl->ctrl_inv_prod, 0)) {
             drain_ctrl_inv_ring(ctrl, ctx->sw_cache, ctx->sc);
         }
