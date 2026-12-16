@@ -59,7 +59,7 @@ int main(void) {
     assert(sizeof(cache) == 9984U);
 #endif
 
-    /* 4. Dual Admission + 1-bit Clock eviction */
+    /* 4. Dual Admission + Probationary Non-Destructive CLOCK eviction */
     assert(nat_sw_cache_should_promote(5, 10, 10, 64) == 0);
     assert(nat_sw_cache_should_promote(2, 0, 10, 1500) == 1);
     assert(nat_sw_cache_should_promote(1, 0, 10, 1500) == 0);
@@ -72,16 +72,50 @@ int main(void) {
         nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(50000U + id)};
         nat_sw_cache_insert(&cache, &inv, id, inv.set_inv_gen[0], &e);
     }
-    cache.ref_mask[0] = 0;
+    /* Cold-insert enters in probation (ref_mask == 0) */
+    assert(cache.ref_mask[0] == 0U);
     cache.clock_hand[0] = 0;
     assert(nat_sw_cache_lookup(&cache, &inv, 0)->lan_port == 50000U);
 
     uint16_t id4 = (uint16_t)(4U * stride);
     nat_hot_entry_t e4 = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(50000U + id4)};
     nat_sw_cache_insert(&cache, &inv, id4, inv.set_inv_gen[0], &e4);
-    assert(nat_sw_cache_lookup(&cache, &inv, 0) != NULL);         /* Way 0 survived (second chance) */
+    assert(nat_sw_cache_lookup(&cache, &inv, 0) != NULL);         /* Way 0 survived (protected) */
     assert(nat_sw_cache_lookup(&cache, &inv, stride) == NULL);    /* Way 1 evicted */
     assert(nat_sw_cache_lookup(&cache, &inv, id4)->lan_port == (uint16_t)(50000U + id4));
+
+    /* 4b. Probationary CLOCK: 3 protected elephants survive a flood of 16 one-hit mice on Set 0 */
+    nat_core0_invalidate_set(&inv, 0U);
+    for (uint16_t i = 0; i < 3U; i++) {
+        uint16_t id = (uint16_t)(i * stride);
+        nat_hot_entry_t e = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(40000U + i)};
+        nat_sw_cache_insert(&cache, &inv, id, inv.set_inv_gen[0], &e);
+        assert(nat_sw_cache_lookup(&cache, &inv, id) != NULL);    /* Promote elephant to ref=1 */
+    }
+    assert((cache.ref_mask[0] & 0x07U) == 0x07U);
+    for (uint16_t m = 0; m < 16U; m++) {
+        uint16_t mid = (uint16_t)((10U + m) * stride);
+        nat_hot_entry_t me = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = (uint16_t)(60000U + m)};
+        nat_sw_cache_insert(&cache, &inv, mid, inv.set_inv_gen[0], &me);
+        /* All 3 elephants stay resident with ref=1 intact (non-destructive scan) */
+        assert((cache.ref_mask[0] & 0x07U) == 0x07U);
+        for (uint16_t i = 0; i < 3U; i++) {
+            const nat_hot_entry_t *eh = nat_sw_cache_lookup(&cache, &inv, (uint16_t)(i * stride));
+            assert(eh != NULL && eh->lan_port == (uint16_t)(40000U + i));
+        }
+    }
+    /* Full-set fallback: when all 4 ways have ref=1, next miss demotes and evicts at clock_hand */
+    uint16_t last_mid = (uint16_t)(25U * stride);
+    assert(nat_sw_cache_lookup(&cache, &inv, last_mid) != NULL);
+    assert((cache.ref_mask[0] & 0x0FU) == 0x0FU);
+    uint8_t expected_victim_way = cache.clock_hand[0] & (NAT_SW_ELEPHANT_WAYS - 1U);
+    uint16_t victim_tag = cache.tag_idx[0][expected_victim_way];
+    uint16_t id_over = (uint16_t)(30U * stride);
+    nat_hot_entry_t e_over = {.flags = NAT_FLAG_VALID, .client_gen = 1U, .lan_port = 61000U};
+    nat_sw_cache_insert(&cache, &inv, id_over, inv.set_inv_gen[0], &e_over);
+    assert(cache.ref_mask[0] == 0U);
+    assert(nat_sw_cache_lookup(&cache, &inv, victim_tag) == NULL);
+    assert(nat_sw_cache_lookup(&cache, &inv, id_over)->lan_port == 61000U);
 
     /* 5. [MAJOR-1] In-place Core0 mutation (e.g., flags/pdn_id/client_gen update) MUST invalidate */
     nat_core0_invalidate_set(&inv, 0U);
@@ -100,7 +134,7 @@ int main(void) {
     nat_sw_cache_insert(&cache, &inv, 0U, inv.set_inv_gen[0] - 1U, &e4);
     assert(nat_sw_cache_lookup(&cache, &inv, 0U)->client_gen == 2U);
 
-    printf("V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + SoA(%ux%u=%zu B <= %u B DLM) OK!\n",
+    printf("V0.6.3 C11 SSOT PASS: 32,768/32,768 bijective + UL 2-Choice Overflow + In-Place Inv + Probationary CLOCK + SoA(%ux%u=%zu B <= %u B DLM) OK!\n",
            NAT_SW_ELEPHANT_SETS, NAT_SW_ELEPHANT_WAYS, sizeof(cache),
            (NAT_SW_ELEPHANT_SETS <= 32U) ? 7680U : 10240U);
     return 0;
