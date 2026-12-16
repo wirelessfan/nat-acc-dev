@@ -1,0 +1,32 @@
+{
+  "review_target": "d208df5",
+  "firmware_implementation": "843d07d",
+  "baseline": "51db2aa",
+  "full24_exit": 0,
+  "stage3_exit": 0,
+  "cost_exit": 0,
+  "extended_exit": 0,
+  "slow_dma_exit": 0,
+  "completion_probe_exit": 1,
+  "completion_base_exit": 0,
+  "submit_probe_exit": 1,
+  "calibration": {
+    "O2": {
+      "full_result_equal": true
+    },
+    "Os": {
+      "full_result_equal": true
+    }
+  },
+  "elf_sha256": {
+    "O2": "d520bb61a0a5c4612c78d7f03dae4f38c52f5654669adc0cff564fea502e4ffb",
+    "Os": "d340d29adce25d939c227e366174641a6faabcdab2c0584d9abb70df0f5cfa2b"
+  },
+  "tracked_status": "",
+  "vp_sha256": "c36ddcdf7c779194ba724653af0310acdb7dac59b5828cda142a884ef8992cb4",
+  "compiler": "Andes GCC 14.2.0",
+  "systemc": "3.0.2",
+  "strict_align": true,
+  "review_target_full": "d208df581bf1eb4afdabb29a9af94ca343bf250a",
+  "native_probe_scope": "Extracted production C functions with deterministic mock MMIO; not actual VP corruption"
+}

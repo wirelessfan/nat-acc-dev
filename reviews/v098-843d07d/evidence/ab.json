@@ -1,0 +1,146 @@
+[
+  {
+    "case": "sustain_t4_256f_100ms",
+    "opt": "O2",
+    "dma_diff_before": 493.3,
+    "dma_diff_after": 281.6,
+    "dma_diff_reduction_pct": 42.915061828501926,
+    "total_before": 2139.1,
+    "total_after": 1937.1,
+    "total_reduction_pct": 9.44322378570427,
+    "mbps_before": 221.953,
+    "mbps_after": 245.069,
+    "quartile_after": [
+      2640.637,
+      291.872,
+      291.872,
+      292.272
+    ]
+  },
+  {
+    "case": "sustain_t4_256f_100ms",
+    "opt": "Os",
+    "dma_diff_before": 582.1,
+    "dma_diff_after": 330.80000000000007,
+    "dma_diff_reduction_pct": 43.17127641298745,
+    "total_before": 2509.3,
+    "total_after": 2253.1,
+    "total_reduction_pct": 10.210018730323208,
+    "mbps_before": 189.232,
+    "mbps_after": 210.735,
+    "quartile_after": [
+      4537.172,
+      5521.872,
+      6505.072,
+      7484.837
+    ]
+  },
+  {
+    "case": "t4_256f_miss",
+    "opt": "O2",
+    "dma_diff_before": 451.5,
+    "dma_diff_after": 334.5,
+    "dma_diff_reduction_pct": 25.91362126245847,
+    "total_before": 3185.1,
+    "total_after": 3055.6,
+    "total_reduction_pct": 4.0658064111016925,
+    "mbps_before": 148.212,
+    "mbps_after": 154.451,
+    "quartile_after": [
+      1071.137,
+      1943.137,
+      2654.437,
+      2670.937
+    ]
+  },
+  {
+    "case": "t4_256f_miss",
+    "opt": "Os",
+    "dma_diff_before": 474.20000000000005,
+    "dma_diff_after": 302.70000000000005,
+    "dma_diff_reduction_pct": 36.16617460986925,
+    "total_before": 3756.7,
+    "total_after": 3572.8,
+    "total_reduction_pct": 4.895253813187097,
+    "mbps_before": 125.787,
+    "mbps_after": 132.23,
+    "quartile_after": [
+      1481.637,
+      2744.137,
+      3818.137,
+      4053.437
+    ]
+  },
+  {
+    "case": "cache_scale_512f",
+    "opt": "O2",
+    "dma_diff_before": 511.9,
+    "dma_diff_after": 380.9,
+    "dma_diff_reduction_pct": 25.590935729634694,
+    "total_before": 3234.9,
+    "total_after": 3100.8,
+    "total_reduction_pct": 4.145414077714919,
+    "mbps_before": 146.031,
+    "mbps_after": 152.306,
+    "quartile_after": [
+      2455.772,
+      4633.237,
+      5254.86,
+      6809.937
+    ]
+  },
+  {
+    "case": "cache_scale_512f",
+    "opt": "Os",
+    "dma_diff_before": 528.2,
+    "dma_diff_after": 373.60000000000014,
+    "dma_diff_reduction_pct": 29.269216205982563,
+    "total_before": 3786.1,
+    "total_after": 3626.3,
+    "total_reduction_pct": 4.2207020416787655,
+    "mbps_before": 124.881,
+    "mbps_after": 130.352,
+    "quartile_after": [
+      3304.272,
+      6296.737,
+      7548.772,
+      9840.437
+    ]
+  },
+  {
+    "case": "t4_297b_125us",
+    "opt": "O2",
+    "dma_diff_before": 165.60000000000002,
+    "dma_diff_after": 161.2,
+    "dma_diff_reduction_pct": 2.6570048309178946,
+    "total_before": 1830.9,
+    "total_after": 1825.6,
+    "total_reduction_pct": 0.28947512152494304,
+    "mbps_before": 255.085,
+    "mbps_after": 255.806,
+    "quartile_after": [
+      515.336,
+      329.873,
+      327.993,
+      328.493
+    ]
+  },
+  {
+    "case": "t4_297b_125us",
+    "opt": "Os",
+    "dma_diff_before": 109.89999999999998,
+    "dma_diff_after": 104.29999999999995,
+    "dma_diff_reduction_pct": 5.095541401273907,
+    "total_before": 2043.7,
+    "total_after": 2036.0,
+    "total_reduction_pct": 0.3767676273425672,
+    "mbps_before": 228.945,
+    "mbps_after": 229.832,
+    "quartile_after": [
+      574.5,
+      439.573,
+      338.473,
+      339.393
+    ]
+  }
+]

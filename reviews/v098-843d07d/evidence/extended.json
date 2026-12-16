@@ -1,0 +1,14 @@
+[
+  {
+    "case": "fault",
+    "exit": 0
+  },
+  {
+    "case": "lease",
+    "exit": 0
+  },
+  {
+    "case": "identity",
+    "exit": 0
+  }
+]

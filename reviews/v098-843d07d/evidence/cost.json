@@ -1,0 +1,3017 @@
+{
+  "compiler": {
+    "path": "D:\\Andestech\\AndeSight_STD_v542\\toolchains\\nds32le-elf-mculib-v5e\\bin\\riscv32-elf-gcc.exe",
+    "version": "riscv32-elf-gcc.gnu.exe (2026-03-22_nds32le-elf-mculib-v5e-51225d7bd) 14.2.0"
+  },
+  "elf_meta": {
+    "O2": {
+      "elf_sha256": "6e59836e4c378a33c3073b7a6d9b4bef94e185750c64d847f265d39305b534ad",
+      "gate_g7": {
+        "elf": "n22_sdio_fw_O2.elf",
+        "ilm_bytes": 63100,
+        "ilm_span": 63120,
+        "ilm_limit": 65536,
+        "ilm_util_pct": 96.31,
+        "dlm_static_bytes": 14644,
+        "dlm_static_span": 14656,
+        "dlm_data_limit": 24576,
+        "stack_headroom_bytes": 9920,
+        "min_stack_headroom": 4096,
+        "overlap_fixed_dlm": [],
+        "out_of_bounds_sections": [],
+        "out_of_bounds_segments": [],
+        "gate_g7_ok": true,
+        "sections": [
+          {
+            "name": ".text",
+            "addr": "0x00000000",
+            "size": 63100
+          },
+          {
+            "name": ".data",
+            "addr": "0x1000a000",
+            "size": 20
+          },
+          {
+            "name": ".bss",
+            "addr": "0x1000a020",
+            "size": 14624
+          }
+        ]
+      }
+    },
+    "Os": {
+      "elf_sha256": "979b4b6b75fa6c505e219fdfc1ac96a32142817a0859598ebfea2fe8b2adfa45",
+      "gate_g7": {
+        "elf": "n22_sdio_fw_Os.elf",
+        "ilm_bytes": 38252,
+        "ilm_span": 38272,
+        "ilm_limit": 65536,
+        "ilm_util_pct": 58.4,
+        "dlm_static_bytes": 14644,
+        "dlm_static_span": 14656,
+        "dlm_data_limit": 24576,
+        "stack_headroom_bytes": 9920,
+        "min_stack_headroom": 4096,
+        "overlap_fixed_dlm": [],
+        "out_of_bounds_sections": [],
+        "out_of_bounds_segments": [],
+        "gate_g7_ok": true,
+        "sections": [
+          {
+            "name": ".text",
+            "addr": "0x00000000",
+            "size": 38252
+          },
+          {
+            "name": ".data",
+            "addr": "0x1000a000",
+            "size": 20
+          },
+          {
+            "name": ".bss",
+            "addr": "0x1000a020",
+            "size": 14624
+          }
+        ]
+      }
+    }
+  },
+  "calibration": {
+    "O2": {
+      "cpu_busy_us_off": 8479.210000000001,
+      "cpu_busy_us_on": 8479.210000000001,
+      "delta_cpu_busy_us": 0.0,
+      "delta_dma_us": 0.0,
+      "delta_egress_mbps": 0.0,
+      "zero_perturbation": true
+    },
+    "Os": {
+      "cpu_busy_us_off": 9914.41,
+      "cpu_busy_us_on": 9914.41,
+      "delta_cpu_busy_us": 0.0,
+      "delta_dma_us": 0.0,
+      "delta_egress_mbps": 0.0,
+      "zero_perturbation": true
+    }
+  },
+  "results": {
+    "t4_256f_miss": {
+      "O2": {
+        "natacc_target": {
+          "frames": 555,
+          "egress_mbps": 236.81835392742923,
+          "cyc_total_per_frame": 1974.6208965765775,
+          "cyc_dma_per_frame": 532.0450450450451,
+          "poll_spin_cyc_per_frame": 90.24864864864574,
+          "poll_spin_mmio_cyc_per_frame": 45.124324324329486,
+          "poll_spin_loop_cyc_per_frame": 45.12432432431625,
+          "poll_spin_iters_per_frame": 22.562162162162164,
+          "poll_first_check_cnt_per_frame": 3.992792792792793,
+          "poll_first_check_cyc_per_frame": 7.985585585591239,
+          "pure_active_dma_cyc_per_frame": 441.79639639639936,
+          "mmio_reads_per_frame": 28.83963963963964,
+          "mmio_writes_per_frame": 11.691891891891892,
+          "mmio_read_cyc_per_frame": 57.67927927928386,
+          "mmio_write_cyc_per_frame": 23.383783783788513,
+          "mmio_total_cyc_per_frame": 81.06306306307238,
+          "fence_wo_per_frame": 0.0,
+          "fence_ir_per_frame": 0.0,
+          "fence_dma_wo_per_frame": 0.0,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.0,
+          "dlm_writes_dma_per_frame": 43.33153153153153,
+          "dlm_reads_dma_per_frame": 60.06306306306306,
+          "dlm_write_cyc_dma_per_frame": 43.33153153153153,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 1244,
+          "fw_dma2_sg_chains": 629,
+          "fw_dma2_sg_descs": 1826,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 14109,
+              "writes": 0,
+              "reads_pf": 25.42162162162162,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 50.84324324325001,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1268,
+              "writes": 0,
+              "reads_pf": 2.284684684684685,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.56936936936314,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 1244,
+              "reads_pf": 0.0,
+              "writes_pf": 2.2414414414414416,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.4828828828875915
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 1244,
+              "reads_pf": 0.0,
+              "writes_pf": 2.2414414414414416,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.482882882884561
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 898,
+              "reads_pf": 0.0,
+              "writes_pf": 1.618018018018018,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.2360360360396228
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 629,
+              "writes": 0,
+              "reads_pf": 1.1333333333333333,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 2.2666666666707154,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SG_CNT": {
+              "reads": 0,
+              "writes": 629,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1333333333333333,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2666666666658695
+            },
+            "LEG_SEQ_SUB": {
+              "reads": 0,
+              "writes": 629,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1333333333333333,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2666666666640656
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2162162162186703
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2162162162161323
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.216216216212
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 802.8870450450386,
+              "insns_pf": 551.527927927928,
+              "dma_cyc_pf": 227.74234234233745,
+              "dma_insns_pf": 149.75495495495497
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 332.0593927927967,
+              "insns_pf": 218.4,
+              "dma_cyc_pf": 101.76036036036099,
+              "dma_insns_pf": 58.04684684684685
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 91.35315315315377,
+              "insns_pf": 55.77297297297297,
+              "dma_cyc_pf": 75.74054054054164,
+              "dma_insns_pf": 46.03963963963964
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 138.3603603603598,
+              "insns_pf": 94.47927927927928,
+              "dma_cyc_pf": 50.86486486486805,
+              "dma_insns_pf": 29.706306306306306
+            },
+            {
+              "func": "dma1_read_entry",
+              "cyc_pf": 40.32792792792901,
+              "insns_pf": 24.104504504504504,
+              "dma_cyc_pf": 40.32792792792901,
+              "dma_insns_pf": 24.104504504504504
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 34.13873873873911,
+              "insns_pf": 23.2,
+              "dma_cyc_pf": 34.13873873873911,
+              "dma_insns_pf": 23.2
+            },
+            {
+              "func": "finalize_usb_tx.part.0",
+              "cyc_pf": 5.792792792793653,
+              "insns_pf": 3.6324324324324326,
+              "dma_cyc_pf": 1.470270270270417,
+              "dma_insns_pf": 0.9513513513513514
+            }
+          ]
+        },
+        "natacc_cmdq": {
+          "frames": 555,
+          "egress_mbps": 170.41749964312973,
+          "cyc_total_per_frame": 2755.751806126126,
+          "cyc_dma_per_frame": 519.8522522522522,
+          "poll_spin_cyc_per_frame": 88.28108108108425,
+          "poll_spin_mmio_cyc_per_frame": 44.14054054053857,
+          "poll_spin_loop_cyc_per_frame": 44.14054054054568,
+          "poll_spin_iters_per_frame": 22.07027027027027,
+          "poll_first_check_cnt_per_frame": 4.699099099099099,
+          "poll_first_check_cyc_per_frame": 9.398198198196406,
+          "pure_active_dma_cyc_per_frame": 431.57117117116803,
+          "mmio_reads_per_frame": 29.057657657657657,
+          "mmio_writes_per_frame": 17.376576576576575,
+          "mmio_read_cyc_per_frame": 58.11531531530807,
+          "mmio_write_cyc_per_frame": 34.7531531531481,
+          "mmio_total_cyc_per_frame": 92.86846846845617,
+          "fence_wo_per_frame": 0.46126126126126127,
+          "fence_ir_per_frame": 0.0936936936936937,
+          "fence_dma_wo_per_frame": 0.46126126126126127,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.23243243243244294,
+          "dlm_writes_dma_per_frame": 43.20900900900901,
+          "dlm_reads_dma_per_frame": 60.96576576576577,
+          "dlm_write_cyc_dma_per_frame": 43.20900900900901,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 1844,
+          "fw_dma2_sg_chains": 476,
+          "fw_dma2_sg_descs": 1074,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 13629,
+              "writes": 0,
+              "reads_pf": 24.556756756756755,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 49.1135135135117,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 1844,
+              "reads_pf": 0.0,
+              "writes_pf": 3.3225225225225223,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 6.645045045047415
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 1844,
+              "reads_pf": 0.0,
+              "writes_pf": 3.3225225225225223,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 6.6450450450430525
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.92972972973254
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.929729729730464
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.92972972972782
+            },
+            "LEG_0x02c": {
+              "reads": 1270,
+              "writes": 0,
+              "reads_pf": 2.2882882882882885,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.576576576573094,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 1228,
+              "writes": 0,
+              "reads_pf": 2.2126126126126127,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.425225225223274,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 900,
+              "reads_pf": 0.0,
+              "writes_pf": 1.6216216216216217,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.2432432432386915
+            },
+            "LEG_SG_CNT": {
+              "reads": 0,
+              "writes": 476,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8576576576576577,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.7153153153172136
+            },
+            "LEG_SEQ_SUB": {
+              "reads": 0,
+              "writes": 476,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8576576576576577,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.7153153153109
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 661.022312792792,
+              "insns_pf": 445.74054054054056,
+              "dma_cyc_pf": 132.58738738739038,
+              "dma_insns_pf": 87.74414414414414
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 331.1963297297361,
+              "insns_pf": 217.92972972972973,
+              "dma_cyc_pf": 101.09009009008807,
+              "dma_insns_pf": 57.711711711711715
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 461.24710918918777,
+              "insns_pf": 293.12432432432433,
+              "dma_cyc_pf": 90.94054054053919,
+              "dma_insns_pf": 54.55135135135135
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 90.92612612612518,
+              "insns_pf": 55.627027027027026,
+              "dma_cyc_pf": 75.10990990990962,
+              "dma_insns_pf": 45.76216216216216
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 55.812612612610266,
+              "insns_pf": 33.21081081081081,
+              "dma_cyc_pf": 55.812612612610266,
+              "dma_insns_pf": 33.21081081081081
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 137.86306306305676,
+              "insns_pf": 94.24144144144144,
+              "dma_cyc_pf": 50.38918918918818,
+              "dma_insns_pf": 29.46846846846847
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 10.607207207208553,
+              "insns_pf": 7.210810810810811,
+              "dma_cyc_pf": 10.607207207208553,
+              "dma_insns_pf": 7.210810810810811
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 135.08288288288762,
+              "insns_pf": 88.07027027027027,
+              "dma_cyc_pf": 1.8450450450474467,
+              "dma_insns_pf": 1.3837837837837839
+            },
+            {
+              "func": "finalize_usb_tx.part.0",
+              "cyc_pf": 5.794594594596214,
+              "insns_pf": 3.6324324324324326,
+              "dma_cyc_pf": 1.4702702702701023,
+              "dma_insns_pf": 0.9513513513513514
+            }
+          ]
+        },
+        "natacc_cmdq_dw": {
+          "frames": 555,
+          "egress_mbps": 154.45125965267138,
+          "cyc_total_per_frame": 3055.571171171171,
+          "cyc_dma_per_frame": 854.3712021621579,
+          "poll_spin_cyc_per_frame": 125.13513513513698,
+          "poll_spin_mmio_cyc_per_frame": 50.05405405405255,
+          "poll_spin_loop_cyc_per_frame": 75.08108108108443,
+          "poll_spin_iters_per_frame": 25.027027027027028,
+          "poll_first_check_cnt_per_frame": 4.059459459459459,
+          "poll_first_check_cyc_per_frame": 8.118918918920933,
+          "pure_active_dma_cyc_per_frame": 729.2360670270209,
+          "mmio_reads_per_frame": 29.086486486486486,
+          "mmio_writes_per_frame": 10.72072072072072,
+          "mmio_read_cyc_per_frame": 58.172972972973476,
+          "mmio_write_cyc_per_frame": 21.44144144143626,
+          "mmio_total_cyc_per_frame": 79.61441441440974,
+          "fence_wo_per_frame": 2.6414414414414416,
+          "fence_ir_per_frame": 2.10990990990991,
+          "fence_dma_wo_per_frame": 2.6414414414414416,
+          "fence_dma_ir_per_frame": 2.016216216216216,
+          "fence_dma_cyc_per_frame": 3.2576576576450513,
+          "dlm_writes_dma_per_frame": 82.27027027027027,
+          "dlm_reads_dma_per_frame": 108.14774774774774,
+          "dlm_write_cyc_dma_per_frame": 82.27027027027027,
+          "fw_dw_kicks": 1395,
+          "fw_dw_single_xfers": 986,
+          "fw_dw_lli_chains": 409,
+          "fw_dw_lli_descs": 1110,
+          "fw_dma2_kicks": 1789,
+          "fw_dma2_sg_chains": 291,
+          "fw_dma2_sg_descs": 598,
+          "dw_hw_xfers": 1395,
+          "dw_hw_llis": 1110,
+          "mmio_by_reg": {
+            "CHEN_L": {
+              "reads": 15024,
+              "writes": 1210,
+              "reads_pf": 27.07027027027027,
+              "writes_pf": 2.18018018018018,
+              "read_cyc_pf": 54.14054054054312,
+              "write_cyc_pf": 4.360360360363087
+            },
+            "COMMON_INTSTATUS": {
+              "reads": 1119,
+              "writes": 0,
+              "reads_pf": 2.016216216216216,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.032432432430356,
+              "write_cyc_pf": 0.0
+            },
+            "CH_CTL_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.553153153154412
+            },
+            "CH_DAR_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.5531531531532368
+            },
+            "CH_SAR_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.553153153150133
+            },
+            "CH_BLOCK_TS": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.5531531531494194
+            },
+            "CH_LLP_L": {
+              "reads": 0,
+              "writes": 409,
+              "reads_pf": 0.0,
+              "writes_pf": 0.736936936936937,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.473873873870476
+            },
+            "CH_CFG_H": {
+              "reads": 0,
+              "writes": 155,
+              "reads_pf": 0.0,
+              "writes_pf": 0.27927927927927926,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.5585585585591878
+            },
+            "CH_CFG_L": {
+              "reads": 0,
+              "writes": 155,
+              "reads_pf": 0.0,
+              "writes_pf": 0.27927927927927926,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.5585585585587474
+            },
+            "CH_CTL_H": {
+              "reads": 0,
+              "writes": 77,
+              "reads_pf": 0.0,
+              "writes_pf": 0.13873873873873874,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.27747747747756135
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "dw_dma2_xfer_other",
+              "cyc_pf": 115.9747747747821,
+              "insns_pf": 75.86126126126126,
+              "dma_cyc_pf": 115.9747747747821,
+              "dma_insns_pf": 75.86126126126126
+            },
+            {
+              "func": "dw_dma2_xfer2_ul",
+              "cyc_pf": 96.67567567567565,
+              "insns_pf": 62.27927927927928,
+              "dma_cyc_pf": 96.67567567567565,
+              "dma_insns_pf": 62.27927927927928
+            },
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 612.7905023423411,
+              "insns_pf": 409.38378378378377,
+              "dma_cyc_pf": 92.12674810811471,
+              "dma_insns_pf": 57.376576576576575
+            },
+            {
+              "func": "dw_dma2_submit_pf_sg",
+              "cyc_pf": 88.01081081080939,
+              "insns_pf": 60.43063063063063,
+              "dma_cyc_pf": 88.01081081080939,
+              "dma_insns_pf": 60.43063063063063
+            },
+            {
+              "func": "dw_dma2_xfer",
+              "cyc_pf": 74.43063063063164,
+              "insns_pf": 50.25765765765766,
+              "dma_cyc_pf": 74.43063063063164,
+              "dma_insns_pf": 50.25765765765766
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 55.81441441441437,
+              "insns_pf": 33.21081081081081,
+              "dma_cyc_pf": 55.81441441441437,
+              "dma_insns_pf": 33.21081081081081
+            },
+            {
+              "func": "dw_dma2_submit_sdio_tx3",
+              "cyc_pf": 54.83423423423698,
+              "insns_pf": 36.98918918918919,
+              "dma_cyc_pf": 54.83423423423698,
+              "dma_insns_pf": 36.98918918918919
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 422.1330046846784,
+              "insns_pf": 264.381981981982,
+              "dma_cyc_pf": 52.07688648648718,
+              "dma_insns_pf": 25.80900900900901
+            },
+            {
+              "func": "dw_dma2_submit_sg_async.constprop.0",
+              "cyc_pf": 40.70990990991194,
+              "insns_pf": 28.565765765765764,
+              "dma_cyc_pf": 40.70990990991194,
+              "dma_insns_pf": 28.565765765765764
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 53.46126126125616,
+              "insns_pf": 36.641441441441444,
+              "dma_cyc_pf": 37.657657657650525,
+              "dma_insns_pf": 26.776576576576577
+            },
+            {
+              "func": "dw_dma2_fence_tag",
+              "cyc_pf": 36.7081081081113,
+              "insns_pf": 25.554954954954955,
+              "dma_cyc_pf": 36.7081081081113,
+              "dma_insns_pf": 25.554954954954955
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 260.48641981981905,
+              "insns_pf": 179.8846846846847,
+              "dma_cyc_pf": 30.351351351355042,
+              "dma_insns_pf": 19.666666666666668
+            },
+            {
+              "func": "dw_dma2_wait_seq",
+              "cyc_pf": 23.354954954953588,
+              "insns_pf": 17.045045045045047,
+              "dma_cyc_pf": 23.354954954953588,
+              "dma_insns_pf": 17.045045045045047
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 107.39999999999465,
+              "insns_pf": 79.45045045045045,
+              "dma_cyc_pf": 19.908108108104415,
+              "dma_insns_pf": 14.677477477477478
+            },
+            {
+              "func": "dw_dma2_flush_staged",
+              "cyc_pf": 12.365765765766433,
+              "insns_pf": 8.117117117117116,
+              "dma_cyc_pf": 12.365765765766433,
+              "dma_insns_pf": 8.117117117117116
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 8.446846846845503,
+              "insns_pf": 5.926126126126126,
+              "dma_cyc_pf": 8.446846846845503,
+              "dma_insns_pf": 5.926126126126126
+            },
+            {
+              "func": "dw_dma2_submit_async_other.constprop.0",
+              "cyc_pf": 4.897297297297507,
+              "insns_pf": 3.5207207207207207,
+              "dma_cyc_pf": 4.897297297297507,
+              "dma_insns_pf": 3.5207207207207207
+            },
+            {
+              "func": "dw_dma2_recompute_done_seq",
+              "cyc_pf": 4.455855855855268,
+              "insns_pf": 3.684684684684685,
+              "dma_cyc_pf": 4.455855855855268,
+              "dma_insns_pf": 3.684684684684685
+            },
+            {
+              "func": "dw_dma2_submit_async.constprop.0",
+              "cyc_pf": 1.8450450450445415,
+              "insns_pf": 1.2684684684684684,
+              "dma_cyc_pf": 1.8450450450445415,
+              "dma_insns_pf": 1.2684684684684684
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 135.14054054054037,
+              "insns_pf": 88.07027027027027,
+              "dma_cyc_pf": 1.8432432432423622,
+              "dma_insns_pf": 1.3837837837837839
+            },
+            {
+              "func": "finalize_usb_tx.part.0",
+              "cyc_pf": 5.3657657657661035,
+              "insns_pf": 3.4594594594594597,
+              "dma_cyc_pf": 1.039639639639598,
+              "dma_insns_pf": 0.7783783783783784
+            },
+            {
+              "func": "dw_dma2_poll_all",
+              "cyc_pf": 0.8432432432436208,
+              "insns_pf": 0.6162162162162163,
+              "dma_cyc_pf": 0.8432432432436208,
+              "dma_insns_pf": 0.6162162162162163
+            },
+            {
+              "func": "dw_dma2_wait_all",
+              "cyc_pf": 4.540540540542744,
+              "insns_pf": 3.1783783783783783,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        }
+      },
+      "Os": {
+        "natacc_target": {
+          "frames": 555,
+          "egress_mbps": 203.6559980430862,
+          "cyc_total_per_frame": 2312.3981981981983,
+          "cyc_dma_per_frame": 688.2324324324325,
+          "poll_spin_cyc_per_frame": 89.33333333333117,
+          "poll_spin_mmio_cyc_per_frame": 44.66666666666733,
+          "poll_spin_loop_cyc_per_frame": 44.666666666663836,
+          "poll_spin_iters_per_frame": 22.333333333333332,
+          "poll_first_check_cnt_per_frame": 3.983783783783784,
+          "poll_first_check_cyc_per_frame": 7.967567567569812,
+          "pure_active_dma_cyc_per_frame": 598.8990990991012,
+          "mmio_reads_per_frame": 28.601801801801802,
+          "mmio_writes_per_frame": 11.691891891891892,
+          "mmio_read_cyc_per_frame": 57.20360360360317,
+          "mmio_write_cyc_per_frame": 23.38378378379035,
+          "mmio_total_cyc_per_frame": 80.58738738739352,
+          "fence_wo_per_frame": 0.0,
+          "fence_ir_per_frame": 0.0,
+          "fence_dma_wo_per_frame": 0.0,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.0,
+          "dlm_writes_dma_per_frame": 61.15675675675676,
+          "dlm_reads_dma_per_frame": 87.17117117117117,
+          "dlm_write_cyc_dma_per_frame": 61.15675675675676,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 1244,
+          "fw_dma2_sg_chains": 629,
+          "fw_dma2_sg_descs": 1826,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 13977,
+              "writes": 0,
+              "reads_pf": 25.183783783783785,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 50.36756756757151,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1268,
+              "writes": 0,
+              "reads_pf": 2.284684684684685,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.569369369366024,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 1244,
+              "reads_pf": 0.0,
+              "writes_pf": 2.2414414414414416,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.482882882888033
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 1244,
+              "reads_pf": 0.0,
+              "writes_pf": 2.2414414414414416,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.482882882881488
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 898,
+              "reads_pf": 0.0,
+              "writes_pf": 1.618018018018018,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.2360360360380707
+            },
+            "LEG_SG_CNT": {
+              "reads": 0,
+              "writes": 629,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1333333333333333,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.266666666667233
+            },
+            "LEG_SEQ_SUB": {
+              "reads": 0,
+              "writes": 629,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1333333333333333,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2666666666668553
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 629,
+              "writes": 0,
+              "reads_pf": 1.1333333333333333,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 2.266666666665639,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.2162162162184185
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.216216216215587
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 615,
+              "reads_pf": 0.0,
+              "writes_pf": 1.1081081081081081,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 2.216216216214664
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 741.8798378378466,
+              "insns_pf": 503.1135135135135,
+              "dma_cyc_pf": 222.24144144144893,
+              "dma_insns_pf": 147.52792792792792
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 121.83423423424034,
+              "insns_pf": 69.84324324324324,
+              "dma_cyc_pf": 121.83423423424034,
+              "dma_insns_pf": 69.84324324324324
+            },
+            {
+              "func": "dma2_submit_sg_async",
+              "cyc_pf": 57.796396396392254,
+              "insns_pf": 36.266666666666666,
+              "dma_cyc_pf": 57.796396396392254,
+              "dma_insns_pf": 36.266666666666666
+            },
+            {
+              "func": "dma2_fence_tag",
+              "cyc_pf": 54.250450450446465,
+              "insns_pf": 28.655855855855854,
+              "dma_cyc_pf": 54.250450450446465,
+              "dma_insns_pf": 28.655855855855854
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 234.41254594593988,
+              "insns_pf": 161.33333333333334,
+              "dma_cyc_pf": 43.899099099094734,
+              "dma_insns_pf": 28.666666666666668
+            },
+            {
+              "func": "dma1_read_entry",
+              "cyc_pf": 42.34234234234227,
+              "insns_pf": 24.93873873873874,
+              "dma_cyc_pf": 42.34234234234227,
+              "dma_insns_pf": 24.93873873873874
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 37.4774774774787,
+              "insns_pf": 24.533333333333335,
+              "dma_cyc_pf": 37.4774774774787,
+              "dma_insns_pf": 24.533333333333335
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 36.818018018020204,
+              "insns_pf": 29.7009009009009,
+              "dma_cyc_pf": 36.818018018020204,
+              "dma_insns_pf": 29.7009009009009
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 39.56936936937168,
+              "insns_pf": 26.882882882882882,
+              "dma_cyc_pf": 25.318918918920133,
+              "dma_insns_pf": 18.216216216216218
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 21.99099099098991,
+              "insns_pf": 17.592792792792793,
+              "dma_cyc_pf": 20.65765765765708,
+              "dma_insns_pf": 16.526126126126126
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 94.79459459459635,
+              "insns_pf": 69.41261261261262,
+              "dma_cyc_pf": 12.965765765765095,
+              "dma_insns_pf": 9.133333333333333
+            },
+            {
+              "func": "dma2_wait_seq",
+              "cyc_pf": 6.437837837840071,
+              "insns_pf": 4.8,
+              "dma_cyc_pf": 4.827027027028631,
+              "dma_insns_pf": 3.6
+            },
+            {
+              "func": "dma2_completed_cnt",
+              "cyc_pf": 5.320720720717846,
+              "insns_pf": 3.7333333333333334,
+              "dma_cyc_pf": 3.983783783781455,
+              "dma_insns_pf": 2.8
+            },
+            {
+              "func": "dl_account_consumed",
+              "cyc_pf": 4.812612612610767,
+              "insns_pf": 3.6,
+              "dma_cyc_pf": 3.214414414413785,
+              "dma_insns_pf": 2.4
+            },
+            {
+              "func": "finalize_usb_tx",
+              "cyc_pf": 4.1513513513509315,
+              "insns_pf": 2.6810810810810812,
+              "dma_cyc_pf": 0.6054054054054894,
+              "dma_insns_pf": 0.4756756756756757
+            },
+            {
+              "func": "dma2_wait_all",
+              "cyc_pf": 1.7477477477489012,
+              "insns_pf": 1.2,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        },
+        "natacc_cmdq": {
+          "frames": 555,
+          "egress_mbps": 142.62199832232153,
+          "cyc_total_per_frame": 3310.78018018018,
+          "cyc_dma_per_frame": 685.4414414414415,
+          "poll_spin_cyc_per_frame": 87.69729729729586,
+          "poll_spin_mmio_cyc_per_frame": 43.84864864864691,
+          "poll_spin_loop_cyc_per_frame": 43.84864864864896,
+          "poll_spin_iters_per_frame": 21.924324324324324,
+          "poll_first_check_cnt_per_frame": 4.681081081081081,
+          "poll_first_check_cyc_per_frame": 9.362162162160965,
+          "pure_active_dma_cyc_per_frame": 597.7441441441456,
+          "mmio_reads_per_frame": 28.893693693693695,
+          "mmio_writes_per_frame": 17.376576576576575,
+          "mmio_read_cyc_per_frame": 57.78738738738552,
+          "mmio_write_cyc_per_frame": 34.75315315314054,
+          "mmio_total_cyc_per_frame": 92.54054054052605,
+          "fence_wo_per_frame": 0.46126126126126127,
+          "fence_ir_per_frame": 0.0936936936936937,
+          "fence_dma_wo_per_frame": 0.46126126126126127,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.24864864864875352,
+          "dlm_writes_dma_per_frame": 58.785585585585586,
+          "dlm_reads_dma_per_frame": 85.52792792792793,
+          "dlm_write_cyc_dma_per_frame": 58.785585585585586,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 1844,
+          "fw_dma2_sg_chains": 476,
+          "fw_dma2_sg_descs": 1074,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 13538,
+              "writes": 0,
+              "reads_pf": 24.392792792792793,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 48.78558558557946,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 1844,
+              "reads_pf": 0.0,
+              "writes_pf": 3.3225225225225223,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 6.645045045044824
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 1844,
+              "reads_pf": 0.0,
+              "writes_pf": 3.3225225225225223,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 6.645045045041028
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.929729729729331
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.929729729728388
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 1368,
+              "reads_pf": 0.0,
+              "writes_pf": 2.464864864864865,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 4.929729729725094
+            },
+            "LEG_0x02c": {
+              "reads": 1270,
+              "writes": 0,
+              "reads_pf": 2.2882882882882885,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.576576576577646,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 1228,
+              "writes": 0,
+              "reads_pf": 2.2126126126126127,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 4.425225225228413,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 900,
+              "reads_pf": 0.0,
+              "writes_pf": 1.6216216216216217,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.243243243243474
+            },
+            "LEG_SEQ_SUB": {
+              "reads": 0,
+              "writes": 476,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8576576576576577,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.715315315314497
+            },
+            "LEG_SG_CNT": {
+              "reads": 0,
+              "writes": 476,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8576576576576577,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.7153153153138994
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 571.5880785585373,
+              "insns_pf": 375.57477477477477,
+              "dma_cyc_pf": 124.27567567566078,
+              "dma_insns_pf": 84.72972972972973
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 121.04144144144212,
+              "insns_pf": 69.5027027027027,
+              "dma_cyc_pf": 121.04144144144212,
+              "dma_insns_pf": 69.5027027027027
+            },
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 86.71351351351527,
+              "insns_pf": 52.84324324324324,
+              "dma_cyc_pf": 86.71351351351527,
+              "dma_insns_pf": 52.84324324324324
+            },
+            {
+              "func": "dma2_fence_tag",
+              "cyc_pf": 53.482882882883516,
+              "insns_pf": 28.273873873873875,
+              "dma_cyc_pf": 53.482882882883516,
+              "dma_insns_pf": 28.273873873873875
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 404.7281902702789,
+              "insns_pf": 254.05405405405406,
+              "dma_cyc_pf": 48.92612612612903,
+              "dma_insns_pf": 32.648648648648646
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 234.4431765765834,
+              "insns_pf": 161.33333333333334,
+              "dma_cyc_pf": 43.918918918920596,
+              "dma_insns_pf": 28.666666666666668
+            },
+            {
+              "func": "dma2_submit_sg_async",
+              "cyc_pf": 43.74054054053725,
+              "insns_pf": 27.445045045045045,
+              "dma_cyc_pf": 43.74054054053725,
+              "dma_insns_pf": 27.445045045045045
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 36.79459459460054,
+              "insns_pf": 29.74774774774775,
+              "dma_cyc_pf": 36.79459459460054,
+              "dma_insns_pf": 29.74774774774775
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 36.3981981981977,
+              "insns_pf": 22.601801801801802,
+              "dma_cyc_pf": 36.3981981981977,
+              "dma_insns_pf": 22.601801801801802
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 39.88288288288176,
+              "insns_pf": 27.07927927927928,
+              "dma_cyc_pf": 25.450450450451083,
+              "dma_insns_pf": 18.295495495495494
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 21.998198198187467,
+              "insns_pf": 17.6,
+              "dma_cyc_pf": 20.664864864855097,
+              "dma_insns_pf": 16.533333333333335
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 94.82882882883625,
+              "insns_pf": 69.41261261261262,
+              "dma_cyc_pf": 12.969369369377086,
+              "dma_insns_pf": 9.133333333333333
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 11.419819819823173,
+              "insns_pf": 7.481081081081081,
+              "dma_cyc_pf": 11.419819819823173,
+              "dma_insns_pf": 7.481081081081081
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 127.30450450450624,
+              "insns_pf": 83.92792792792793,
+              "dma_cyc_pf": 7.882882882884005,
+              "dma_insns_pf": 5.996396396396396
+            },
+            {
+              "func": "dma2_wait_seq",
+              "cyc_pf": 5.142342342346118,
+              "insns_pf": 3.891891891891892,
+              "dma_cyc_pf": 4.749549549553996,
+              "dma_insns_pf": 3.6
+            },
+            {
+              "func": "dma2_submit_async",
+              "cyc_pf": 4.064864864860711,
+              "insns_pf": 4.064864864864865,
+              "dma_cyc_pf": 4.064864864860711,
+              "dma_insns_pf": 4.064864864864865
+            },
+            {
+              "func": "dma2_completed_cnt",
+              "cyc_pf": 1.5873873873850382,
+              "insns_pf": 1.0972972972972972,
+              "dma_cyc_pf": 1.2594594594561033,
+              "dma_insns_pf": 0.8702702702702703
+            },
+            {
+              "func": "dl_account_consumed",
+              "cyc_pf": 7.028828828832856,
+              "insns_pf": 5.27027027027027,
+              "dma_cyc_pf": 1.097297297299982,
+              "dma_insns_pf": 0.827027027027027
+            },
+            {
+              "func": "finalize_usb_tx",
+              "cyc_pf": 4.12072072072049,
+              "insns_pf": 2.6810810810810812,
+              "dma_cyc_pf": 0.590990990990068,
+              "dma_insns_pf": 0.4756756756756757
+            },
+            {
+              "func": "dma2_wait_all",
+              "cyc_pf": 2.998198198197737,
+              "insns_pf": 2.0432432432432432,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        },
+        "natacc_cmdq_dw": {
+          "frames": 555,
+          "egress_mbps": 132.23029980834545,
+          "cyc_total_per_frame": 3572.76036036036,
+          "cyc_dma_per_frame": 988.058327207203,
+          "poll_spin_cyc_per_frame": 125.77657657657427,
+          "poll_spin_mmio_cyc_per_frame": 46.63783783782968,
+          "poll_spin_loop_cyc_per_frame": 79.13873873874459,
+          "poll_spin_iters_per_frame": 23.318918918918918,
+          "poll_first_check_cnt_per_frame": 3.8072072072072074,
+          "poll_first_check_cyc_per_frame": 7.6144144144022485,
+          "pure_active_dma_cyc_per_frame": 862.2817506306286,
+          "mmio_reads_per_frame": 27.126126126126128,
+          "mmio_writes_per_frame": 10.72072072072072,
+          "mmio_read_cyc_per_frame": 54.252252252231926,
+          "mmio_write_cyc_per_frame": 21.441441441431163,
+          "mmio_total_cyc_per_frame": 75.69369369366309,
+          "fence_wo_per_frame": 2.6414414414414416,
+          "fence_ir_per_frame": 1.9837837837837837,
+          "fence_dma_wo_per_frame": 2.6414414414414416,
+          "fence_dma_ir_per_frame": 1.89009009009009,
+          "fence_dma_cyc_per_frame": 3.3711711711743595,
+          "dlm_writes_dma_per_frame": 94.69549549549549,
+          "dlm_reads_dma_per_frame": 142.72252252252252,
+          "dlm_write_cyc_dma_per_frame": 94.69549549549549,
+          "fw_dw_kicks": 1395,
+          "fw_dw_single_xfers": 986,
+          "fw_dw_lli_chains": 409,
+          "fw_dw_lli_descs": 1110,
+          "fw_dma2_kicks": 1789,
+          "fw_dma2_sg_chains": 291,
+          "fw_dma2_sg_descs": 598,
+          "dw_hw_xfers": 1395,
+          "dw_hw_llis": 1110,
+          "mmio_by_reg": {
+            "CHEN_L": {
+              "reads": 14006,
+              "writes": 1210,
+              "reads_pf": 25.236036036036037,
+              "writes_pf": 2.18018018018018,
+              "read_cyc_pf": 50.47207207205397,
+              "write_cyc_pf": 4.360360360365835
+            },
+            "COMMON_INTSTATUS": {
+              "reads": 1049,
+              "writes": 0,
+              "reads_pf": 1.89009009009009,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.780180180177956,
+              "write_cyc_pf": 0.0
+            },
+            "CH_CTL_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.5531531531536986
+            },
+            "CH_DAR_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.5531531531514333
+            },
+            "CH_BLOCK_TS": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.553153153150678
+            },
+            "CH_SAR_L": {
+              "reads": 0,
+              "writes": 986,
+              "reads_pf": 0.0,
+              "writes_pf": 1.7765765765765766,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.5531531531453497
+            },
+            "CH_LLP_L": {
+              "reads": 0,
+              "writes": 409,
+              "reads_pf": 0.0,
+              "writes_pf": 0.736936936936937,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.4738738738700983
+            },
+            "CH_CFG_L": {
+              "reads": 0,
+              "writes": 155,
+              "reads_pf": 0.0,
+              "writes_pf": 0.27927927927927926,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.55855855855902
+            },
+            "CH_CFG_H": {
+              "reads": 0,
+              "writes": 155,
+              "reads_pf": 0.0,
+              "writes_pf": 0.27927927927927926,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.5585585585579292
+            },
+            "CH_CTL_H": {
+              "reads": 0,
+              "writes": 77,
+              "reads_pf": 0.0,
+              "writes_pf": 0.13873873873873874,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.2774774774771209
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "dw_dma2_xfer_other",
+              "cyc_pf": 127.83783783784693,
+              "insns_pf": 79.8036036036036,
+              "dma_cyc_pf": 127.83783783784693,
+              "dma_insns_pf": 79.8036036036036
+            },
+            {
+              "func": "dw_dma2_xfer2_ul",
+              "cyc_pf": 99.66306306305732,
+              "insns_pf": 61.70990990990991,
+              "dma_cyc_pf": 99.66306306305732,
+              "dma_insns_pf": 61.70990990990991
+            },
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 532.2877996396452,
+              "insns_pf": 341.85225225225224,
+              "dma_cyc_pf": 94.86188324324353,
+              "dma_insns_pf": 59.273873873873875
+            },
+            {
+              "func": "dw_dma2_xfer",
+              "cyc_pf": 78.27927927927423,
+              "insns_pf": 51.47027027027027,
+              "dma_cyc_pf": 78.27927927927423,
+              "dma_insns_pf": 51.47027027027027
+            },
+            {
+              "func": "dw_dma2_submit_sdio_tx3",
+              "cyc_pf": 60.572972972974114,
+              "insns_pf": 39.136936936936934,
+              "dma_cyc_pf": 60.572972972974114,
+              "dma_insns_pf": 39.136936936936934
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 414.74625585584664,
+              "insns_pf": 250.59459459459458,
+              "dma_cyc_pf": 59.03968720720691,
+              "dma_insns_pf": 29.18918918918919
+            },
+            {
+              "func": "dw_dma2_patch_tail_and_kick.constprop.0",
+              "cyc_pf": 58.03783783783508,
+              "insns_pf": 37.04504504504504,
+              "dma_cyc_pf": 58.03783783783508,
+              "dma_insns_pf": 37.04504504504504
+            },
+            {
+              "func": "dw_dma2_submit_pf_sg",
+              "cyc_pf": 57.823423423422874,
+              "insns_pf": 42.266666666666666,
+              "dma_cyc_pf": 57.823423423422874,
+              "dma_insns_pf": 42.266666666666666
+            },
+            {
+              "func": "dw_dma2_submit_sg_async.constprop.0",
+              "cyc_pf": 40.852252252250906,
+              "insns_pf": 25.98918918918919,
+              "dma_cyc_pf": 40.852252252250906,
+              "dma_insns_pf": 25.98918918918919
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 38.84324324324706,
+              "insns_pf": 28.857657657657658,
+              "dma_cyc_pf": 38.84324324324706,
+              "dma_insns_pf": 28.857657657657658
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 228.0107441441414,
+              "insns_pf": 155.33333333333334,
+              "dma_cyc_pf": 37.30630630630061,
+              "dma_insns_pf": 22.666666666666668
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 36.37297297297083,
+              "insns_pf": 22.601801801801802,
+              "dma_cyc_pf": 36.37297297297083,
+              "dma_insns_pf": 22.601801801801802
+            },
+            {
+              "func": "dw_dma2_wait_chan",
+              "cyc_pf": 26.055855855851238,
+              "insns_pf": 18.14954954954955,
+              "dma_cyc_pf": 26.055855855851238,
+              "dma_insns_pf": 18.14954954954955
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 39.93873873873485,
+              "insns_pf": 27.07927927927928,
+              "dma_cyc_pf": 25.455855855850384,
+              "dma_insns_pf": 18.295495495495494
+            },
+            {
+              "func": "dw_dma2_pick_pair",
+              "cyc_pf": 18.490090090090114,
+              "insns_pf": 12.908108108108108,
+              "dma_cyc_pf": 18.490090090090114,
+              "dma_insns_pf": 12.908108108108108
+            },
+            {
+              "func": "dw_dma2_reap_done_mask",
+              "cyc_pf": 15.75675675675925,
+              "insns_pf": 11.14954954954955,
+              "dma_cyc_pf": 15.75675675675925,
+              "dma_insns_pf": 11.14954954954955
+            },
+            {
+              "func": "dw_width_enc",
+              "cyc_pf": 14.385585585587181,
+              "insns_pf": 14.392792792792793,
+              "dma_cyc_pf": 14.385585585587181,
+              "dma_insns_pf": 14.392792792792793
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 94.38918918916262,
+              "insns_pf": 69.41261261261262,
+              "dma_cyc_pf": 12.99639639638465,
+              "dma_insns_pf": 9.133333333333333
+            },
+            {
+              "func": "dw_dma2_fence_tag",
+              "cyc_pf": 11.641441441441609,
+              "insns_pf": 9.005405405405405,
+              "dma_cyc_pf": 11.641441441441609,
+              "dma_insns_pf": 9.005405405405405
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 11.225225225235189,
+              "insns_pf": 8.98018018018018,
+              "dma_cyc_pf": 11.225225225235189,
+              "dma_insns_pf": 8.98018018018018
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 9.248648648649654,
+              "insns_pf": 6.257657657657657,
+              "dma_cyc_pf": 9.248648648649654,
+              "dma_insns_pf": 6.257657657657657
+            },
+            {
+              "func": "dw_dma2_wait_seq",
+              "cyc_pf": 8.10090090090107,
+              "insns_pf": 5.733333333333333,
+              "dma_cyc_pf": 8.10090090090107,
+              "dma_insns_pf": 5.733333333333333
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 127.32612612613045,
+              "insns_pf": 83.92792792792793,
+              "dma_cyc_pf": 7.908108108112492,
+              "dma_insns_pf": 5.996396396396396
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 7.1765765765701595,
+              "insns_pf": 6.0,
+              "dma_cyc_pf": 7.1765765765701595,
+              "dma_insns_pf": 6.0
+            },
+            {
+              "func": "dw_dma2_submit_async_other.constprop.0",
+              "cyc_pf": 5.834234234233373,
+              "insns_pf": 3.765765765765766,
+              "dma_cyc_pf": 5.834234234233373,
+              "dma_insns_pf": 3.765765765765766
+            }
+          ]
+        }
+      }
+    },
+    "t4_297b_125us": {
+      "O2": {
+        "natacc_target": {
+          "frames": 833,
+          "egress_mbps": 282.94967191268967,
+          "cyc_total_per_frame": 1647.356542617047,
+          "cyc_dma_per_frame": 539.8751255702283,
+          "poll_spin_cyc_per_frame": 61.75750300119615,
+          "poll_spin_mmio_cyc_per_frame": 30.878751500598213,
+          "poll_spin_loop_cyc_per_frame": 30.878751500597936,
+          "poll_spin_iters_per_frame": 15.43937575030012,
+          "poll_first_check_cnt_per_frame": 6.205282112845138,
+          "poll_first_check_cyc_per_frame": 12.410564225694399,
+          "pure_active_dma_cyc_per_frame": 478.11762256903216,
+          "mmio_reads_per_frame": 23.301320528211285,
+          "mmio_writes_per_frame": 21.085234093637457,
+          "mmio_read_cyc_per_frame": 46.60264105642227,
+          "mmio_write_cyc_per_frame": 42.17046818727032,
+          "mmio_total_cyc_per_frame": 88.77310924369259,
+          "fence_wo_per_frame": 0.0,
+          "fence_ir_per_frame": 0.0,
+          "fence_dma_wo_per_frame": 0.0,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.0,
+          "dlm_writes_dma_per_frame": 35.362545018007204,
+          "dlm_reads_dma_per_frame": 70.69507803121249,
+          "dlm_write_cyc_dma_per_frame": 35.362545018007204,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 3371,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 15038,
+              "writes": 0,
+              "reads_pf": 18.05282112845138,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 36.10564225690392,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 3371,
+              "reads_pf": 0.0,
+              "writes_pf": 4.046818727490996,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 8.093637454983474
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 3371,
+              "reads_pf": 0.0,
+              "writes_pf": 4.046818727490996,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 8.093637454982677
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 3371,
+              "reads_pf": 0.0,
+              "writes_pf": 4.046818727490996,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 8.093637454982622
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 3371,
+              "reads_pf": 0.0,
+              "writes_pf": 4.046818727490996,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 8.09363745498047
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 3371,
+              "reads_pf": 0.0,
+              "writes_pf": 4.046818727490996,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 8.09363745498012
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 2992,
+              "writes": 0,
+              "reads_pf": 3.5918367346938775,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 7.183673469388692,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1380,
+              "writes": 0,
+              "reads_pf": 1.6566626650660263,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.313325330129663,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 709,
+              "reads_pf": 0.0,
+              "writes_pf": 0.851140456182473,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.702280912360963
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 671.7934984393778,
+              "insns_pf": 468.8151260504202,
+              "dma_cyc_pf": 183.0924369747899,
+              "dma_insns_pf": 122.91956782713085
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 325.7730424970018,
+              "insns_pf": 214.00720288115247,
+              "dma_cyc_pf": 97.90876350540482,
+              "dma_insns_pf": 55.46218487394958
+            },
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 57.205282112845346,
+              "insns_pf": 33.31332533013205,
+              "dma_cyc_pf": 57.205282112845346,
+              "dma_insns_pf": 33.31332533013205
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 80.34025738295274,
+              "insns_pf": 48.5594237695078,
+              "dma_cyc_pf": 49.84751452580989,
+              "dma_insns_pf": 31.08043217286915
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 129.19447779111383,
+              "insns_pf": 88.46698679471788,
+              "dma_cyc_pf": 49.63265306122489,
+              "dma_insns_pf": 28.661464585834334
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 41.019207683074036,
+              "insns_pf": 27.020408163265305,
+              "dma_cyc_pf": 41.019207683074036,
+              "dma_insns_pf": 27.020408163265305
+            },
+            {
+              "func": "sdio_wait_reap_tag.part.0",
+              "cyc_pf": 24.231692677069923,
+              "insns_pf": 19.51140456182473,
+              "dma_cyc_pf": 24.231692677069923,
+              "dma_insns_pf": 19.51140456182473
+            },
+            {
+              "func": "dma2_submit_async.isra.0",
+              "cyc_pf": 24.20048019207785,
+              "insns_pf": 14.48859543817527,
+              "dma_cyc_pf": 24.20048019207785,
+              "dma_insns_pf": 14.48859543817527
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 27.163265306122256,
+              "insns_pf": 16.830732292917165,
+              "dma_cyc_pf": 11.066026410563234,
+              "dma_insns_pf": 6.943577430972389
+            },
+            {
+              "func": "dma1_read_entry",
+              "cyc_pf": 1.6710684273709209,
+              "insns_pf": 0.9987995198079231,
+              "dma_cyc_pf": 1.6710684273709209,
+              "dma_insns_pf": 0.9987995198079231
+            }
+          ]
+        },
+        "natacc_cmdq": {
+          "frames": 833,
+          "egress_mbps": 282.22775113449205,
+          "cyc_total_per_frame": 1651.6842737094837,
+          "cyc_dma_per_frame": 510.23347683073246,
+          "poll_spin_cyc_per_frame": 62.82352941176615,
+          "poll_spin_mmio_cyc_per_frame": 31.411764705889063,
+          "poll_spin_loop_cyc_per_frame": 31.4117647058771,
+          "poll_spin_iters_per_frame": 15.705882352941176,
+          "poll_first_check_cnt_per_frame": 6.07923169267707,
+          "poll_first_check_cyc_per_frame": 12.158463385354812,
+          "pure_active_dma_cyc_per_frame": 447.4099474189663,
+          "mmio_reads_per_frame": 23.423769507803122,
+          "mmio_writes_per_frame": 20.794717887154864,
+          "mmio_read_cyc_per_frame": 46.847539015616654,
+          "mmio_write_cyc_per_frame": 41.58943577431072,
+          "mmio_total_cyc_per_frame": 88.43697478992738,
+          "fence_wo_per_frame": 0.01920768307322929,
+          "fence_ir_per_frame": 0.0024009603841536613,
+          "fence_dma_wo_per_frame": 0.01920768307322929,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.014405762304907992,
+          "dlm_writes_dma_per_frame": 33.198079231692674,
+          "dlm_reads_dma_per_frame": 65.99039615846338,
+          "dlm_write_cyc_dma_per_frame": 33.198079231692674,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 3320,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 15215,
+              "writes": 0,
+              "reads_pf": 18.26530612244898,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 36.530612244904766,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 3320,
+              "reads_pf": 0.0,
+              "writes_pf": 3.985594237695078,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.971188475396641
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 3320,
+              "reads_pf": 0.0,
+              "writes_pf": 3.985594237695078,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.971188475392616
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 3320,
+              "reads_pf": 0.0,
+              "writes_pf": 3.985594237695078,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.971188475391609
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 3320,
+              "reads_pf": 0.0,
+              "writes_pf": 3.985594237695078,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.9711884753865085
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 3320,
+              "reads_pf": 0.0,
+              "writes_pf": 3.985594237695078,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.971188475386368
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 2932,
+              "writes": 0,
+              "reads_pf": 3.519807923169268,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 7.0396158463391085,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1365,
+              "writes": 0,
+              "reads_pf": 1.638655462184874,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.2773109243727805,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 722,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8667466986794717,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.733493397356973
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 669.9394595438118,
+              "insns_pf": 467.4765906362545,
+              "dma_cyc_pf": 176.06962785113978,
+              "dma_insns_pf": 118.78991596638656
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 326.61938103241323,
+              "insns_pf": 214.40816326530611,
+              "dma_cyc_pf": 98.75390156062201,
+              "dma_insns_pf": 55.88475390156062
+            },
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 55.709483793516114,
+              "insns_pf": 32.35294117647059,
+              "dma_cyc_pf": 55.709483793516114,
+              "dma_insns_pf": 32.35294117647059
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 130.44177671068397,
+              "insns_pf": 89.09123649459784,
+              "dma_cyc_pf": 50.88115246098281,
+              "dma_insns_pf": 29.285714285714285
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 38.91956782713289,
+              "insns_pf": 25.516206482593038,
+              "dma_cyc_pf": 38.91956782713289,
+              "dma_insns_pf": 25.516206482593038
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 58.334577430972445,
+              "insns_pf": 35.24249699879952,
+              "dma_cyc_pf": 35.49878295318091,
+              "dma_insns_pf": 22.116446578631454
+            },
+            {
+              "func": "dma2_submit_async.isra.0",
+              "cyc_pf": 24.871548619448898,
+              "insns_pf": 14.942376950780313,
+              "dma_cyc_pf": 24.871548619448898,
+              "dma_insns_pf": 14.942376950780313
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 26.16566626650744,
+              "insns_pf": 16.28811524609844,
+              "dma_cyc_pf": 11.981992797118798,
+              "dma_insns_pf": 7.563025210084033
+            },
+            {
+              "func": "sdio_wait_reap_tag.part.0",
+              "cyc_pf": 11.300120048019231,
+              "insns_pf": 8.735894357743097,
+              "dma_cyc_pf": 11.300120048019231,
+              "dma_insns_pf": 8.735894357743097
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 18.948765426170514,
+              "insns_pf": 12.079231692677071,
+              "dma_cyc_pf": 3.8463385354142083,
+              "dma_insns_pf": 2.3073229291716686
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 2.324129651860717,
+              "insns_pf": 1.382953181272509,
+              "dma_cyc_pf": 2.324129651860717,
+              "dma_insns_pf": 1.382953181272509
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 6.28931572629071,
+              "insns_pf": 4.211284513805523,
+              "dma_cyc_pf": 0.07683073229291716,
+              "dma_insns_pf": 0.057623049219687875
+            }
+          ]
+        },
+        "natacc_cmdq_dw": {
+          "frames": 833,
+          "egress_mbps": 255.80581197146154,
+          "cyc_total_per_frame": 1825.6326530612246,
+          "cyc_dma_per_frame": 671.3729205282083,
+          "poll_spin_cyc_per_frame": 98.16926770707889,
+          "poll_spin_mmio_cyc_per_frame": 39.26770708283227,
+          "poll_spin_loop_cyc_per_frame": 58.90156062424663,
+          "poll_spin_iters_per_frame": 19.633853541416567,
+          "poll_first_check_cnt_per_frame": 3.2941176470588234,
+          "poll_first_check_cyc_per_frame": 6.58823529412068,
+          "pure_active_dma_cyc_per_frame": 573.2036528211294,
+          "mmio_reads_per_frame": 22.92797118847539,
+          "mmio_writes_per_frame": 9.677070828331333,
+          "mmio_read_cyc_per_frame": 45.855942376952946,
+          "mmio_write_cyc_per_frame": 19.354141656663614,
+          "mmio_total_cyc_per_frame": 65.21008403361657,
+          "fence_wo_per_frame": 1.7298919567827131,
+          "fence_ir_per_frame": 1.602641056422569,
+          "fence_dma_wo_per_frame": 1.7298919567827131,
+          "fence_dma_ir_per_frame": 1.5450180072028812,
+          "fence_dma_cyc_per_frame": 2.4885954381748787,
+          "dlm_writes_dma_per_frame": 57.35654261704682,
+          "dlm_reads_dma_per_frame": 83.10684273709484,
+          "dlm_write_cyc_dma_per_frame": 57.35654261704682,
+          "fw_dw_kicks": 1703,
+          "fw_dw_single_xfers": 1555,
+          "fw_dw_lli_chains": 148,
+          "fw_dw_lli_descs": 1140,
+          "fw_dma2_kicks": 2695,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 1703,
+          "dw_hw_llis": 1140,
+          "mmio_by_reg": {
+            "CHEN_L": {
+              "reads": 17766,
+              "writes": 1425,
+              "reads_pf": 21.327731092436974,
+              "writes_pf": 1.7106842737094838,
+              "read_cyc_pf": 42.65546218487414,
+              "write_cyc_pf": 3.4213685474178774
+            },
+            "CH_CTL_L": {
+              "reads": 0,
+              "writes": 1555,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8667466986794718,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.733493397360928
+            },
+            "CH_BLOCK_TS": {
+              "reads": 0,
+              "writes": 1555,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8667466986794718,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.733493397360816
+            },
+            "CH_SAR_L": {
+              "reads": 0,
+              "writes": 1555,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8667466986794718,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.7334933973596702
+            },
+            "CH_DAR_L": {
+              "reads": 0,
+              "writes": 1555,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8667466986794718,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.7334933973561486
+            },
+            "COMMON_INTSTATUS": {
+              "reads": 1333,
+              "writes": 0,
+              "reads_pf": 1.6002400960384153,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.2004801920788015,
+              "write_cyc_pf": 0.0
+            },
+            "CH_LLP_L": {
+              "reads": 0,
+              "writes": 148,
+              "reads_pf": 0.0,
+              "writes_pf": 0.17767106842737096,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.35534213685471394
+            },
+            "CH_CFG_L": {
+              "reads": 0,
+              "writes": 107,
+              "reads_pf": 0.0,
+              "writes_pf": 0.12845138055222088,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.2569027611053083
+            },
+            "CH_CFG_H": {
+              "reads": 0,
+              "writes": 107,
+              "reads_pf": 0.0,
+              "writes_pf": 0.12845138055222088,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.25690276110438587
+            },
+            "CH_CTL_H": {
+              "reads": 0,
+              "writes": 54,
+              "reads_pf": 0.0,
+              "writes_pf": 0.06482593037214886,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.12965186074376664
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 685.8895097238905,
+              "insns_pf": 472.33493397358944,
+              "dma_cyc_pf": 164.56469987995592,
+              "dma_insns_pf": 103.62064825930372
+            },
+            {
+              "func": "dw_dma2_xfer2_ul",
+              "cyc_pf": 99.07683073229192,
+              "insns_pf": 63.71788715486195,
+              "dma_cyc_pf": 99.07683073229192,
+              "dma_insns_pf": 63.71788715486195
+            },
+            {
+              "func": "dw_dma2_submit_async.constprop.0",
+              "cyc_pf": 87.73109243697363,
+              "insns_pf": 58.57262905162065,
+              "dma_cyc_pf": 87.73109243697363,
+              "dma_insns_pf": 58.57262905162065
+            },
+            {
+              "func": "dw_dma2_submit_sdio_tx3",
+              "cyc_pf": 77.804321728687,
+              "insns_pf": 52.75870348139256,
+              "dma_cyc_pf": 77.804321728687,
+              "dma_insns_pf": 52.75870348139256
+            },
+            {
+              "func": "dw_dma2_xfer",
+              "cyc_pf": 67.67827130852277,
+              "insns_pf": 44.635054021608646,
+              "dma_cyc_pf": 67.67827130852277,
+              "dma_insns_pf": 44.635054021608646
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 45.90516206482909,
+              "insns_pf": 32.39975990396159,
+              "dma_cyc_pf": 45.90516206482909,
+              "dma_insns_pf": 32.39975990396159
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 258.3120581032376,
+              "insns_pf": 178.21368547418967,
+              "dma_cyc_pf": 30.369747899158774,
+              "dma_insns_pf": 19.690276110444177
+            },
+            {
+              "func": "dw_dma2_fence_tag",
+              "cyc_pf": 20.40216086434605,
+              "insns_pf": 13.301320528211285,
+              "dma_cyc_pf": 20.40216086434605,
+              "dma_insns_pf": 13.301320528211285
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 97.29531812725439,
+              "insns_pf": 72.95798319327731,
+              "dma_cyc_pf": 17.764705882353837,
+              "dma_insns_pf": 13.152460984393757
+            },
+            {
+              "func": "dw_dma2_xfer_other",
+              "cyc_pf": 13.078031212484687,
+              "insns_pf": 8.34813925570228,
+              "dma_cyc_pf": 13.078031212484687,
+              "dma_insns_pf": 8.34813925570228
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 20.092715486194766,
+              "insns_pf": 12.663865546218487,
+              "dma_cyc_pf": 11.253295078031478,
+              "dma_insns_pf": 7.567827130852341
+            },
+            {
+              "func": "dw_dma2_wait_seq",
+              "cyc_pf": 9.044417767106786,
+              "insns_pf": 7.045618247298919,
+              "dma_cyc_pf": 8.901560624249644,
+              "dma_insns_pf": 6.926770708283313
+            },
+            {
+              "func": "dw_dma2_submit_async_other.constprop.0",
+              "cyc_pf": 7.687875150059406,
+              "insns_pf": 5.63625450180072,
+              "dma_cyc_pf": 7.687875150059406,
+              "dma_insns_pf": 5.63625450180072
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 16.513805522208468,
+              "insns_pf": 10.83673469387755,
+              "dma_cyc_pf": 6.774309723889248,
+              "dma_insns_pf": 4.815126050420168
+            },
+            {
+              "func": "sdio_wait_reap_tag.part.0",
+              "cyc_pf": 3.5558223289316846,
+              "insns_pf": 2.744297719087635,
+              "dma_cyc_pf": 3.5558223289316846,
+              "dma_insns_pf": 2.744297719087635
+            },
+            {
+              "func": "dw_dma2_flush_staged",
+              "cyc_pf": 2.657863145258384,
+              "insns_pf": 1.7322929171668668,
+              "dma_cyc_pf": 2.657863145258384,
+              "dma_insns_pf": 1.7322929171668668
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 17.600929891956874,
+              "insns_pf": 10.823529411764707,
+              "dma_cyc_pf": 2.484097238895631,
+              "dma_insns_pf": 1.0396158463385354
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 2.3241296518606327,
+              "insns_pf": 1.382953181272509,
+              "dma_cyc_pf": 2.3241296518606327,
+              "dma_insns_pf": 1.382953181272509
+            },
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 0.9423769507807592,
+              "insns_pf": 0.7923169267707083,
+              "dma_cyc_pf": 0.9423769507807592,
+              "dma_insns_pf": 0.7923169267707083
+            },
+            {
+              "func": "dw_dma2_poll_all",
+              "cyc_pf": 4.141656662664563,
+              "insns_pf": 2.9015606242497,
+              "dma_cyc_pf": 0.2929171668666349,
+              "dma_insns_pf": 0.19807923169267708
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 6.2785114045619626,
+              "insns_pf": 4.211284513805523,
+              "dma_cyc_pf": 0.07683073229305692,
+              "dma_insns_pf": 0.057623049219687875
+            },
+            {
+              "func": "dw_dma2_recompute_done_seq",
+              "cyc_pf": 0.08403361344536418,
+              "insns_pf": 0.07082833133253301,
+              "dma_cyc_pf": 0.0468187274909964,
+              "dma_insns_pf": 0.03961584633853541
+            },
+            {
+              "func": "dw_dma2_completed_cnt",
+              "cyc_pf": 1.9711884753930349,
+              "insns_pf": 1.4765906362545018,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            },
+            {
+              "func": "dw_dma2_wait_all",
+              "cyc_pf": 1.4981992797104315,
+              "insns_pf": 1.063625450180072,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        }
+      },
+      "Os": {
+        "natacc_target": {
+          "frames": 833,
+          "egress_mbps": 255.89190606907033,
+          "cyc_total_per_frame": 1824.9915966386554,
+          "cyc_dma_per_frame": 617.6014381752699,
+          "poll_spin_cyc_per_frame": 60.91236494597874,
+          "poll_spin_mmio_cyc_per_frame": 30.45618247299107,
+          "poll_spin_loop_cyc_per_frame": 30.45618247298767,
+          "poll_spin_iters_per_frame": 15.228091236494597,
+          "poll_first_check_cnt_per_frame": 5.8655462184873945,
+          "poll_first_check_cyc_per_frame": 11.7310924369731,
+          "pure_active_dma_cyc_per_frame": 556.6890732292912,
+          "mmio_reads_per_frame": 22.62064825930372,
+          "mmio_writes_per_frame": 19.893157262905163,
+          "mmio_read_cyc_per_frame": 45.24129651861114,
+          "mmio_write_cyc_per_frame": 39.78631452579933,
+          "mmio_total_cyc_per_frame": 85.02761104441046,
+          "fence_wo_per_frame": 0.0,
+          "fence_ir_per_frame": 0.0,
+          "fence_dma_wo_per_frame": 0.0,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.0,
+          "dlm_writes_dma_per_frame": 43.509003601440575,
+          "dlm_reads_dma_per_frame": 80.70588235294117,
+          "dlm_write_cyc_dma_per_frame": 43.509003601440575,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 3174,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 14771,
+              "writes": 0,
+              "reads_pf": 17.732292917166866,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 35.464585834332766,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 3174,
+              "reads_pf": 0.0,
+              "writes_pf": 3.810324129651861,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.620648259306991
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 3174,
+              "reads_pf": 0.0,
+              "writes_pf": 3.810324129651861,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.620648259302912
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 3174,
+              "reads_pf": 0.0,
+              "writes_pf": 3.810324129651861,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.620648259302813
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 3174,
+              "reads_pf": 0.0,
+              "writes_pf": 3.810324129651861,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.620648259299151
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 3174,
+              "reads_pf": 0.0,
+              "writes_pf": 3.810324129651861,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.62064825929686
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 2800,
+              "writes": 0,
+              "reads_pf": 3.361344537815126,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 6.722689075631399,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1272,
+              "writes": 0,
+              "reads_pf": 1.5270108043217288,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.054021608646979,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 701,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8415366146458584,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.6830732292905985
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 215.082833133262,
+              "insns_pf": 131.0924369747899,
+              "dma_cyc_pf": 215.082833133262,
+              "dma_insns_pf": 131.0924369747899
+            },
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 600.9663599039498,
+              "insns_pf": 416.82112845138056,
+              "dma_cyc_pf": 134.40936374549315,
+              "dma_insns_pf": 96.59423769507804
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 57.882352941167134,
+              "insns_pf": 32.540216086434576,
+              "dma_cyc_pf": 57.882352941167134,
+              "dma_insns_pf": 32.540216086434576
+            },
+            {
+              "func": "dma2_fence_tag",
+              "cyc_pf": 41.67466986794386,
+              "insns_pf": 22.016806722689076,
+              "dma_cyc_pf": 41.67466986794386,
+              "dma_insns_pf": 22.016806722689076
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 224.93030540216137,
+              "insns_pf": 154.85234093637456,
+              "dma_cyc_pf": 34.08163265305561,
+              "dma_insns_pf": 22.02641056422569
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 33.46818727490725,
+              "insns_pf": 21.872749099639854,
+              "dma_cyc_pf": 33.46818727490725,
+              "dma_insns_pf": 21.872749099639854
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 24.38655462185508,
+              "insns_pf": 19.851140456182474,
+              "dma_cyc_pf": 24.079231692683305,
+              "dma_insns_pf": 19.60144057623049
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 19.051620648258407,
+              "insns_pf": 15.241296518607443,
+              "dma_cyc_pf": 19.051620648258407,
+              "dma_insns_pf": 15.241296518607443
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 88.81392557023025,
+              "insns_pf": 65.8547418967587,
+              "dma_cyc_pf": 11.575030012006536,
+              "dma_insns_pf": 8.136854741896759
+            },
+            {
+              "func": "dma2_wait_seq",
+              "cyc_pf": 10.693877551026317,
+              "insns_pf": 8.016806722689076,
+              "dma_cyc_pf": 10.649459783919477,
+              "dma_insns_pf": 7.9843937575030015
+            },
+            {
+              "func": "dma2_submit_async",
+              "cyc_pf": 10.086434573829322,
+              "insns_pf": 10.040816326530612,
+              "dma_cyc_pf": 10.086434573829322,
+              "dma_insns_pf": 10.040816326530612
+            },
+            {
+              "func": "dl_account_consumed",
+              "cyc_pf": 8.012004801921131,
+              "insns_pf": 5.99639855942377,
+              "dma_cyc_pf": 7.954381752701388,
+              "dma_insns_pf": 5.953181272509004
+            },
+            {
+              "func": "dma2_completed_cnt",
+              "cyc_pf": 6.717887154865062,
+              "insns_pf": 4.697478991596639,
+              "dma_cyc_pf": 6.669867947181708,
+              "dma_insns_pf": 4.663865546218488
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 7.654853301320239,
+              "insns_pf": 4.626650660264105,
+              "dma_cyc_pf": 4.141654261704621,
+              "dma_insns_pf": 2.689075630252101
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 10.566626650659474,
+              "insns_pf": 6.822328931572629,
+              "dma_cyc_pf": 3.6902761104435906,
+              "dma_insns_pf": 2.63625450180072
+            },
+            {
+              "func": "dma1_read_entry",
+              "cyc_pf": 1.723889555822301,
+              "insns_pf": 1.0180072028811524,
+              "dma_cyc_pf": 1.723889555822301,
+              "dma_insns_pf": 1.0180072028811524
+            },
+            {
+              "func": "sdio_wait_reap_tag.part.0",
+              "cyc_pf": 0.9771908763505963,
+              "insns_pf": 0.7322929171668667,
+              "dma_cyc_pf": 0.9771908763505963,
+              "dma_insns_pf": 0.7322929171668667
+            },
+            {
+              "func": "sdio_wait_sync_counters",
+              "cyc_pf": 0.4369747899159664,
+              "insns_pf": 0.2809123649459784,
+              "dma_cyc_pf": 0.40336134453781514,
+              "dma_insns_pf": 0.25930372148859543
+            },
+            {
+              "func": "dma2_wait_all",
+              "cyc_pf": 0.7394957983193279,
+              "insns_pf": 0.5294117647058824,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        },
+        "natacc_cmdq": {
+          "frames": 833,
+          "egress_mbps": 246.85215484337294,
+          "cyc_total_per_frame": 1893.1512605042017,
+          "cyc_dma_per_frame": 629.0324067226892,
+          "poll_spin_cyc_per_frame": 56.09603841536598,
+          "poll_spin_mmio_cyc_per_frame": 28.048019207684305,
+          "poll_spin_loop_cyc_per_frame": 28.048019207681676,
+          "poll_spin_iters_per_frame": 14.024009603841536,
+          "poll_first_check_cnt_per_frame": 5.903961584633853,
+          "poll_first_check_cyc_per_frame": 11.807923169263852,
+          "pure_active_dma_cyc_per_frame": 572.9363683073232,
+          "mmio_reads_per_frame": 21.4921968787515,
+          "mmio_writes_per_frame": 20.176470588235293,
+          "mmio_read_cyc_per_frame": 42.9843937574998,
+          "mmio_write_cyc_per_frame": 40.35294117646972,
+          "mmio_total_cyc_per_frame": 83.33733493396953,
+          "fence_wo_per_frame": 0.01920768307322929,
+          "fence_ir_per_frame": 0.0024009603841536613,
+          "fence_dma_wo_per_frame": 0.01920768307322929,
+          "fence_dma_ir_per_frame": 0.0,
+          "fence_dma_cyc_per_frame": 0.010804321728649549,
+          "dlm_writes_dma_per_frame": 45.28211284513805,
+          "dlm_reads_dma_per_frame": 84.015606242497,
+          "dlm_write_cyc_dma_per_frame": 45.28211284513805,
+          "fw_dw_kicks": 0,
+          "fw_dw_single_xfers": 0,
+          "fw_dw_lli_chains": 0,
+          "fw_dw_lli_descs": 0,
+          "fw_dma2_kicks": 3219,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 0,
+          "dw_hw_llis": 0,
+          "mmio_by_reg": {
+            "LEG_ERR_STAT": {
+              "reads": 13764,
+              "writes": 0,
+              "reads_pf": 16.523409363745497,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 33.046818727490574,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_SG_PTR": {
+              "reads": 0,
+              "writes": 3219,
+              "reads_pf": 0.0,
+              "writes_pf": 3.864345738295318,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.728691476593795
+            },
+            "LEG_DST": {
+              "reads": 0,
+              "writes": 3219,
+              "reads_pf": 0.0,
+              "writes_pf": 3.864345738295318,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.728691476591125
+            },
+            "LEG_LEN": {
+              "reads": 0,
+              "writes": 3219,
+              "reads_pf": 0.0,
+              "writes_pf": 3.864345738295318,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.728691476589742
+            },
+            "LEG_CTRL": {
+              "reads": 0,
+              "writes": 3219,
+              "reads_pf": 0.0,
+              "writes_pf": 3.864345738295318,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.728691476588834
+            },
+            "LEG_SRC": {
+              "reads": 0,
+              "writes": 3219,
+              "reads_pf": 0.0,
+              "writes_pf": 3.864345738295318,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 7.728691476587645
+            },
+            "LEG_SEQ_DONE": {
+              "reads": 2836,
+              "writes": 0,
+              "reads_pf": 3.404561824729892,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 6.809123649457576,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_0x02c": {
+              "reads": 1303,
+              "writes": 0,
+              "reads_pf": 1.5642256902761105,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.1284513805516476,
+              "write_cyc_pf": 0.0
+            },
+            "LEG_STATUS": {
+              "reads": 0,
+              "writes": 712,
+              "reads_pf": 0.0,
+              "writes_pf": 0.8547418967587035,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 1.709483793518581
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 217.82953181272126,
+              "insns_pf": 132.7779111644658,
+              "dma_cyc_pf": 217.82953181272126,
+              "dma_insns_pf": 132.7779111644658
+            },
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 594.9586633853552,
+              "insns_pf": 411.9579831932773,
+              "dma_cyc_pf": 134.00960384153598,
+              "dma_insns_pf": 95.984393757503
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 55.863145258105654,
+              "insns_pf": 31.63625450180072,
+              "dma_cyc_pf": 55.863145258105654,
+              "dma_insns_pf": 31.63625450180072
+            },
+            {
+              "func": "dma2_fence_tag",
+              "cyc_pf": 39.588235294116274,
+              "insns_pf": 20.98199279711885,
+              "dma_cyc_pf": 39.588235294116274,
+              "dma_insns_pf": 20.98199279711885
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 224.9363078031231,
+              "insns_pf": 154.85234093637456,
+              "dma_cyc_pf": 34.05162064826557,
+              "dma_insns_pf": 22.02641056422569
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 33.88595438175263,
+              "insns_pf": 22.0984393757503,
+              "dma_cyc_pf": 33.88595438175263,
+              "dma_insns_pf": 22.0984393757503
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 25.097238895554412,
+              "insns_pf": 20.334933973589436,
+              "dma_cyc_pf": 24.48259303721096,
+              "dma_insns_pf": 19.835534213685474
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 19.322929171670737,
+              "insns_pf": 15.457382953181272,
+              "dma_cyc_pf": 19.322929171670737,
+              "dma_insns_pf": 15.457382953181272
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 88.72268907563533,
+              "insns_pf": 65.8547418967587,
+              "dma_cyc_pf": 11.585834333735171,
+              "dma_insns_pf": 8.136854741896759
+            },
+            {
+              "func": "dma2_wait_seq",
+              "cyc_pf": 10.769507803119893,
+              "insns_pf": 8.081632653061224,
+              "dma_cyc_pf": 10.578631452579565,
+              "dma_insns_pf": 7.9411764705882355
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 18.88863385354078,
+              "insns_pf": 11.430972388955583,
+              "dma_cyc_pf": 10.490990156061788,
+              "dma_insns_pf": 6.804321728691477
+            },
+            {
+              "func": "dma2_submit_async",
+              "cyc_pf": 10.166866746697758,
+              "insns_pf": 10.105642256902762,
+              "dma_cyc_pf": 10.166866746697758,
+              "dma_insns_pf": 10.105642256902762
+            },
+            {
+              "func": "dl_account_consumed",
+              "cyc_pf": 7.959183673471329,
+              "insns_pf": 5.99639855942377,
+              "dma_cyc_pf": 7.655462184875878,
+              "dma_insns_pf": 5.769507803121249
+            },
+            {
+              "func": "dma2_completed_cnt",
+              "cyc_pf": 6.506602641056618,
+              "insns_pf": 4.571428571428571,
+              "dma_cyc_pf": 6.445378151260756,
+              "dma_insns_pf": 4.529411764705882
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 12.18247298919596,
+              "insns_pf": 7.889555822328932,
+              "dma_cyc_pf": 4.141656662663277,
+              "dma_insns_pf": 2.9831932773109244
+            },
+            {
+              "func": "sdio_wait_reap_tag.part.0",
+              "cyc_pf": 3.969987995198163,
+              "insns_pf": 3.0564225690276112,
+              "dma_cyc_pf": 3.969987995198163,
+              "dma_insns_pf": 3.0564225690276112
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 16.522594957983404,
+              "insns_pf": 10.410564225690276,
+              "dma_cyc_pf": 2.046818727491094,
+              "dma_insns_pf": 1.368547418967587
+            },
+            {
+              "func": "cmdq_submit_copy.constprop.0",
+              "cyc_pf": 1.515006002400918,
+              "insns_pf": 0.9411764705882353,
+              "dma_cyc_pf": 1.515006002400918,
+              "dma_insns_pf": 0.9411764705882353
+            },
+            {
+              "func": "sdio_wait_sync_counters",
+              "cyc_pf": 1.1428571428570589,
+              "insns_pf": 0.7346938775510204,
+              "dma_cyc_pf": 1.0732292917166026,
+              "dma_insns_pf": 0.6914765906362546
+            },
+            {
+              "func": "cmdq_park_dl_miss",
+              "cyc_pf": 5.986794717887155,
+              "insns_pf": 4.052821128451381,
+              "dma_cyc_pf": 0.3289315726290935,
+              "dma_insns_pf": 0.24969987995198079
+            },
+            {
+              "func": "dma2_wait_all",
+              "cyc_pf": 0.8427370948382565,
+              "insns_pf": 0.5726290516206483,
+              "dma_cyc_pf": 0.0,
+              "dma_insns_pf": 0.0
+            }
+          ]
+        },
+        "natacc_cmdq_dw": {
+          "frames": 833,
+          "egress_mbps": 229.83181808834962,
+          "cyc_total_per_frame": 2036.0084033613446,
+          "cyc_dma_per_frame": 733.3378343337293,
+          "poll_spin_cyc_per_frame": 90.71788715486284,
+          "poll_spin_mmio_cyc_per_frame": 35.90396158463637,
+          "poll_spin_loop_cyc_per_frame": 54.813925570226466,
+          "poll_spin_iters_per_frame": 17.951980792316927,
+          "poll_first_check_cnt_per_frame": 3.168067226890756,
+          "poll_first_check_cyc_per_frame": 6.336134453790345,
+          "pure_active_dma_cyc_per_frame": 642.6199471788666,
+          "mmio_reads_per_frame": 21.120048019207683,
+          "mmio_writes_per_frame": 9.350540216086435,
+          "mmio_read_cyc_per_frame": 42.240096038426714,
+          "mmio_write_cyc_per_frame": 18.701080432166858,
+          "mmio_total_cyc_per_frame": 60.941176470593575,
+          "fence_wo_per_frame": 1.6626650660264106,
+          "fence_ir_per_frame": 1.5366146458583434,
+          "fence_dma_wo_per_frame": 1.6626650660264106,
+          "fence_dma_ir_per_frame": 1.481392557022809,
+          "fence_dma_cyc_per_frame": 2.253301320524536,
+          "dlm_writes_dma_per_frame": 65.19207683073229,
+          "dlm_reads_dma_per_frame": 106.84633853541416,
+          "dlm_write_cyc_dma_per_frame": 65.19207683073229,
+          "fw_dw_kicks": 1647,
+          "fw_dw_single_xfers": 1505,
+          "fw_dw_lli_chains": 142,
+          "fw_dw_lli_descs": 1116,
+          "fw_dma2_kicks": 2621,
+          "fw_dma2_sg_chains": 0,
+          "fw_dma2_sg_descs": 0,
+          "dw_hw_xfers": 1647,
+          "dw_hw_llis": 1116,
+          "mmio_by_reg": {
+            "CHEN_L": {
+              "reads": 16315,
+              "writes": 1369,
+              "reads_pf": 19.585834333733494,
+              "writes_pf": 1.6434573829531813,
+              "read_cyc_pf": 39.171668667472844,
+              "write_cyc_pf": 3.2869147659078997
+            },
+            "CH_DAR_L": {
+              "reads": 0,
+              "writes": 1505,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8067226890756303,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.613445378151205
+            },
+            "CH_SAR_L": {
+              "reads": 0,
+              "writes": 1505,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8067226890756303,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.613445378150981
+            },
+            "CH_BLOCK_TS": {
+              "reads": 0,
+              "writes": 1505,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8067226890756303,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.6134453781488984
+            },
+            "CH_CTL_L": {
+              "reads": 0,
+              "writes": 1505,
+              "reads_pf": 0.0,
+              "writes_pf": 1.8067226890756303,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 3.6134453781470395
+            },
+            "COMMON_INTSTATUS": {
+              "reads": 1278,
+              "writes": 0,
+              "reads_pf": 1.5342136854741897,
+              "writes_pf": 0.0,
+              "read_cyc_pf": 3.068427370953872,
+              "write_cyc_pf": 0.0
+            },
+            "CH_LLP_L": {
+              "reads": 0,
+              "writes": 142,
+              "reads_pf": 0.0,
+              "writes_pf": 0.17046818727490998,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.3409363745488975
+            },
+            "CH_CFG_L": {
+              "reads": 0,
+              "writes": 103,
+              "reads_pf": 0.0,
+              "writes_pf": 0.12364945978391356,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.24729891956799482
+            },
+            "CH_CFG_H": {
+              "reads": 0,
+              "writes": 103,
+              "reads_pf": 0.0,
+              "writes_pf": 0.12364945978391356,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.24729891956781314
+            },
+            "CH_CTL_H": {
+              "reads": 0,
+              "writes": 52,
+              "reads_pf": 0.0,
+              "writes_pf": 0.062424969987995196,
+              "read_cyc_pf": 0.0,
+              "write_cyc_pf": 0.12484993997613016
+            }
+          },
+          "top_dma_funcs": [
+            {
+              "func": "process_dl_batch",
+              "cyc_pf": 621.5078208883534,
+              "insns_pf": 413.84033613445376,
+              "dma_cyc_pf": 155.93211260504015,
+              "dma_insns_pf": 94.86914765906363
+            },
+            {
+              "func": "dw_dma2_xfer2_ul",
+              "cyc_pf": 101.46938775510361,
+              "insns_pf": 62.82953181272509,
+              "dma_cyc_pf": 101.46938775510361,
+              "dma_insns_pf": 62.82953181272509
+            },
+            {
+              "func": "dw_dma2_submit_sdio_tx3",
+              "cyc_pf": 90.30252100840266,
+              "insns_pf": 58.17046818727491,
+              "dma_cyc_pf": 90.30252100840266,
+              "dma_insns_pf": 58.17046818727491
+            },
+            {
+              "func": "dw_dma2_submit_async.constprop.0",
+              "cyc_pf": 78.03961584633963,
+              "insns_pf": 50.83673469387755,
+              "dma_cyc_pf": 78.03961584633963,
+              "dma_insns_pf": 50.83673469387755
+            },
+            {
+              "func": "dw_dma2_xfer",
+              "cyc_pf": 69.42857142857187,
+              "insns_pf": 44.786314525810326,
+              "dma_cyc_pf": 69.42857142857187,
+              "dma_insns_pf": 44.786314525810326
+            },
+            {
+              "func": "dl_push_consumed",
+              "cyc_pf": 50.28931572629147,
+              "insns_pf": 34.30732292917167,
+              "dma_cyc_pf": 50.28931572629147,
+              "dma_insns_pf": 34.30732292917167
+            },
+            {
+              "func": "ul_process_l3_and_dtd",
+              "cyc_pf": 228.3120581032393,
+              "insns_pf": 155.51980792316928,
+              "dma_cyc_pf": 37.398559423779254,
+              "dma_insns_pf": 22.693877551020407
+            },
+            {
+              "func": "dma2_submit_async.part.0",
+              "cyc_pf": 22.424969987996807,
+              "insns_pf": 16.15246098439376,
+              "dma_cyc_pf": 22.424969987996807,
+              "dma_insns_pf": 16.15246098439376
+            },
+            {
+              "func": "dma2_xfer",
+              "cyc_pf": 16.050420168065077,
+              "insns_pf": 11.923169267707083,
+              "dma_cyc_pf": 16.050420168065077,
+              "dma_insns_pf": 11.923169267707083
+            },
+            {
+              "func": "dw_dma2_xfer_other",
+              "cyc_pf": 13.888355342137102,
+              "insns_pf": 8.499399759903962,
+              "dma_cyc_pf": 13.888355342137102,
+              "dma_insns_pf": 8.499399759903962
+            },
+            {
+              "func": "dw_dma2_wait_chan",
+              "cyc_pf": 13.22208883553505,
+              "insns_pf": 8.779111644657863,
+              "dma_cyc_pf": 13.174069627852031,
+              "dma_insns_pf": 8.738295318127252
+            },
+            {
+              "func": "dw_dma2_patch_tail_and_kick.constprop.0",
+              "cyc_pf": 12.169267707084066,
+              "insns_pf": 7.600240096038416,
+              "dma_cyc_pf": 12.169267707084066,
+              "dma_insns_pf": 7.600240096038416
+            },
+            {
+              "func": "step_ul_aggregate",
+              "cyc_pf": 88.69627851139629,
+              "insns_pf": 65.8547418967587,
+              "dma_cyc_pf": 11.559423769508474,
+              "dma_insns_pf": 8.136854741896759
+            },
+            {
+              "func": "dma2_maybe_inject_err",
+              "cyc_pf": 9.141656662664646,
+              "insns_pf": 7.313325330132053,
+              "dma_cyc_pf": 9.141656662664646,
+              "dma_insns_pf": 7.313325330132053
+            },
+            {
+              "func": "dma2_consume_tag_err",
+              "cyc_pf": 7.40696278511589,
+              "insns_pf": 6.082833133253302,
+              "dma_cyc_pf": 7.310924369749744,
+              "dma_insns_pf": 5.99639855942377
+            },
+            {
+              "func": "dw_width_enc",
+              "cyc_pf": 6.6062424969914755,
+              "insns_pf": 6.60984393757503,
+              "dma_cyc_pf": 6.6062424969914755,
+              "dma_insns_pf": 6.60984393757503
+            },
+            {
+              "func": "dw_dma2_reap_done_mask",
+              "cyc_pf": 8.237695078030626,
+              "insns_pf": 5.933973589435774,
+              "dma_cyc_pf": 6.386554621848266,
+              "dma_insns_pf": 4.56062424969988
+            },
+            {
+              "func": "dw_dma2_wait_seq",
+              "cyc_pf": 5.746698679470195,
+              "insns_pf": 4.2953181272509005,
+              "dma_cyc_pf": 5.653061224488203,
+              "dma_insns_pf": 4.225690276110444
+            },
+            {
+              "func": "finalize_sdio_tx",
+              "cyc_pf": 10.687875150059076,
+              "insns_pf": 6.9411764705882355,
+              "dma_cyc_pf": 3.9747899159656885,
+              "dma_insns_pf": 2.858343337334934
+            },
+            {
+              "func": "dma2_wait_seq",
+              "cyc_pf": 4.067226890755408,
+              "insns_pf": 3.3841536614645857,
+              "dma_cyc_pf": 3.3469387755093094,
+              "dma_insns_pf": 2.7827130852340938
+            },
+            {
+              "func": "dw_dma2_fence_tag",
+              "cyc_pf": 3.243697478992295,
+              "insns_pf": 2.452581032412965,
+              "dma_cyc_pf": 3.243697478992295,
+              "dma_insns_pf": 2.452581032412965
+            },
+            {
+              "func": "drain_dl_miss_ready.isra.0",
+              "cyc_pf": 16.97213541416627,
+              "insns_pf": 10.256902761104442,
+              "dma_cyc_pf": 2.4951587034814233,
+              "dma_insns_pf": 1.2148859543817527
+            },
+            {
+              "func": "dma2_submit_async",
+              "cyc_pf": 2.1344537815145754,
+              "insns_pf": 2.085234093637455,
+              "dma_cyc_pf": 2.1344537815145754,
+              "dma_insns_pf": 2.085234093637455
+            },
+            {
+              "func": "drain_sdio_wait_q",
+              "cyc_pf": 3.828627130852526,
+              "insns_pf": 2.3133253301320527,
+              "dma_cyc_pf": 2.0774297719089576,
+              "dma_insns_pf": 1.3445378151260505
+            },
+            {
+              "func": "dw_dma2_submit_async_other.constprop.0",
+              "cyc_pf": 1.9903961584634404,
+              "insns_pf": 1.2713085234093637,
+              "dma_cyc_pf": 1.9903961584634404,
+              "dma_insns_pf": 1.2713085234093637
+            }
+          ]
+        }
+      }
+    }
+  }
+}

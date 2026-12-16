@@ -1,0 +1,1010 @@
+[
+  {
+    "case": "remote_replace",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "O2",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "remote_replace",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "O2",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "remote_replace",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "O2",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "remote_replace",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "Os",
+    "mode": 0,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "remote_replace",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "Os",
+    "mode": 1,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "remote_replace",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "lan_replace",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "port_gen",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "expected_reject": {
+      "101": 12,
+      "102": 12,
+      "103": 12
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "full_cache",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "104": 6,
+      "101": 6,
+      "102": 6,
+      "103": 6
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remove",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_remap",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "expected_reject": {
+      "101": 15,
+      "102": 15,
+      "103": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 2,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "static_unchanged",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 8,
+      "104": 6,
+      "101": 8,
+      "102": 8,
+      "103": 8
+    },
+    "expected_reject": {},
+    "bytes_ok": true,
+    "dl_fwd": 5,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  },
+  {
+    "case": "sibling",
+    "opt": "Os",
+    "mode": 2,
+    "actions": {
+      "100": 6,
+      "101": 6,
+      "113": 6,
+      "110": 15,
+      "112": 15,
+      "111": 7
+    },
+    "expected_reject": {
+      "110": 15,
+      "112": 15
+    },
+    "bytes_ok": true,
+    "dl_fwd": 4,
+    "sim_done": true,
+    "lifecycle_ok": true,
+    "ok": true
+  }
+]
