@@ -115,6 +115,72 @@ def _decode_all_dl_l3(res: dict) -> list[tuple[int, bytes]]:
     return out
 
 
+def test_cache_protection_and_shift(
+    vp_bin: Path, elf: Path, out_dir: Path, opt: str, *, profile: str
+) -> dict:
+    """Protect live elephants without permanently pinning a retired working set."""
+    results = {}
+    for pattern in ("stable", "shift"):
+        sc = generate_traffic_scenario(
+            "T2", [DP_PORT_USB_RNDIS], 50.0,
+            n_flows=67 if pattern == "stable" else 7, duration_ms=1.0,
+        )
+        sc.update(ul_aggregates=[], dl_batches=[], static_rules=[], dma2_mode=1)
+        for i, flow in enumerate(sc["flows"]):
+            flow["idx"] = i * 64 if pattern == "stable" or i < 6 else 1
+        expected = []
+        hot_ids = set()
+
+        def batch(bid: int, at: float, indices: tuple, first_id: int) -> None:
+            packets = []
+            for j, index in enumerate(indices):
+                flow = sc["flows"][index]
+                payload = (first_id + j).to_bytes(4, "little") * 64 + b"X"
+                raw = _make_dl_tcp(flow, payload)
+                packets.append(raw.hex())
+                expected.append((DP_PORT_USB_RNDIS, _expected_dl_l3(flow, raw)))
+                if bid >= 2 and j < 3:
+                    hot_ids.add(first_id + j)
+            sc["dl_batches"].append(dict(
+                batch_id=bid, arrival_us=at, first_frame_id=first_id,
+                now_tick=bid + 1, l3_hex=packets,
+            ))
+
+        # Flow 6 in another set exercises global admission history without
+        # consuming the target set's replacement/protection budget.
+        warm = (0, 1, 2) if pattern == "stable" else (0, 1, 2, 6, 6, 6)
+        batch(0, 10.0, warm, 100)
+        batch(1, 300.0, warm, 200)
+        for i in range(30 if pattern == "stable" else 100):
+            indices = (0, 1, 2, 3 + 2 * i, 4 + 2 * i) if pattern == "stable" else (3, 4, 5, 6, 6, 6)
+            batch(2 + i, 1000.0 + i * 200.0, indices, 1000 + i * len(indices))
+
+        label = f"cache_{pattern}_{profile}_{opt}"
+        res = run_vp_sdio(
+            vp_bin, elf, sc, out_dir, label, irq_mode="irq",
+            tick_us=1000.0, sim_us=30000.0, profile=profile,
+        )
+        comps = res["frame_completions"]
+        hot = [c for c in comps if c["frame_id"] in hot_ids]
+        hits = sum(c["action_code"] == ACT_DL_CACHE_HIT for c in hot)
+        fetches = sum(c["dma1_kicks"] for c in comps)
+        assert res["abi_ok"] and res["sim_done"] and res["lifecycle_ok"], label
+        assert Counter(c["frame_id"] for c in hot) == Counter(hot_ids), label
+        assert len(comps) == len(expected), label
+        assert all(c["action_code"] in (ACT_DL_DMA_HIT, ACT_DL_CACHE_HIT) for c in comps), label
+        assert Counter(_decode_all_dl_l3(res)) == Counter(expected), f"{label}: wire bytes differ"
+        if pattern == "stable":
+            assert hits == 90 and fetches == 63, f"{label}: hits={hits}/90 fetches={fetches}"
+        else:
+            # 95% is an acceptance threshold for this deterministic vector;
+            # conflict aging does not imply a universal wall-clock bound.
+            hot_fetches = sum(c["dma1_kicks"] for c in hot)
+            assert hits >= 285 and hot_fetches <= 15, f"{label}: hits={hits}/300 fetches={hot_fetches}"
+        results[pattern] = dict(hits=hits, hot_frames=len(hot), dma1_kicks=fetches)
+        print(f"[{label}] PASS hot={hits}/{len(hot)}, total DMA1={fetches}", flush=True)
+    return results
+
+
 def _assert_q1_exact_timing(
     res: dict, label: str, *, require_sdio_wire_before_rsp: bool = False
 ) -> dict:
@@ -704,6 +770,8 @@ def main() -> int:
         out_dir = Path(td)
         for opt in opts:
             elf = build_sdio_fw(out_dir, opt=opt)
+            for profile in ("natacc_target", "natacc_cmdq"):
+                test_cache_protection_and_shift(vp_bin, elf, out_dir, opt, profile=profile)
             test_q1_mixed_bypass_and_tick0_wfi(vp_bin, elf, out_dir, opt)
             test_q1_full_wire_overlap_80us(vp_bin, elf, out_dir, opt, profile="natacc_cmdq")
             test_dedup_and_backpressure(vp_bin, elf, out_dir, opt)
