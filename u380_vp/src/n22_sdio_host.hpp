@@ -3060,7 +3060,7 @@ int run_n22_elf_sdio_replay(const N22Boot& boot, const std::string& trace,
     if (resume_profiler && !boot.resume_profile_out.empty()) {
         if (cmdq_dma1 != nullptr) cmdq_dma1->set_rsp_ready_observer(nullptr);
         std::ofstream rfs(boot.resume_profile_out);
-        rfs << resume_profiler->build_json(boot.elf, mhz).dump() << "\n";
+        rfs << resume_profiler->dump_json(boot.elf, mhz) << "\n";
     }
 
     const bool ok = host.abi_ok && host.sim_done && !host.owner_err && !host.buf_overflow_err &&

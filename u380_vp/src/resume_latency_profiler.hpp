@@ -26,35 +26,20 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
+#include "cmdq_rsp_event.hpp"
 #include "n22_rtc_sched.h"
 #include "n22_sdio_abi.h"
 #include "u380_cmd_rsp_ssot.h"
 #include "u380_mem_map.hpp"
 
 namespace u380 {
-
-struct CmdqRspReadyEvent {
-    uint64_t rsp_seq = 0;
-    uint32_t rsp_prod_after = 0;
-    uint32_t queue_epoch = 0;
-    uint32_t cookie = 0;
-    uint16_t opcode = 0;
-    uint8_t  priority = 0;
-    uint32_t status = 0;
-    uint32_t completed_bytes = 0;
-    double   t_publish_ns = 0.0;
-    double   t_accept_ns = 0.0;
-    double   t_eng_start_ns = 0.0;
-    double   t_eng_done_ns = 0.0;
-    double   t_rsp_ready_ns = 0.0;
-};
 
 struct ElfSymInfo {
     uint32_t addr = 0;
@@ -348,9 +333,11 @@ public:
         const uint32_t sdio_h = read_dlm_u32(sdio_wait_head_off_, 0U);
         const uint32_t sdio_t = read_dlm_u32(sdio_wait_tail_off_, 0U);
 
-        /* Record sync refetch completion separately (never merge with async fetch) */
+        /* Record sync CMDQ completion separately: distinguish DL resume refetch vs normal UL sync lookup */
         if (is_sync) {
-            if (active_resume_cid_ < kCtxCount) {
+            const bool is_dl_refetch = (active_resume_cid_ < kCtxCount) &&
+                                       (cur_task == 1U || in_func(last_pc_, syms_.drain_dl_miss_ready));
+            if (is_dl_refetch) {
                 int sidx = ctx_sample_idx_[active_resume_cid_];
                 if (sidx >= 0 && static_cast<size_t>(sidx) < samples_.size()) {
                     samples_[sidx].was_refetch = true;
@@ -358,10 +345,16 @@ public:
                     if (samples_[sidx].sample_kind == "normal" || samples_[sidx].sample_kind == "dedup") {
                         samples_[sidx].sample_kind = "refetch";
                     }
-                    ++refetch_count_;
                 }
             }
-            /* Also store standalone sync_refetch sample for full accounting */
+            if (ev.status != U380_RSP_OK) {
+                ++err_rsp_count_;
+            } else if (is_dl_refetch) {
+                ++refetch_count_;
+            } else {
+                ++sync_ul_lookup_count_;
+            }
+            /* Store standalone sync sample with accurate attribution */
             if (samples_.size() < capacity_) {
                 ResumeLatencySample s;
                 s.rsp_seq = ev.rsp_seq;
@@ -372,8 +365,13 @@ public:
                 s.is_sync_cmd = true;
                 s.rsp_status = ev.status;
                 s.rsp_completed_bytes = ev.completed_bytes;
-                s.sample_kind = (ev.status != U380_RSP_OK) ? "err" : "sync_refetch";
-                if (ev.status == U380_RSP_OK) ++refetch_count_;
+                if (ev.status != U380_RSP_OK) {
+                    s.sample_kind = "err";
+                } else if (is_dl_refetch) {
+                    s.sample_kind = "sync_refetch";
+                } else {
+                    s.sample_kind = (cur_task == 2U) ? "sync_ul_lookup" : "sync_other_lookup";
+                }
                 s.t_publish_ns = ev.t_publish_ns;
                 s.t_accept_ns = ev.t_accept_ns;
                 s.t_eng_start_ns = ev.t_eng_start_ns;
@@ -387,7 +385,7 @@ public:
                 s.sched_lock_at_ready = (lock_cnt > 0U);
                 s.irq_armed_at_ready = irq_armed_;
                 s.in_trap_at_ready = in_trap_;
-                if (active_resume_cid_ < kCtxCount) {
+                if (is_dl_refetch && active_resume_cid_ < kCtxCount) {
                     int pidx = ctx_sample_idx_[active_resume_cid_];
                     if (pidx >= 0 && static_cast<size_t>(pidx) < samples_.size()) {
                         s.fid = samples_[pidx].fid;
@@ -517,10 +515,7 @@ public:
                     s.iss_cyc_at_observed = iss_cyc;
                     s.observer_task = cur_task;
                     s.sched_lock_overlap_ns = compute_lock_overlap(s.t_rsp_ready_ns, after_ns);
-                    if (s.is_sync_cmd && s.t_waiter_ready_ns < 0.0) {
-                        s.t_waiter_ready_ns = after_ns;
-                        s.sim_cyc_at_waiter_ready = sim_cyc;
-                    }
+
                 } else {
                     remaining.push_back(idx);
                 }
@@ -572,6 +567,7 @@ public:
                 }
             } else if (off == sched_cur_task_off_ && len == 4U) {
                 const uint32_t tid = read_dlm_u32(sched_cur_task_off_, 0xFFU);
+                if (tid != 1U) active_resume_cid_ = 0xFFFFFFFFU;
                 if (tid == 0U || tid == 1U) { /* HIGH_REAP or HIGH_DL */
                     for (size_t idx : pending_obs_indices_) {
                         if (idx < samples_.size() && samples_[idx].t_task_dispatch_ns < 0.0 &&
@@ -599,41 +595,44 @@ public:
                     handle_ctx_state_change(cid, old_st, new_st, ts_ns);
                 }
             } else {
-                /* Read of c->eslot_idx (offset 41) inside drain_dl_miss_ready while READY -> RESUME_BEGIN */
-                if (ctx_state_shadow_[cid] == kCtxReady &&
-                    in_ctx <= kCtxOffEslotIdx && (in_ctx + len) > kCtxOffEslotIdx &&
+                /* Genuine RESUME_BEGIN: first metadata read of READY context in drain_dl_miss_ready */
+                const bool touches_meta =
+                    (in_ctx <= kCtxOffEslotIdx && (in_ctx + len) > kCtxOffEslotIdx) ||
+                    (in_ctx <= 48U && (in_ctx + len) > 48U) ||
+                    (in_ctx <= 49U && (in_ctx + len) > 49U) ||
+                    (in_ctx <= kCtxOffEntryIdx && (in_ctx + len) > kCtxOffEntryIdx);
+                if (ctx_state_shadow_[cid] == kCtxReady && touches_meta &&
                     in_func(last_pc_, syms_.drain_dl_miss_ready)) {
                     int sidx = ctx_sample_idx_[cid];
                     if (sidx >= 0 && static_cast<size_t>(sidx) < samples_.size()) {
                         auto& s = samples_[sidx];
-                        if (s.t_first_drain_visit_ns < 0.0) {
-                            s.t_first_drain_visit_ns = ts_ns;
-                        } else {
-                            s.sdio_defer_count++;
+                        /* Treat reads of the same cid in the same drain pass as one resume_begin */
+                        if (active_resume_cid_ != cid || (ts_ns - s.t_resume_begin_ns) > 500.0) {
+                            if (s.t_first_drain_visit_ns < 0.0) {
+                                s.t_first_drain_visit_ns = ts_ns;
+                            } else {
+                                s.sdio_defer_count++;
+                            }
+                            s.t_resume_begin_ns = ts_ns;
+                            s.t_dma2_submit_ns = -1.0;
+                            s.sim_cyc_at_resume_begin = static_cast<uint64_t>(std::llround(ts_ns / period_ns_));
+                            s.iss_cyc_at_resume_begin = iss_cycles_fn ? iss_cycles_fn() : 0ULL;
+                            active_resume_cid_ = cid;
                         }
-                        s.t_resume_begin_ns = ts_ns;
-                        s.t_dma2_submit_ns = -1.0; /* Clear any stale DMA2 write from a prior deferred pass */
-                        s.sim_cyc_at_resume_begin = static_cast<uint64_t>(std::llround(ts_ns / period_ns_));
-                        s.iss_cyc_at_resume_begin = iss_cycles_fn ? iss_cycles_fn() : 0ULL;
-                        active_resume_cid_ = cid;
                     }
                 }
             }
         }
     }
 
-    void on_comp_posted(uint32_t fid, uint32_t action_code, double ts_ns) {
+    void on_comp_posted(uint32_t fid, uint32_t action_code, double /*ts_ns*/) {
         auto it = fid_to_sample_.find(fid);
         if (it == fid_to_sample_.end()) return;
         size_t sidx = it->second;
         if (sidx >= samples_.size()) return;
         auto& s = samples_[sidx];
-        if (s.t_dma2_submit_ns < 0.0) {
-            s.t_dma2_submit_ns = ts_ns;
-        }
         if (action_code != SDI1_ACT_DL_DMA_HIT) {
             s.egress_kind = "punt_or_err";
-            if (s.t_wire_done_ns < 0.0) s.t_wire_done_ns = ts_ns;
         }
     }
 
@@ -649,8 +648,7 @@ public:
         }
     }
 
-    nlohmann::json build_json(const std::string& elf_path, double sim_mhz) {
-        /* Close any open lock interval & finalize integrity checks */
+    std::string dump_json(const std::string& elf_path, double sim_mhz) {
         for (uint32_t cid = 0U; cid < kCtxCount; ++cid) {
             if (ctx_state_shadow_[cid] != kCtxFree) {
                 ++unclosed_waiter_count_;
@@ -663,8 +661,10 @@ public:
         std::vector<double> resume_to_dma2_all, resume_to_wire_all;
         std::unordered_map<std::string, uint32_t> obs_reason_hist, resume_reason_hist, kind_hist;
 
-        nlohmann::json arr = nlohmann::json::array();
-        for (auto& s : samples_) {
+        std::ostringstream samples_ss;
+        samples_ss << "[";
+        for (size_t i = 0; i < samples_.size(); ++i) {
+            auto& s = samples_[i];
             ++kind_hist[s.sample_kind];
             const bool is_normal_or_dedup = (s.sample_kind == "normal" || s.sample_kind == "dedup" || s.sample_kind == "refetch");
 
@@ -724,121 +724,128 @@ public:
                 if (seg_r2wire >= 0.0) resume_to_wire_all.push_back(seg_r2wire);
             }
 
-            arr.push_back({
-                {"rsp_seq", s.rsp_seq},
-                {"rsp_prod_after", s.rsp_prod_after},
-                {"queue_epoch", s.queue_epoch},
-                {"cookie", s.cookie},
-                {"eslot_idx", s.eslot_idx},
-                {"eslot_gen", s.eslot_gen},
-                {"ctx_idx", s.ctx_idx},
-                {"ctx_gen", s.ctx_gen},
-                {"fid", s.fid},
-                {"batch_id", s.batch_id},
-                {"entry_idx", s.entry_idx},
-                {"slot", s.slot},
-                {"dedup_waiter_idx", s.dedup_waiter_idx},
-                {"is_dedup_waiter", s.is_dedup_waiter},
-                {"is_sync_cmd", s.is_sync_cmd},
-                {"rsp_status", s.rsp_status},
-                {"rsp_completed_bytes", s.rsp_completed_bytes},
-                {"sample_kind", s.sample_kind},
-                {"t_park_us", ns_to_us(s.t_park_ns)},
-                {"t_publish_us", ns_to_us(s.t_publish_ns)},
-                {"t_accept_us", ns_to_us(s.t_accept_ns)},
-                {"t_eng_start_us", ns_to_us(s.t_eng_start_ns)},
-                {"t_eng_done_us", ns_to_us(s.t_eng_done_ns)},
-                {"t_rsp_ready_us", ns_to_us(s.t_rsp_ready_ns)},
-                {"t_isr_enter_us", ns_to_us(s.t_isr_enter_ns)},
-                {"t_isr_exit_us", ns_to_us(s.t_isr_exit_ns)},
-                {"t_task_post_us", ns_to_us(s.t_task_post_ns)},
-                {"t_task_dispatch_us", ns_to_us(s.t_task_dispatch_ns)},
-                {"t_rsp_observed_us", ns_to_us(s.t_rsp_observed_ns)},
-                {"t_waiter_ready_us", ns_to_us(s.t_waiter_ready_ns)},
-                {"t_first_drain_visit_us", ns_to_us(s.t_first_drain_visit_ns)},
-                {"t_resume_begin_us", ns_to_us(s.t_resume_begin_ns)},
-                {"t_refetch_done_us", ns_to_us(s.t_refetch_done_ns)},
-                {"t_dma2_submit_us", ns_to_us(s.t_dma2_submit_ns)},
-                {"t_ctx_release_us", ns_to_us(s.t_ctx_release_ns)},
-                {"t_wire_done_us", ns_to_us(s.t_wire_done_ns)},
-                {"seg_ready_to_observed_us", seg_r2o},
-                {"seg_observed_to_waiter_ready_us", seg_o2w},
-                {"seg_waiter_ready_to_resume_us", seg_w2r},
-                {"seg_ready_to_resume_us", seg_r2r},
-                {"seg_resume_to_dma2_submit_us", seg_r2d},
-                {"seg_resume_to_wire_done_us", seg_r2wire},
-                {"sim_cyc_at_ready", s.sim_cyc_at_ready},
-                {"sim_cyc_at_observed", s.sim_cyc_at_observed},
-                {"sim_cyc_at_waiter_ready", s.sim_cyc_at_waiter_ready},
-                {"sim_cyc_at_resume_begin", s.sim_cyc_at_resume_begin},
-                {"iss_cyc_at_ready", s.iss_cyc_at_ready},
-                {"iss_cyc_at_observed", s.iss_cyc_at_observed},
-                {"iss_cyc_at_resume_begin", s.iss_cyc_at_resume_begin},
-                {"cpu_state_at_ready", s.cpu_state_at_ready},
-                {"prio_at_ready", s.prio_at_ready},
-                {"task_at_ready", s.task_at_ready},
-                {"sched_lock_at_ready", s.sched_lock_at_ready},
-                {"irq_armed_at_ready", s.irq_armed_at_ready},
-                {"in_trap_at_ready", s.in_trap_at_ready},
-                {"dl_miss_active_at_ready", s.dl_miss_active_at_ready},
-                {"dl_miss_ready_at_ready", s.dl_miss_ready_at_ready},
-                {"sdio_wait_pending_at_ready", s.sdio_wait_pending_at_ready},
-                {"observer_task", s.observer_task},
-                {"waiters_ahead_at_ready", s.waiters_ahead_at_ready},
-                {"sdio_defer_count", s.sdio_defer_count},
-                {"was_refetch", s.was_refetch},
-                {"sched_lock_overlap_us", s.sched_lock_overlap_ns * 1e-3},
-                {"wait_reason_obs", s.wait_reason_obs},
-                {"wait_reason_resume", s.wait_reason_resume},
-                {"egress_kind", s.egress_kind}
-            });
+            if (i > 0) samples_ss << ",";
+            samples_ss << "{"
+                << "\"rsp_seq\":" << s.rsp_seq
+                << ",\"rsp_prod_after\":" << s.rsp_prod_after
+                << ",\"queue_epoch\":" << s.queue_epoch
+                << ",\"cookie\":" << s.cookie
+                << ",\"eslot_idx\":" << s.eslot_idx
+                << ",\"eslot_gen\":" << s.eslot_gen
+                << ",\"ctx_idx\":" << s.ctx_idx
+                << ",\"ctx_gen\":" << s.ctx_gen
+                << ",\"fid\":" << s.fid
+                << ",\"batch_id\":" << s.batch_id
+                << ",\"entry_idx\":" << s.entry_idx
+                << ",\"slot\":" << s.slot
+                << ",\"dedup_waiter_idx\":" << s.dedup_waiter_idx
+                << ",\"is_dedup_waiter\":" << (s.is_dedup_waiter ? "true" : "false")
+                << ",\"is_sync_cmd\":" << (s.is_sync_cmd ? "true" : "false")
+                << ",\"rsp_status\":" << s.rsp_status
+                << ",\"rsp_completed_bytes\":" << s.rsp_completed_bytes
+                << ",\"sample_kind\":" << json_str(s.sample_kind)
+                << ",\"t_park_us\":" << json_num(ns_to_us(s.t_park_ns))
+                << ",\"t_publish_us\":" << json_num(ns_to_us(s.t_publish_ns))
+                << ",\"t_accept_us\":" << json_num(ns_to_us(s.t_accept_ns))
+                << ",\"t_eng_start_us\":" << json_num(ns_to_us(s.t_eng_start_ns))
+                << ",\"t_eng_done_us\":" << json_num(ns_to_us(s.t_eng_done_ns))
+                << ",\"t_rsp_ready_us\":" << json_num(ns_to_us(s.t_rsp_ready_ns))
+                << ",\"t_isr_enter_us\":" << json_num(ns_to_us(s.t_isr_enter_ns))
+                << ",\"t_isr_exit_us\":" << json_num(ns_to_us(s.t_isr_exit_ns))
+                << ",\"t_task_post_us\":" << json_num(ns_to_us(s.t_task_post_ns))
+                << ",\"t_task_dispatch_us\":" << json_num(ns_to_us(s.t_task_dispatch_ns))
+                << ",\"t_rsp_observed_us\":" << json_num(ns_to_us(s.t_rsp_observed_ns))
+                << ",\"t_waiter_ready_us\":" << json_num(ns_to_us(s.t_waiter_ready_ns))
+                << ",\"t_first_drain_visit_us\":" << json_num(ns_to_us(s.t_first_drain_visit_ns))
+                << ",\"t_resume_begin_us\":" << json_num(ns_to_us(s.t_resume_begin_ns))
+                << ",\"t_refetch_done_us\":" << json_num(ns_to_us(s.t_refetch_done_ns))
+                << ",\"t_dma2_submit_us\":" << json_num(ns_to_us(s.t_dma2_submit_ns))
+                << ",\"t_ctx_release_us\":" << json_num(ns_to_us(s.t_ctx_release_ns))
+                << ",\"t_wire_done_us\":" << json_num(ns_to_us(s.t_wire_done_ns))
+                << ",\"seg_ready_to_observed_us\":" << json_num(seg_r2o)
+                << ",\"seg_observed_to_waiter_ready_us\":" << json_num(seg_o2w)
+                << ",\"seg_waiter_ready_to_resume_us\":" << json_num(seg_w2r)
+                << ",\"seg_ready_to_resume_us\":" << json_num(seg_r2r)
+                << ",\"seg_resume_to_dma2_submit_us\":" << json_num(seg_r2d)
+                << ",\"seg_resume_to_wire_done_us\":" << json_num(seg_r2wire)
+                << ",\"sim_cyc_at_ready\":" << s.sim_cyc_at_ready
+                << ",\"sim_cyc_at_observed\":" << s.sim_cyc_at_observed
+                << ",\"sim_cyc_at_waiter_ready\":" << s.sim_cyc_at_waiter_ready
+                << ",\"sim_cyc_at_resume_begin\":" << s.sim_cyc_at_resume_begin
+                << ",\"iss_cyc_at_ready\":" << s.iss_cyc_at_ready
+                << ",\"iss_cyc_at_observed\":" << s.iss_cyc_at_observed
+                << ",\"iss_cyc_at_resume_begin\":" << s.iss_cyc_at_resume_begin
+                << ",\"cpu_state_at_ready\":" << json_str(s.cpu_state_at_ready)
+                << ",\"prio_at_ready\":" << s.prio_at_ready
+                << ",\"task_at_ready\":" << s.task_at_ready
+                << ",\"sched_lock_at_ready\":" << (s.sched_lock_at_ready ? "true" : "false")
+                << ",\"irq_armed_at_ready\":" << (s.irq_armed_at_ready ? "true" : "false")
+                << ",\"in_trap_at_ready\":" << (s.in_trap_at_ready ? "true" : "false")
+                << ",\"dl_miss_active_at_ready\":" << s.dl_miss_active_at_ready
+                << ",\"dl_miss_ready_at_ready\":" << s.dl_miss_ready_at_ready
+                << ",\"sdio_wait_pending_at_ready\":" << s.sdio_wait_pending_at_ready
+                << ",\"observer_task\":" << s.observer_task
+                << ",\"waiters_ahead_at_ready\":" << s.waiters_ahead_at_ready
+                << ",\"sdio_defer_count\":" << s.sdio_defer_count
+                << ",\"was_refetch\":" << (s.was_refetch ? "true" : "false")
+                << ",\"sched_lock_overlap_us\":" << json_num(s.sched_lock_overlap_ns * 1e-3)
+                << ",\"wait_reason_obs\":" << json_str(s.wait_reason_obs)
+                << ",\"wait_reason_resume\":" << json_str(s.wait_reason_resume)
+                << ",\"egress_kind\":" << json_str(s.egress_kind)
+                << "}";
         }
+        samples_ss << "]";
 
-        return {
-            {"meta", {
-                {"probe_type", "vp_bypass_zero_perturbation"},
-                {"elf_path", elf_path},
-                {"symbols_loaded", symbols_loaded_},
-                {"sim_mhz", sim_mhz},
-                {"period_ns", period_ns_},
-                {"capacity", capacity_},
-                {"sample_count", samples_.size()},
-                {"overflow_dropped", overflow_dropped_},
-                {"fw_ilm_delta_bytes", 0},
-                {"fw_dlm_delta_bytes", 0},
-                {"fw_stack_delta_bytes", 0}
-            }},
-            {"integrity", {
-                {"overflow_dropped", overflow_dropped_},
-                {"unmatched_rsp_count", unmatched_rsp_count_},
-                {"missing_pair_count", missing_pair_count_},
-                {"negative_interval_count", negative_interval_count_},
-                {"stale_drop_count", stale_drop_count_},
-                {"late_epoch_count", late_epoch_count_},
-                {"err_rsp_count", err_rsp_count_},
-                {"refetch_count", refetch_count_},
-                {"unclosed_waiter_count", unclosed_waiter_count_},
-                {"integrity_ok", symbols_loaded_ && overflow_dropped_ == 0U &&
-                                 negative_interval_count_ == 0U && missing_pair_count_ == 0U &&
-                                 unclosed_waiter_count_ == 0U}
-            }},
-            {"summary", {
-                {"kind_hist", kind_hist},
-                {"obs_reason_hist", obs_reason_hist},
-                {"resume_reason_hist", resume_reason_hist},
-                {"ready_to_observed_us", dist_stats(ready_to_obs_all)},
-                {"ready_to_observed_busy_us", dist_stats(ready_to_obs_busy)},
-                {"ready_to_observed_idle_us", dist_stats(ready_to_obs_idle)},
-                {"observed_to_waiter_ready_us", dist_stats(obs_to_wready_all)},
-                {"waiter_ready_to_resume_us", dist_stats(wready_to_resume_all)},
-                {"ready_to_resume_us", dist_stats(ready_to_resume_all)},
-                {"ready_to_resume_busy_us", dist_stats(ready_to_resume_busy)},
-                {"ready_to_resume_idle_us", dist_stats(ready_to_resume_idle)},
-                {"resume_to_dma2_submit_us", dist_stats(resume_to_dma2_all)},
-                {"resume_to_wire_done_us", dist_stats(resume_to_wire_all)}
-            }},
-            {"samples", std::move(arr)}
-        };
+        const bool integrity_ok = symbols_loaded_ && overflow_dropped_ == 0U &&
+                                  negative_interval_count_ == 0U && missing_pair_count_ == 0U &&
+                                  unclosed_waiter_count_ == 0U && unmatched_rsp_count_ == 0U;
+
+        std::ostringstream out;
+        out << "{"
+            << "\"meta\":{"
+            << "\"probe_type\":\"vp_bypass_zero_perturbation\""
+            << ",\"elf_path\":" << json_str(elf_path)
+            << ",\"symbols_loaded\":" << (symbols_loaded_ ? "true" : "false")
+            << ",\"sim_mhz\":" << json_num(sim_mhz)
+            << ",\"period_ns\":" << json_num(period_ns_)
+            << ",\"capacity\":" << capacity_
+            << ",\"sample_count\":" << samples_.size()
+            << ",\"overflow_dropped\":" << overflow_dropped_
+            << ",\"fw_ilm_delta_bytes\":0"
+            << ",\"fw_dlm_delta_bytes\":0"
+            << ",\"fw_stack_delta_bytes\":0"
+            << "},"
+            << "\"integrity\":{"
+            << "\"overflow_dropped\":" << overflow_dropped_
+            << ",\"unmatched_rsp_count\":" << unmatched_rsp_count_
+            << ",\"missing_pair_count\":" << missing_pair_count_
+            << ",\"negative_interval_count\":" << negative_interval_count_
+            << ",\"stale_drop_count\":" << stale_drop_count_
+            << ",\"late_epoch_count\":" << late_epoch_count_
+            << ",\"err_rsp_count\":" << err_rsp_count_
+            << ",\"refetch_count\":" << refetch_count_
+            << ",\"sync_ul_lookup_count\":" << sync_ul_lookup_count_
+            << ",\"unclosed_waiter_count\":" << unclosed_waiter_count_
+            << ",\"integrity_ok\":" << (integrity_ok ? "true" : "false")
+            << "},"
+            << "\"summary\":{"
+            << "\"kind_hist\":" << json_hist(kind_hist)
+            << ",\"obs_reason_hist\":" << json_hist(obs_reason_hist)
+            << ",\"resume_reason_hist\":" << json_hist(resume_reason_hist)
+            << ",\"ready_to_observed_us\":" << dist_stats_json(ready_to_obs_all)
+            << ",\"ready_to_observed_busy_us\":" << dist_stats_json(ready_to_obs_busy)
+            << ",\"ready_to_observed_idle_us\":" << dist_stats_json(ready_to_obs_idle)
+            << ",\"observed_to_waiter_ready_us\":" << dist_stats_json(obs_to_wready_all)
+            << ",\"waiter_ready_to_resume_us\":" << dist_stats_json(wready_to_resume_all)
+            << ",\"ready_to_resume_us\":" << dist_stats_json(ready_to_resume_all)
+            << ",\"ready_to_resume_busy_us\":" << dist_stats_json(ready_to_resume_busy)
+            << ",\"ready_to_resume_idle_us\":" << dist_stats_json(ready_to_resume_idle)
+            << ",\"resume_to_dma2_submit_us\":" << dist_stats_json(resume_to_dma2_all)
+            << ",\"resume_to_wire_done_us\":" << dist_stats_json(resume_to_wire_all)
+            << "},"
+            << "\"samples\":" << samples_ss.str()
+            << "}";
+        return out.str();
     }
 
 private:
@@ -955,7 +962,8 @@ private:
                 s.t_park_ns = ts_ns;
 
                 bool need_pending_obs = false;
-                /* Dedup waiter joining after hardware RSP_READY already fired for this eslot */
+                /* Dedup waiter joining after hardware RSP_READY already fired for this eslot:
+                 * Preserve exact hardware RSP_READY and RSP_OBSERVED from primary sample (zero overwrite/backfill). */
                 if (is_dedup && eidx < kCtxCount && eslot_rsp_sample_idx_[eidx] >= 0) {
                     const auto& prim = samples_[static_cast<size_t>(eslot_rsp_sample_idx_[eidx])];
                     s.rsp_seq = prim.rsp_seq;
@@ -966,25 +974,33 @@ private:
                     s.t_accept_ns = prim.t_accept_ns;
                     s.t_eng_start_ns = prim.t_eng_start_ns;
                     s.t_eng_done_ns = prim.t_eng_done_ns;
-                    s.t_rsp_ready_ns = ts_ns; /* earliest possible resume is park time (RSP already visible) */
-                    s.sim_cyc_at_ready = static_cast<uint64_t>(std::llround(ts_ns / period_ns_));
-                    s.iss_cyc_at_ready = iss_cycles_fn ? iss_cycles_fn() : 0ULL;
-                    s.cpu_state_at_ready = "busy";
-                    s.prio_at_ready = read_dlm_u32(sched_cur_prio_off_, 0xFFU);
-                    s.task_at_ready = read_dlm_u32(sched_cur_task_off_, 0xFFU);
+                    s.t_rsp_ready_ns = prim.t_rsp_ready_ns;
+                    s.sim_cyc_at_ready = prim.sim_cyc_at_ready;
+                    s.iss_cyc_at_ready = prim.iss_cyc_at_ready;
+                    s.cpu_state_at_ready = prim.cpu_state_at_ready;
+                    s.prio_at_ready = prim.prio_at_ready;
+                    s.task_at_ready = prim.task_at_ready;
+                    s.sched_lock_at_ready = prim.sched_lock_at_ready;
+                    s.irq_armed_at_ready = prim.irq_armed_at_ready;
+                    s.in_trap_at_ready = prim.in_trap_at_ready;
+                    s.dl_miss_active_at_ready = prim.dl_miss_active_at_ready;
+                    s.dl_miss_ready_at_ready = prim.dl_miss_ready_at_ready;
+                    s.sdio_wait_pending_at_ready = prim.sdio_wait_pending_at_ready;
+                    if (prim.t_rsp_observed_ns >= 0.0) {
+                        s.t_rsp_observed_ns = prim.t_rsp_observed_ns;
+                        s.sim_cyc_at_observed = prim.sim_cyc_at_observed;
+                        s.iss_cyc_at_observed = prim.iss_cyc_at_observed;
+                        s.observer_task = prim.observer_task;
+                        s.sched_lock_overlap_ns = prim.sched_lock_overlap_ns;
+                    } else {
+                        need_pending_obs = true;
+                    }
                     if (new_st == kCtxReady) {
-                        s.t_rsp_observed_ns = ts_ns;
-                        s.t_waiter_ready_ns = ts_ns;
-                        s.sim_cyc_at_observed = s.sim_cyc_at_ready;
-                        s.sim_cyc_at_waiter_ready = s.sim_cyc_at_ready;
+                        s.t_waiter_ready_ns = ts_ns; /* genuine DLM c->state = READY write timestamp */
+                        s.sim_cyc_at_waiter_ready = static_cast<uint64_t>(std::llround(ts_ns / period_ns_));
                         s.wait_reason_obs = "dedup_already_ready";
-                    } else if (prim.t_rsp_observed_ns >= 0.0) {
-                        s.t_rsp_observed_ns = std::max(ts_ns, prim.t_rsp_observed_ns);
-                        s.sim_cyc_at_observed = static_cast<uint64_t>(std::llround(s.t_rsp_observed_ns / period_ns_));
-                        s.wait_reason_obs = "dedup_joined_after_rsp_ready";
                     } else {
                         s.wait_reason_obs = "dedup_joined_after_rsp_ready";
-                        need_pending_obs = true;
                     }
                 }
 
@@ -1012,21 +1028,61 @@ private:
             if (sidx >= 0 && static_cast<size_t>(sidx) < samples_.size()) {
                 auto& s = samples_[sidx];
                 s.t_ctx_release_ns = ts_ns;
-                if (s.t_resume_begin_ns < 0.0) {
-                    /* Fallback if compiler kept eslot_idx in register */
-                    s.t_resume_begin_ns = (s.t_first_drain_visit_ns >= 0.0) ? s.t_first_drain_visit_ns : ts_ns;
-                    s.sim_cyc_at_resume_begin = static_cast<uint64_t>(std::llround(s.t_resume_begin_ns / period_ns_));
-                    s.iss_cyc_at_resume_begin = iss_cycles_fn ? iss_cycles_fn() : 0ULL;
-                }
+
             }
             if (active_resume_cid_ == cid) active_resume_cid_ = 0xFFFFFFFFU;
             ctx_sample_idx_[cid] = -1;
         }
     }
 
-    static nlohmann::json dist_stats(std::vector<double> vals) {
+    static std::string json_str(const std::string& s) {
+        std::ostringstream oss;
+        oss << "\"";
+        for (unsigned char c : s) {
+            if (c == '\"') oss << "\\\"";
+            else if (c == '\\') oss << "\\\\";
+            else if (c == '\b') oss << "\\b";
+            else if (c == '\f') oss << "\\f";
+            else if (c == '\n') oss << "\\n";
+            else if (c == '\r') oss << "\\r";
+            else if (c == '\t') oss << "\\t";
+            else if (c < 0x20U) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                oss << buf;
+            } else {
+                oss << static_cast<char>(c);
+            }
+        }
+        oss << "\"";
+        return oss.str();
+    }
+
+    static std::string json_num(double v) {
+        if (!std::isfinite(v)) return "-1.0";
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(6) << v;
+        return oss.str();
+    }
+
+    static std::string json_hist(const std::unordered_map<std::string, uint32_t>& m) {
+        std::vector<std::string> keys;
+        keys.reserve(m.size());
+        for (const auto& kv : m) keys.push_back(kv.first);
+        std::sort(keys.begin(), keys.end());
+        std::ostringstream oss;
+        oss << "{";
+        for (size_t i = 0; i < keys.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << json_str(keys[i]) << ":" << m.at(keys[i]);
+        }
+        oss << "}";
+        return oss.str();
+    }
+
+    static std::string dist_stats_json(std::vector<double> vals) {
         if (vals.empty()) {
-            return {{"n", 0}, {"min", 0.0}, {"p50", 0.0}, {"p95", 0.0}, {"p99", 0.0}, {"max", 0.0}, {"mean", 0.0}};
+            return "{\"n\":0,\"min\":0.0,\"p50\":0.0,\"p95\":0.0,\"p99\":0.0,\"max\":0.0,\"mean\":0.0}";
         }
         std::sort(vals.begin(), vals.end());
         double sum = 0.0;
@@ -1038,15 +1094,16 @@ private:
             const double frac = pos - static_cast<double>(lo);
             return vals[lo] * (1.0 - frac) + vals[hi] * frac;
         };
-        return {
-            {"n", vals.size()},
-            {"min", vals.front()},
-            {"p50", pct(0.50)},
-            {"p95", pct(0.95)},
-            {"p99", pct(0.99)},
-            {"max", vals.back()},
-            {"mean", sum / static_cast<double>(vals.size())}
-        };
+        std::ostringstream oss;
+        oss << "{\"n\":" << vals.size()
+            << ",\"min\":" << json_num(vals.front())
+            << ",\"p50\":" << json_num(pct(0.50))
+            << ",\"p95\":" << json_num(pct(0.95))
+            << ",\"p99\":" << json_num(pct(0.99))
+            << ",\"max\":" << json_num(vals.back())
+            << ",\"mean\":" << json_num(sum / static_cast<double>(vals.size()))
+            << "}";
+        return oss.str();
     }
 
     const uint8_t* dlm_raw_ = nullptr;
@@ -1099,6 +1156,7 @@ private:
     uint64_t late_epoch_count_ = 0;
     uint64_t err_rsp_count_ = 0;
     uint64_t refetch_count_ = 0;
+    uint64_t sync_ul_lookup_count_ = 0;
     uint64_t unclosed_waiter_count_ = 0;
 };
 

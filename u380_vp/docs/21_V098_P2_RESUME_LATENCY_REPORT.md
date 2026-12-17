@@ -21,7 +21,7 @@
      - **`RSP_OBSERVED -> WAITER_READY` (`1.25–36.08 us` p50)**：单 miss 时仅 `1.25–2.63 us`；但在 `cache_scale_512f` / `sustain_t4_256f_100ms` 多 miss 突发下，单次 `cmdq_reap_rsps()` 批量串行更新多条 cache 与 context 状态，拉高至 `34–36 us`。
      - **`WAITER_READY -> RESUME_BEGIN` (`16.36–46.02 us` p50，最大单段)**：**80%–91% 归因于 `same_flow_or_fifo_ahead`**（在 `drain_dl_miss_ready()` 中排队等待前方就绪上下文完成 NAT 改写与 DMA2 提交）。
 3. **长尾异常（>150 us）的两大真实根因直接指向 P2 下一批优化优先级**：
-   - **同步重取阻塞（`refetch_invalidation` / `sync_refetch`）**：在 `micro_ctrl_inv_same_flow_order` 中，失效后的 6 个待恢复上下文触发同步阻塞重取（`cookie | 0x80000000U`），将 `WAITER_READY -> RESUME_BEGIN` 推高至 **`420.43 us` p50 / `744.35 us` max (-O2)** 与 **`831.84 us` p50 / `1159.53 us` max (-Os)**。更关键的是，**在无控制失效的 `cache_scale_512f` 中也观测到 `259` 次 `sync_refetch`**（上下文尚未恢复时目标槽位已被 cache 抖动淘汰，被迫回退同步重取）。**失效/淘汰重取异步化具有最直接的长尾收益**。
+   - **同步重取阻塞（`refetch_invalidation` / `sync_refetch`）**：在 `micro_ctrl_inv_same_flow_order` 中，失效后的 6 个待恢复上下文触发同步阻塞重取（`cookie | 0x80000000U`），将 `WAITER_READY -> RESUME_BEGIN` 推高至 **`420.43 us` p50 / `744.35 us` max (-O2)** 与 **`831.84 us` p50 / `1159.53 us` max (-Os)**。更关键的是，**在无控制失效的 `cache_scale_512f` 中也观测到 `259` 次 `sync_ul_lookup`（普通 UL 同步查询，`sync_refetch=0`）**（上下文尚未恢复时目标槽位已被 cache 抖动淘汰，被迫回退同步重取）。**失效/淘汰重取异步化具有最直接的长尾收益**。
    - **SDIO credit 退让（`sdio_credit_defer`）**：在 `res_inflight_1/16` 下，98/256（38.3%）样本因 SDIO credit 不足在 Pass 0 退让，将 `RSP_READY -> RESUME_BEGIN` p99 拉高至 **`174.79–182.87 us` (-O2)**，这是出口流控背压，属于正常边界保护而非调度缺陷。
 
 ---
@@ -141,7 +141,7 @@
 | `micro_q1_40us_boundary` | 0 | 3 (`5.64`/`5.65`) | `idle_wfi_irq_wakeup`: 3 | `immediate_same_slice`: 3 | `normal`: 3 |
 | `t4_256f_miss` | 256 (`33.60`/`37.64`) | 0 | `busy_high_dl_batch`: 250, `busy_isr`: 6 | `same_flow_or_fifo_ahead`: 204, `immediate_same_slice`: 52 | `normal`: 256 |
 | `cache_scale_512f` | 702 (`92.13`/`103.04`) | 0 | `busy_high_dl_batch`: 696, `busy_isr`: 6 | `same_flow_or_fifo_ahead`: 624, `immediate_same_slice`: 78 | `normal`: 702, **`sync_refetch`: 259** |
-| `micro_ctrl_inv_same_flow_order` | 1 (`101.38`) | 6 (`477.17`/`744.35`) | `idle_wfi_irq_wakeup`: 6, `busy_high_dl_batch`: 1 | **`refetch_invalidation`: 6**, `immediate_same_slice`: 1 | `normal`: 1, **`refetch`: 6**, **`sync_refetch`: 7** |
+| `micro_ctrl_inv_same_flow_order` | 1 (`101.38`) | 6 (`477.17`/`850.36`) | `idle_wfi_irq_wakeup`: 6, `busy_high_dl_batch`: 1 | **`refetch_invalidation`: 6**, `immediate_same_slice`: 1 | `normal`: 1, **`refetch`: 6**, **`sync_refetch`: 7** |
 | `res_inflight_1` | 256 (`33.00`/`174.79`) | 0 | `busy_high_dl_batch`: 232, `busy_isr`: 20, `busy_high_reap`: 3, `busy_scheduler_loop`: 1 | **`sdio_credit_defer`: 98**, `same_flow_or_fifo_ahead`: 80, `immediate_same_slice`: 70, `high_reap_to_high_dl_handoff`: 8 | `normal`: 256 |
 | `res_inflight_16` | 256 (`31.72`/`182.87`) | 0 | `busy_high_dl_batch`: 240, `busy_isr`: 13, `busy_high_reap`: 2, `busy_med_ul_sched_lock`: 1 | **`sdio_credit_defer`: 98**, `immediate_same_slice`: 78, `same_flow_or_fifo_ahead`: 74, `high_reap_to_high_dl_handoff`: 6 | `normal`: 256 |
 | `p2_16ctx_dedup_multiwaiter` | 16 (`90.12`/`111.52`) | 0 | `dedup_joined_after_rsp_ready`: 12, `busy_isr`: 4 | `same_flow_or_fifo_ahead`: 15, `immediate_same_slice`: 1 | `normal`: 2, **`dedup`: 14** |

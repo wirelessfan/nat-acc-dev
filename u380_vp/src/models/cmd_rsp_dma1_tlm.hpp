@@ -32,7 +32,7 @@
 #include "perfetto_tracer.hpp"
 #include "u380_cmd_rsp_ssot.h"
 #include "u380_mem_map.hpp"
-#include "../resume_latency_profiler.hpp"
+#include "../cmdq_rsp_event.hpp"
 
 namespace u380 {
 

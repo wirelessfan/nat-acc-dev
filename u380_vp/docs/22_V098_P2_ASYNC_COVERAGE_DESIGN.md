@@ -15,7 +15,7 @@
 根据 `21_V098_P2_RESUME_LATENCY_REPORT.md` 的实测数据，两项异步化工作的投入产出比与风险排序非常清晰：
 
 1. **优先 Batch 2A：中途失效 / 淘汰重取异步化（收益最直接、ILM 增量最小、风险最低）**
-   - 实测证据：`micro_ctrl_inv_same_flow_order` 中，失效触发的同步重取（`cookie | 0x80000000U`）将 `WAITER_READY -> RESUME_BEGIN` 推高至 **`420.43 us` p50 / `744.35 us` max (-O2)** 与 **`831.84 us` p50 / `1159.53 us` max (-Os)**；更重要的是，在无控制失效的 `cache_scale_512f` 中也观测到 **`259` 次 `sync_refetch`**（条目在 waiter 恢复前被 cache 抖动淘汰，被迫阻塞等待重取）。
+   - 实测证据：`micro_ctrl_inv_same_flow_order` 中，失效触发的同步重取（`cookie | 0x80000000U`）将 `WAITER_READY -> RESUME_BEGIN` 推高至 **`526.44 us` p50 / `850.36 us` max (-O2)** 与 **`938.85 us` p50 / `1,266.53 us` max (-Os)**（`micro_ctrl_inv_same_flow_order` 触发 `7` 次 `-O2` / `11` 次 `-Os` 真实 `sync_refetch`）。经精确归因修正后，`cache_scale_512f` 中先前的 `259` 次同步 CMDQ 实为普通 UL 同步查询（`sync_ul_lookup=259`，`sync_refetch=0`），说明高并发混合流下的 UL 同步查询开销同样清晰可见。
    - 架构优势：完全复用现有 DL 16 上下文池、`g_dl_eslot_meta[16]`、去重与保序逻辑，**0 B DLM 上下文池增量**，预计 Andes `-O2` ILM 净增量仅 **`+220 ~ +380 B`**（通过提取公共重入辅助函数可压至 `< 300 B`）。
 2. **随后 Batch 2B：UL Miss 异步化（统一 16 上下文池 + 引用计数 owner 租约）**
    - 实测证据：`t2_mixed_4u32f` / `t4_256f_miss` 中 UL miss 目前走同步 CMDQ 阻塞取表项，在混合大流突发时直接占据 `MED_UL` 临界区并拉高混合时延；但 `busy_med_ul_sched_lock` 在 110 次运行中仅触发 `1/256` 次，说明必须在**不破坏 `T4_297B_125us` `-O2` 250 Mbps 门禁**且**不突破 Andes 2,016 B ILM 红线**的前提下精简实现。
@@ -52,8 +52,8 @@ WAIT_ENTRY --(RSP ok, !stale)--> READY --(drain_dl_miss_ready 检查)--> [有效
 2. **去重多 waiter 合并**：
    - 当 6 个同流 waiter（如 `micro_ctrl_inv_same_flow_order`）同时因一次控制面失效变为 `inv_dirty=1` 时：第 1 个 waiter 释放旧 eslot 并发起 **1 次**新的异步 CMDQ 读；随后第 2..6 个 waiter 在同次或下次 drain 检查时命中该新鲜 `INFLIGHT` eslot，直接置位 `em->waiter_mask |= (1U << cid)`、递增 `em->ref_cnt`，**将 6 次串行 `100 us` 同步重取合并为 1 次异步重取**。
 3. **身份代数与迟到 RSP 隔离**：
-   - 每次发布新重取命令递增 `g_cmdq_async_seq`，生成唯一 `cookie = (epoch << 16) | seq`，并与 `eslot_gen` 绑定。
-   - 若旧 eslot 仍有在途硬件 RSP 迟到，`cmdq_handle_async_rsp()` 通过 `(epoch, cookie, eslot_idx)` 精确校验；旧 eslot `ref_cnt == 0` 且 `stale == 1` 时静默丢弃并回收槽位，绝不误唤醒已迁移到新 eslot 的 waiter。
+   - 严格遵守 `n22_sdio_fw.c` 现有异步 `cookie` 合约：bit 31 固定为 `0`（`0x80000000U` 保留给同步命令）、低 4 bit 为 `eslot_idx`、bit[30:4] 为 27-bit 递增序号：`acookie = ((g_cmdq_async_seq++ & 0x07FFFFFFU) << 4) | ((uint32_t)eid & 0x0FU)`（`g_cmdq_async_seq` 回绕跳过 `0`）；队列代数 `g_cmdq_epoch` 继续独立承载于硬件描述符 `rsp->queue_epoch`，不挤占 `cookie` 位宽。
+   - 若旧 eslot 仍有在途硬件 RSP 迟到，`cmdq_handle_async_rsp()` 通过 `rsp->queue_epoch == g_cmdq_epoch`、`eidx = rsp->cookie & 0x0FU` 及 `em->state == SDI1_ESLOT_INFLIGHT && em->cookie == rsp->cookie` 精确校验；旧 eslot `ref_cnt == 0` 且 `stale == 1` 时静默丢弃并回收槽位，绝不误唤醒已迁移到新 eslot 的 waiter。
 4. **有界重试上限与故障收口**：
    - 使用 `sdi1_dl_miss_ctx_t.rsvd0`（offset 51）低 2 bit 作为 `refetch_cnt`（`0..2`）。在极端高频连续失效下最多异步重取 2 次，超限后走单次兜底并记录 `refetch_fallback_cnt`，确保无活锁、无饥饿。
    - 若异步重取返回硬件错误（`rsp_status != 0` / AXI err），与现有错误隔离契约一致：设置 `c->err_flag = 1`，仅丢弃/上报该出错报文，释放上下文与 eslot，绝不污染同批次其它健康报文。
@@ -67,10 +67,10 @@ WAIT_ENTRY --(RSP ok, !stale)--> READY --(drain_dl_miss_ready 检查)--> [有效
 不新增独立 UL 上下文数组，直接复用 `U380_DLM_PKT_CTX_POOL_ADDR`（`16 × 128 B`）与 `g_dl_eslot_meta[16]`：
 - **配额隔离**：`UL_ASYNC_MAX_CTX = 4`（由 `g_ul_miss_active_cnt` 严格计数），保证 `DL` 在任何高负载下至少保留 `12` 个上下文（`>= 75%` 池容量），防止 UL 突发反压耗尽 DL 池。
 - **字段零膨胀复用**（利用 `sdi1_dl_miss_ctx_t` 现有 11 B 保留槽位，保持 `_Static_assert(sizeof == 128U)` 不变）：
-  - `rsvd0`（1 B）：bit[1:0] = `refetch_cnt`，bit[2] = `is_ul`（0=DL, 1=UL），bit[4:3] = `src_port`（UL 源口）。
-  - `rsvd1[0]`（4 B）：UL `owner_id`（低 16 bit）与 `generation`（高 16 bit）。
+  - `rsvd0`（1 B）：bit[1:0] = `refetch_cnt`，bit[2] = `is_ul`（0=DL, 1=UL），bit[4:3] = `src_port`（UL 源口），bit[7:5] = `dtd_flags`。
+  - `rsvd2`（2 B）：UL `owner_id`（`uint16_t`，无损覆盖 `SDI1_AGG_OWNER_COUNT <= 16`）。
+  - `rsvd1[0]`（4 B）：完整 32-bit `uint32_t generation`（与 `n22_sdio_abi.h` 中 `sdi1_agg_owner_t.generation` / `sdi1_owner_release_t.generation` 位宽完全一致，严禁截断为 16-bit）。
   - `rsvd1[1]`（4 B）：UL L3 帧在聚合缓冲内的 `frame_ddr_addr`（或偏移）。
-  - `rsvd2`（2 B）：UL `dtd_slot_hint` / 标志位。
   - `hdr_copy[64]`：保存 UL 帧头拷贝，避免恢复时二次回读 DDR 头部。
 
 ### 3.2 UL 异步状态机与 DTD / Owner 生命周期闭环
@@ -130,8 +130,8 @@ P1 复验曾暴露过 `MED_UL` 与 `HIGH_DL` 抢占导致的 owner 重复释放�
 | 模块 / 状态项 | 复用现有结构 | 新增静态 DLM (B) | 预计 Andes `-O2` ILM 增量 (B) | 控制手段 |
 |---|---|---:|---:|---|
 | **Batch 2A：失效/淘汰异步重取** | `dl_ctx_pool[16]` (`rsvd0`), `g_dl_eslot_meta[16]`, `g_dl_ctx_fifo[16]`, `cmdq_handle_async_rsp` | **0 B**（计数器并入既有 stats） | **`+220 ~ +380 B`** | 提取 `dl_ctx_rearm_eslot()` 共用函数，避免在 `drain_dl_miss_ready` 内联展开；标 `noinline` 控代码膨胀 |
-| **Batch 2B：UL 异步 miss** | 共享 `dl_ctx_pool[16]` (`is_ul` 配额<=4), `g_dl_eslot_meta[16]`, `cmdq_handle_async_rsp` | **`+48 B`**（`owner_ref[16]` 16B + `owner_gen[16]` 32B） | **`+650 ~ +950 B`** | 复用公共 `cmdq_attach_or_submit_eslot()`，UL 恢复逻辑拆为 `noinline` 函数，**绝不复制** NAT 改写热路径 |
-| **合并总计（2A + 2B）** | 零新增 128B 上下文池，零 ABI 改动 | **`+48 B`**（DLM `14,704 / 24,576 B`） | **`+870 ~ +1,330 B`** | Andes `-O2` ILM 预计 `64,390 ~ 64,850 / 65,536 B`，仍剩余 **`686 ~ 1,146 B`** |
+| **Batch 2B：UL 异步 miss** | 共享 `dl_ctx_pool[16]` (`is_ul` 配额<=4), `g_dl_eslot_meta[16]`, `cmdq_handle_async_rsp` | **`+80 B`**（`uint8_t owner_ref[16]` 16B + `uint32_t owner_gen[16]` 64B） | **`+650 ~ +950 B`** | 复用公共 `cmdq_attach_or_submit_eslot()`，UL 恢复逻辑拆为 `noinline` 函数，**绝不复制** NAT 改写热路径 |
+| **合并总计（2A + 2B）** | 零新增 128B 上下文池，零 ABI 改动 | **`+80 B`**（DLM `14,736 / 24,576 B`） | **`+870 ~ +1,330 B`** | Andes `-O2` ILM 预计 `64,390 ~ 64,850 / 65,536 B`，仍剩余 **`686 ~ 1,146 B`** |
 | **触发降级阈值（Go/No-Go）** | — | DLM 增量 `> 256 B` 触发审查 | 若 Batch 2A 后 Andes `-O2` 剩余 `< 1,500 B`，或 2B 后 `< 512 B` | 优先对冷路径（`cmdq_sync_fetch_entry` 废弃分支、诊断打印）应用 `__attribute__((cold, noinline))` 或仅合入 2A、暂缓 2B |
 
 ---
@@ -142,7 +142,7 @@ P1 复验曾暴露过 `MED_UL` 与 `HIGH_DL` 抢占导致的 owner 重复释放�
 
 1. **Batch 2A（独立分支 + 独立 Windows + Andes 验收）**：
    - 实施中途失效 / cache 淘汰异步重取（`MAX_ASYNC_REFETCH = 2`）。
-   - 验收目标：`micro_ctrl_inv_same_flow_order` `WAITER_READY -> RESUME_BEGIN` p50 从 `420.43 us` 显著下降（目标 `<= 150 us`，合并 6 次串行重取为 1 次）；`cache_scale_512f` `sync_refetch` 从 `259` 降至 `0`（或极低兜底）；Andes `-O2` ILM 增量 `<= 400 B`；`T4_297B_125us ASYNC -O2 >= 250 Mbps`。
+   - 验收目标：`micro_ctrl_inv_same_flow_order` `WAITER_READY -> RESUME_BEGIN` p50 从 `526.44 us`（-O2）/ `938.85 us`（-Os）显著下降（目标 `<= 150 us`，合并 6 次串行重取为 1 次）；`sync_refetch` 归零（或仅留有界兜底）；Andes `-O2` ILM 增量 `<= 400 B`；`T4_297B_125us ASYNC -O2 >= 250 Mbps`。
 2. **Batch 2B（在 2A 合入 `master` 后新切分支实施）**：
    - 实施 UL miss 异步化（共享 16 上下文池、`UL_ASYNC_MAX_CTX = 4`、`owner_ref[]` 租约）。
    - 验收目标：混合 UL+DL 场景（`t2_mixed_4u32f`、`t4_256f_miss`）UL miss 不再同步阻塞；owner 生命周期 100% 闭合无重复释放；Andes `-O2` ILM 剩余 `>= 512 B`；`T4_297B_125us ASYNC -O2 >= 250 Mbps`。

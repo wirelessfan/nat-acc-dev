@@ -42,46 +42,217 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _is_finite_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and (v == v) and abs(float(v)) < 1e300
+
+
+def _recompute_dist(vals: List[float]) -> Dict[str, float]:
+    if not vals:
+        return {"n": 0, "min": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0, "mean": 0.0}
+    sv = sorted(vals)
+    n = len(sv)
+    def pct(q: float) -> float:
+        pos = q * (n - 1)
+        lo = int(pos)
+        hi = min(n - 1, lo + 1)
+        frac = pos - lo
+        return sv[lo] * (1.0 - frac) + sv[hi] * frac
+    return {
+        "n": n,
+        "min": sv[0],
+        "p50": pct(0.50),
+        "p95": pct(0.95),
+        "p99": pct(0.99),
+        "max": sv[-1],
+        "mean": sum(sv) / n,
+    }
+
+
 def validate_resume_profile(rp: Dict[str, Any], expect_cmdq: bool = True) -> Tuple[bool, List[str]]:
     """Strict integrity validator for a --resume-profile JSON payload.
-    Returns (ok, fail_reasons). Fails non-zero on overflow, negative intervals,
-    missing pairs, unclosed waiters, or missing symbols.
+    Verifies schema, counters, timestamp completeness & monotonicity, segment arithmetic,
+    dedup RSP_READY/RSP_OBSERVED invariance, clock-cycle mapping, and summary stats.
     """
     reasons: List[str] = []
-    meta = rp.get("meta", {})
-    integ = rp.get("integrity", {})
+    if not isinstance(rp, dict):
+        return False, ["top-level payload is not a JSON object"]
 
-    if not meta.get("symbols_loaded", False):
-        reasons.append("symbols_loaded=False")
-    if meta.get("fw_ilm_delta_bytes", -1) != 0 or meta.get("fw_dlm_delta_bytes", -1) != 0:
+    meta = rp.get("meta")
+    integ = rp.get("integrity")
+    summary = rp.get("summary")
+    samples = rp.get("samples")
+    if not isinstance(meta, dict) or not isinstance(integ, dict) or not isinstance(summary, dict) or not isinstance(samples, list):
+        return False, ["missing or invalid top-level sections (meta/integrity/summary/samples)"]
+
+    if meta.get("symbols_loaded") is not True:
+        reasons.append("symbols_loaded!=True")
+    if meta.get("fw_ilm_delta_bytes", -1) != 0 or meta.get("fw_dlm_delta_bytes", -1) != 0 or meta.get("fw_stack_delta_bytes", -1) != 0:
         reasons.append("non-zero firmware memory delta in VP-bypass mode")
-    if int(integ.get("overflow_dropped", 0)) > 0:
-        reasons.append(f"buffer overflow_dropped={integ.get('overflow_dropped')}")
-    if int(integ.get("negative_interval_count", 0)) > 0:
-        reasons.append(f"negative_interval_count={integ.get('negative_interval_count')}")
-    if int(integ.get("missing_pair_count", 0)) > 0:
-        reasons.append(f"missing_pair_count={integ.get('missing_pair_count')}")
-    if int(integ.get("unclosed_waiter_count", 0)) > 0:
-        reasons.append(f"unclosed_waiter_count={integ.get('unclosed_waiter_count')}")
-    if int(integ.get("unmatched_rsp_count", 0)) > 0:
-        reasons.append(f"unmatched_rsp_count={integ.get('unmatched_rsp_count')}")
-    if not integ.get("integrity_ok", False):
-        reasons.append("integrity_ok=False")
+    sim_mhz = meta.get("sim_mhz")
+    if not _is_finite_num(sim_mhz) or float(sim_mhz) <= 0.0:
+        reasons.append(f"invalid meta.sim_mhz={sim_mhz}")
+        sim_mhz_f = 200.0
+    else:
+        sim_mhz_f = float(sim_mhz)
 
-    # Verify per-sample monotonicity on normal/dedup/refetch samples
-    samples = rp.get("samples", [])
+    if not isinstance(meta.get("sample_count"), int) or isinstance(meta.get("sample_count"), bool) or meta.get("sample_count") != len(samples):
+        reasons.append(f"meta.sample_count={meta.get('sample_count')} != len(samples)={len(samples)}")
+
+    for key in ("overflow_dropped", "negative_interval_count", "missing_pair_count",
+                "unclosed_waiter_count", "unmatched_rsp_count"):
+        val = integ.get(key)
+        if not isinstance(val, int) or isinstance(val, bool) or val != 0:
+            reasons.append(f"integrity.{key}={val}")
+    if integ.get("integrity_ok") is not True:
+        reasons.append("integrity_ok!=True")
+
     if not expect_cmdq and len(samples) != 0:
         reasons.append(f"unexpected {len(samples)} CMDQ samples on non-CMDQ profile")
+
+    allowed_kinds = {
+        "normal", "dedup", "refetch", "err", "stale_drop", "late_epoch",
+        "sync_refetch", "sync_ul_lookup", "sync_other_lookup"
+    }
+    kind_counts: Dict[str, int] = {}
+    obs_reason_counts: Dict[str, int] = {}
+    res_reason_counts: Dict[str, int] = {}
+    dedup_rsp_ref: Dict[Tuple[int, int, int], Tuple[float, float]] = {}
+
+    r2o_vals: List[float] = []
+    o2w_vals: List[float] = []
+    w2r_vals: List[float] = []
+    r2r_vals: List[float] = []
+
     for idx, s in enumerate(samples):
+        if len(reasons) >= 15:
+            break
+        if not isinstance(s, dict):
+            reasons.append(f"sample[{idx}] is not an object")
+            continue
         kind = s.get("sample_kind", "")
+        if kind not in allowed_kinds:
+            reasons.append(f"sample[{idx}] unknown sample_kind={kind!r}")
+            continue
+        kind_counts[kind] = kind_counts.get(kind, 0) + 1
+
         if kind in ("normal", "dedup", "refetch"):
-            for seg in ("seg_ready_to_observed_us", "seg_observed_to_waiter_ready_us",
-                        "seg_waiter_ready_to_resume_us", "seg_ready_to_resume_us"):
-                val = s.get(seg, -1.0)
-                if val < -1e-6:
-                    reasons.append(f"sample[{idx}] invalid {seg}={val}")
+            # 1. Required raw timestamps must exist, be finite, and >= 0
+            req_ts = (
+                "t_publish_us", "t_accept_us", "t_eng_start_us", "t_eng_done_us",
+                "t_rsp_ready_us", "t_rsp_observed_us", "t_waiter_ready_us",
+                "t_resume_begin_us", "t_ctx_release_us",
+            )
+            ts_map: Dict[str, float] = {}
+            bad_ts = False
+            for tk in req_ts:
+                tv = s.get(tk)
+                if not _is_finite_num(tv) or float(tv) < 0.0:
+                    reasons.append(f"sample[{idx}] missing/invalid {tk}={tv}")
+                    bad_ts = True
                     break
-            if len(reasons) >= 10:
+                ts_map[tk] = float(tv)
+            if bad_ts:
+                continue
+
+            # 2. Raw timestamp monotonicity + reject release-time backfill (t_resume_begin == t_ctx_release)
+            chain = [
+                ("t_publish_us", "t_accept_us"),
+                ("t_accept_us", "t_eng_start_us"),
+                ("t_eng_start_us", "t_eng_done_us"),
+                ("t_eng_done_us", "t_rsp_ready_us"),
+                ("t_rsp_ready_us", "t_rsp_observed_us"),
+                ("t_rsp_observed_us", "t_waiter_ready_us"),
+                ("t_waiter_ready_us", "t_resume_begin_us"),
+            ]
+            for a, b in chain:
+                if ts_map[b] + 1e-6 < ts_map[a]:
+                    reasons.append(f"sample[{idx}] timestamp order violation {a}={ts_map[a]} > {b}={ts_map[b]}")
+                    break
+            if ts_map["t_ctx_release_us"] <= ts_map["t_resume_begin_us"] + 1e-6:
+                reasons.append(
+                    f"sample[{idx}] t_ctx_release_us={ts_map['t_ctx_release_us']} <= t_resume_begin_us={ts_map['t_resume_begin_us']}"
+                )
+
+            # 3. Segment-vs-timestamp arithmetic consistency
+            segs = {
+                "seg_ready_to_observed_us": ts_map["t_rsp_observed_us"] - ts_map["t_rsp_ready_us"],
+                "seg_observed_to_waiter_ready_us": ts_map["t_waiter_ready_us"] - ts_map["t_rsp_observed_us"],
+                "seg_waiter_ready_to_resume_us": ts_map["t_resume_begin_us"] - ts_map["t_waiter_ready_us"],
+                "seg_ready_to_resume_us": ts_map["t_resume_begin_us"] - ts_map["t_rsp_ready_us"],
+            }
+            for sk, exp in segs.items():
+                sv = s.get(sk)
+                if not _is_finite_num(sv) or float(sv) < -1e-6:
+                    reasons.append(f"sample[{idx}] invalid {sk}={sv}")
+                    break
+                if abs(float(sv) - exp) > 2e-3:
+                    reasons.append(f"sample[{idx}] {sk}={sv} disagrees with timestamps ({exp:.6f})")
+                    break
+
+            r2o_vals.append(float(s["seg_ready_to_observed_us"]))
+            o2w_vals.append(float(s["seg_observed_to_waiter_ready_us"]))
+            w2r_vals.append(float(s["seg_waiter_ready_to_resume_us"]))
+            r2r_vals.append(float(s["seg_ready_to_resume_us"]))
+
+            # 4. Dedup RSP_READY & RSP_OBSERVED invariance across shared (epoch, cookie, rsp_seq)
+            key3 = (int(s.get("queue_epoch", -1)), int(s.get("cookie", -1)), int(s.get("rsp_seq", -1)))
+            if key3 in dedup_rsp_ref:
+                ref_r, ref_o = dedup_rsp_ref[key3]
+                if abs(ts_map["t_rsp_ready_us"] - ref_r) > 1e-5:
+                    reasons.append(f"sample[{idx}] dedup RSP_READY mismatch {ts_map['t_rsp_ready_us']} != {ref_r}")
+                if abs(ts_map["t_rsp_observed_us"] - ref_o) > 1e-5:
+                    reasons.append(f"sample[{idx}] dedup RSP_OBSERVED mismatch {ts_map['t_rsp_observed_us']} != {ref_o}")
+            else:
+                dedup_rsp_ref[key3] = (ts_map["t_rsp_ready_us"], ts_map["t_rsp_observed_us"])
+
+            # 5. Clock-cycle mapping & ISS cycle monotonicity
+            for tk, ck in (
+                ("t_rsp_ready_us", "sim_cyc_at_ready"),
+                ("t_rsp_observed_us", "sim_cyc_at_observed"),
+                ("t_waiter_ready_us", "sim_cyc_at_waiter_ready"),
+                ("t_resume_begin_us", "sim_cyc_at_resume_begin"),
+            ):
+                cv = s.get(ck)
+                if not isinstance(cv, int) or isinstance(cv, bool):
+                    reasons.append(f"sample[{idx}] invalid {ck}={cv}")
+                    break
+                if abs(cv - round(ts_map[tk] * sim_mhz_f)) > 2:
+                    reasons.append(f"sample[{idx}] {ck}={cv} disagrees with {tk}*{sim_mhz_f}")
+                    break
+            ic_r = s.get("iss_cyc_at_ready", -1)
+            ic_o = s.get("iss_cyc_at_observed", -1)
+            ic_res = s.get("iss_cyc_at_resume_begin", -1)
+            if not (isinstance(ic_r, int) and isinstance(ic_o, int) and isinstance(ic_res, int) and ic_r <= ic_o <= ic_res):
+                reasons.append(f"sample[{idx}] non-monotonic iss_cyc ({ic_r}, {ic_o}, {ic_res})")
+
+            or_k = str(s.get("wait_reason_obs", ""))
+            rr_k = str(s.get("wait_reason_resume", ""))
+            obs_reason_counts[or_k] = obs_reason_counts.get(or_k, 0) + 1
+            res_reason_counts[rr_k] = res_reason_counts.get(rr_k, 0) + 1
+
+    # 6. Cross-check summary histograms & distribution stats against samples
+    if summary.get("kind_hist") != kind_counts:
+        reasons.append(f"summary.kind_hist mismatch: {summary.get('kind_hist')} != {kind_counts}")
+    if summary.get("obs_reason_hist") != obs_reason_counts:
+        reasons.append("summary.obs_reason_hist mismatch")
+    if summary.get("resume_reason_hist") != res_reason_counts:
+        reasons.append("summary.resume_reason_hist mismatch")
+
+    for sk, arr in (
+        ("ready_to_observed_us", r2o_vals),
+        ("observed_to_waiter_ready_us", o2w_vals),
+        ("waiter_ready_to_resume_us", w2r_vals),
+        ("ready_to_resume_us", r2r_vals),
+    ):
+        rep = summary.get(sk)
+        exp = _recompute_dist(arr)
+        if not isinstance(rep, dict) or rep.get("n") != exp["n"]:
+            reasons.append(f"summary.{sk}.n mismatch")
+            continue
+        for mk in ("min", "p50", "p95", "p99", "max", "mean"):
+            rv = rep.get(mk)
+            if not _is_finite_num(rv) or abs(float(rv) - exp[mk]) > 2e-3:
+                reasons.append(f"summary.{sk}.{mk}={rv} != {exp[mk]:.6f}")
                 break
 
     return (len(reasons) == 0), reasons
@@ -306,22 +477,40 @@ def run_self_test(
         return 1
     print(f"  [PASS] Negative test (buffer overflow cap=4): rejected with dropped={rp_ov['integrity']['overflow_dropped']}")
 
-    # 3b. Negative test: synthetic corrupted payloads
+    # 3b. Negative test: synthetic corrupted payloads (11 classes)
     base_good = json.loads((st_dir / "cal_O2_resume.json").read_text())
-    for label, mutator in (
+    def _corrupt_dedup_rsp(d):
+        s0 = json.loads(json.dumps(d["samples"][0]))
+        s0["sample_kind"] = "dedup"
+        s0["is_dedup_waiter"] = True
+        s0["t_rsp_ready_us"] = s0["t_rsp_ready_us"] + 0.25
+        s0["seg_ready_to_observed_us"] = max(0.0, s0["t_rsp_observed_us"] - s0["t_rsp_ready_us"])
+        s0["seg_ready_to_resume_us"] = max(0.0, s0["t_resume_begin_us"] - s0["t_rsp_ready_us"])
+        d["samples"].append(s0)
+        d["meta"]["sample_count"] = len(d["samples"])
+
+    neg_cases = [
         ("negative_interval", lambda d: d["samples"][0].__setitem__("seg_ready_to_observed_us", -0.5)),
         ("missing_pair", lambda d: d["integrity"].__setitem__("missing_pair_count", 1)),
         ("unmatched_rsp", lambda d: d["integrity"].__setitem__("unmatched_rsp_count", 1)),
         ("unclosed_waiter", lambda d: d["integrity"].__setitem__("unclosed_waiter_count", 1)),
         ("missing_symbols", lambda d: d["meta"].__setitem__("symbols_loaded", False)),
-    ):
+        ("sample_count_mismatch", lambda d: d["meta"].__setitem__("sample_count", len(d["samples"]) + 1)),
+        ("timestamp_order_inversion", lambda d: d["samples"][0].__setitem__("t_waiter_ready_us", d["samples"][0]["t_rsp_observed_us"] - 1.0)),
+        ("segment_arithmetic_tamper", lambda d: d["samples"][0].__setitem__("seg_ready_to_resume_us", d["samples"][0]["seg_ready_to_resume_us"] + 5.0)),
+        ("release_backfill_equal", lambda d: d["samples"][0].__setitem__("t_ctx_release_us", d["samples"][0]["t_resume_begin_us"])),
+        ("sim_cyc_clock_tamper", lambda d: d["samples"][0].__setitem__("sim_cyc_at_ready", d["samples"][0]["sim_cyc_at_ready"] + 50)),
+        ("summary_stats_tamper", lambda d: d["summary"]["ready_to_resume_us"].__setitem__("p50", d["summary"]["ready_to_resume_us"]["p50"] + 10.0)),
+        ("dedup_rsp_ready_overwrite", _corrupt_dedup_rsp),
+    ]
+    for label, mutator in neg_cases:
         corrupted = json.loads(json.dumps(base_good))
         mutator(corrupted)
         ok_c, _ = validate_resume_profile(corrupted, expect_cmdq=True)
         if ok_c:
             print(f"[FAIL] Negative test ({label}) was NOT rejected!")
             return 1
-    print("  [PASS] Negative tests (negative_interval, missing_pair, unmatched_rsp, unclosed_waiter, missing_symbols): all rejected")
+    print(f"  [PASS] Negative tests ({len(neg_cases)} corrupted payload classes): all rejected")
     print("[Self-Test] ALL PASS")
     return 0
 
