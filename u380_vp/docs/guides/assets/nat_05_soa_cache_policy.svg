@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 324" width="980" height="324" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="324" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">N22 DLM SoA 大象流缓存：准入、防抖与有界老化流程</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">64 组 × 4 路 = 9,984 B，零填充 SoA 布局</text>
+  
+  <rect x="24" y="98" width="214" height="152" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="36" y="108" width="56" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="64.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">准入</text>
+  <text x="38" y="146" font-size="13" font-weight="700" fill="#0D1B2A">① 双重准入判断</text>
+  <text x="38" y="167" font-size="10.8" fill="#334155">pkt_len ≥ 256 B 且</text>
+  <text x="38" y="185" font-size="10.8" fill="#334155">同批 (16 KB) 频次 ≥ 2</text>
+  <text x="38" y="203" font-size="10.8" fill="#334155">或 FLT 判定 20 ms 内</text>
+  <text x="38" y="221" font-size="10.8" fill="#334155">为活跃大象流</text>
+  <text x="38" y="239" font-size="10.8" fill="#334155">否则不入缓存</text>
+  <rect x="262" y="98" width="214" height="152" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <rect x="274" y="108" width="56" height="20" rx="10" fill="#B45309"/>
+  <text x="302.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">防抖</text>
+  <text x="276" y="146" font-size="13" font-weight="700" fill="#0D1B2A">② 抗抖动旁路检查</text>
+  <text x="276" y="167" font-size="10.8" fill="#334155">32 次查找滑动窗口</text>
+  <text x="276" y="185" font-size="10.8" fill="#334155">miss ≥ 3 × hit (≥75%)</text>
+  <text x="276" y="203" font-size="10.8" fill="#334155">且目标组已满时:</text>
+  <text x="276" y="221" font-size="10.8" fill="#334155">跳过 7/8 写入</text>
+  <text x="276" y="239" font-size="10.8" fill="#334155">仅放行 1/8 探测</text>
+  <rect x="500" y="98" width="218" height="152" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="512" y="108" width="56" height="20" rx="10" fill="#0F766E"/>
+  <text x="540.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">淘汰</text>
+  <text x="514" y="146" font-size="13" font-weight="700" fill="#0D1B2A">③ 三级淘汰 + 老化</text>
+  <text x="514" y="167" font-size="10.8" fill="#334155">1) 空槽 / 过期槽优先</text>
+  <text x="514" y="185" font-size="10.8" fill="#334155">2) 混合态扫 ref=0</text>
+  <text x="514" y="203" font-size="10.8" fill="#334155">   不清零保护位 ref=1</text>
+  <text x="514" y="221" font-size="10.8" fill="#334155">   并令 rsvd_pad[set]++</text>
+  <text x="514" y="239" font-size="10.8" fill="#334155">3) 达 8 时清零保护位</text>
+  <rect x="742" y="98" width="214" height="152" rx="9" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <rect x="754" y="108" width="56" height="20" rx="10" fill="#15803D"/>
+  <text x="782.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">试用</text>
+  <text x="756" y="146" font-size="13" font-weight="700" fill="#0D1B2A">④ 冷插入试用期</text>
+  <text x="756" y="167" font-size="10.8" fill="#334155">新条目强制置 ref = 0</text>
+  <text x="756" y="185" font-size="10.8" fill="#334155">再次命中才升 ref = 1</text>
+  <text x="756" y="203" font-size="10.8" fill="#334155">防突发短流冲刷热流</text>
+  <text x="756" y="221" font-size="10.8" fill="#334155">复用 rsvd_pad[S]</text>
+  <text x="756" y="239" font-size="10.8" fill="#334155">0 B 额外 DLM 开销</text>
+  <line x1="238" y1="174" x2="260" y2="174" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <line x1="476" y1="174" x2="498" y2="174" stroke="#B45309" stroke-width="2" marker-end="url(#arrAmber)"/>
+  <line x1="718" y1="174" x2="740" y2="174" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
+  <rect x="24" y="268" width="932" height="38" rx="7" fill="#FFFFFF" stroke="#86EFAC"/>
+  <text x="40" y="291" font-size="11.2" fill="#334155">实测收益：稳态大象流保持 <tspan font-weight="700" fill="#15803D">90/90 满命中</tspan>；热点切换从旧方案 <tspan font-weight="700" fill="#DC2626">0% 饿死</tspan> 恢复至 <tspan font-weight="700" fill="#15803D">96%–98.3%</tspan>。</text>
+
+</svg>

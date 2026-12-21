@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 296" width="980" height="296" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="296" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">DMA1 CMD / RSP 双 32 B 描述符字节布局</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">两环各 32 项，合计 2,048 B，生产/消费指针为单调 uint32_t</text>
+  
+  <text x="24" y="99" font-size="12" font-weight="700" fill="#0D1B2A">CMD 描述符 (32 B, 32 B 对齐 · N22 生产 / 硬件消费 · bit31(cookie)=1 同步 / 0 异步)</text>
+  <rect x="24.0" y="108" width="116.5" height="60" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="82.2" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">cookie
+u32</text>
+  <text x="82.2" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x00</text>
+  <rect x="140.5" y="108" width="58.2" height="60" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="169.6" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">op
+u16</text>
+  <text x="169.6" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x04</text>
+  <rect x="198.8" y="108" width="29.1" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="213.3" y="134.4" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">pri</text>
+  <text x="213.3" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x06</text>
+  <rect x="227.9" y="108" width="29.1" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="242.4" y="134.4" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">flg</text>
+  <text x="242.4" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x07</text>
+  <rect x="257.0" y="108" width="116.5" height="60" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="315.2" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">src_addr</text>
+  <text x="315.2" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x08</text>
+  <rect x="373.5" y="108" width="116.5" height="60" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="431.8" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">dst_addr</text>
+  <text x="431.8" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x0C</text>
+  <rect x="490.0" y="108" width="116.5" height="60" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="548.2" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">length</text>
+  <text x="548.2" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x10</text>
+  <rect x="606.5" y="108" width="116.5" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="664.8" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">param0</text>
+  <text x="664.8" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x14</text>
+  <rect x="723.0" y="108" width="116.5" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="781.2" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">param1</text>
+  <text x="781.2" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x18</text>
+  <rect x="839.5" y="108" width="116.5" height="60" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="897.8" y="134.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">epoch</text>
+  <text x="897.8" y="154.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x1C</text>
+  <text x="24" y="203" font-size="12" font-weight="700" fill="#0D1B2A">RSP 完成描述符 (32 B, 32 B 对齐 · 硬件生产 / N22 按 cookie + queue_epoch 校验回收)</text>
+  <rect x="24.0" y="212" width="116.5" height="60" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="82.2" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">cookie
+u32</text>
+  <text x="82.2" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x00</text>
+  <rect x="140.5" y="212" width="116.5" height="60" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="198.8" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">epoch</text>
+  <text x="198.8" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x04</text>
+  <rect x="257.0" y="212" width="116.5" height="60" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="315.2" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">status</text>
+  <text x="315.2" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x08</text>
+  <rect x="373.5" y="212" width="116.5" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="431.8" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">completed_B</text>
+  <text x="431.8" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x0C</text>
+  <rect x="490.0" y="212" width="116.5" height="60" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="548.2" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">result0</text>
+  <text x="548.2" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x10</text>
+  <rect x="606.5" y="212" width="116.5" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="664.8" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">result1(0)</text>
+  <text x="664.8" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x14</text>
+  <rect x="723.0" y="212" width="116.5" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="781.2" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">engine_cycs</text>
+  <text x="781.2" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x18</text>
+  <rect x="839.5" y="212" width="116.5" height="60" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="897.8" y="238.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">detail</text>
+  <text x="897.8" y="258.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x1C</text>
+
+</svg>

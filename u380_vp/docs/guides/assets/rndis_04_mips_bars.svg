@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 290" width="980" height="290" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="290" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">不同包长在 200 MHz / 330 Mbps 下的 CPU 占用对比</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">297 B 小包约耗 145 MIPS，是唯一需要重点优化周期的路径</text>
+  
+  <text x="24" y="106" font-size="11.5" fill="#334155">200 MHz / 330 Mbps / 16 条静态规则满表（-O2，实测来自 05_CALIBRATION_AND_BENCHMARKS.md）</text>
+  <text x="24" y="148" font-size="12" font-weight="700" fill="#0D1B2A">297 B 小包</text>
+  <rect x="130" y="128" width="600" height="30" rx="5" fill="#E2E8F0"/>
+  <rect x="130" y="128" width="439" height="30" rx="5" fill="#B45309"/>
+  <text x="742" y="148" font-size="11.5" font-weight="700" fill="#B45309">73.2% (1,052.7 / 1,440 cyc · 余量 26.8%)</text>
+
+  <text x="24" y="200" font-size="12" font-weight="700" fill="#0D1B2A">512 B 中包</text>
+  <rect x="130" y="180" width="600" height="30" rx="5" fill="#E2E8F0"/>
+  <rect x="130" y="180" width="268" height="30" rx="5" fill="#1B6CA8"/>
+  <text x="742" y="200" font-size="11.5" font-weight="700" fill="#1B6CA8">44.7% (1,108.2 / 2,482 cyc · 余量 55.3%)</text>
+
+  <text x="24" y="252" font-size="12" font-weight="700" fill="#0D1B2A">1460 B 大包</text>
+  <rect x="130" y="232" width="600" height="30" rx="5" fill="#E2E8F0"/>
+  <rect x="130" y="232" width="115" height="30" rx="5" fill="#15803D"/>
+  <text x="742" y="252" font-size="11.5" font-weight="700" fill="#15803D">19.1% (1,353.2 / 7,079 cyc · 余量 80.8%)</text>
+
+</svg>

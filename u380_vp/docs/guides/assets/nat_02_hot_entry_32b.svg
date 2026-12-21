@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 320" width="980" height="320" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="320" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">nat_hot_entry_t（32 B）字节布局与关键字段</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">对齐整齐，便于 DMA1 单次 32 B COPY 搬运进 N22 DLM</text>
+  
+  <text x="24" y="99" font-size="12" font-weight="700" fill="#0D1B2A">nat_hot_entry_t — 严格 32 字节（8,192 条 × 32 B = 256 KB，HyperRAM 基址 0x4000_0000）</text>
+  <rect x="24.0" y="108" width="29.1" height="68" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="38.6" y="137.9" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">flags</text>
+  <text x="38.6" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x00 u8</text>
+  <rect x="53.1" y="108" width="29.1" height="68" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="67.7" y="137.9" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">cidx</text>
+  <text x="67.7" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x01 u8</text>
+  <rect x="82.2" y="108" width="29.1" height="68" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="96.8" y="137.9" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">cgen</text>
+  <text x="96.8" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x02 u8</text>
+  <rect x="111.4" y="108" width="29.1" height="68" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="125.9" y="137.9" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">pgen</text>
+  <text x="125.9" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x03 u8</text>
+  <rect x="140.5" y="108" width="58.2" height="68" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="169.6" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">lan_port</text>
+  <text x="169.6" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x04 u16</text>
+  <rect x="198.8" y="108" width="58.2" height="68" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="227.9" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">rmt_port</text>
+  <text x="227.9" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x06 u16</text>
+  <rect x="257.0" y="108" width="116.5" height="68" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="315.2" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">remote_ip</text>
+  <text x="315.2" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x08 u32</text>
+  <rect x="373.5" y="108" width="116.5" height="68" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="431.8" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">rsvd0 (删csum)</text>
+  <text x="431.8" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x0C u32</text>
+  <rect x="490.0" y="108" width="116.5" height="68" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="548.2" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">ul_hash_key</text>
+  <text x="548.2" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x10 u32</text>
+  <rect x="606.5" y="108" width="58.2" height="68" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="635.6" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">next_idx</text>
+  <text x="635.6" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x14 u16</text>
+  <rect x="664.8" y="108" width="58.2" height="68" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="693.9" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">rsvd1</text>
+  <text x="693.9" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x16 u16</text>
+  <rect x="723.0" y="108" width="233.0" height="68" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="839.5" y="137.9" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">rsvd2[2]</text>
+  <text x="839.5" y="160.4" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0x18..1F</text>
+  <rect x="24" y="198" width="296" height="100" rx="9" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="38" y="223" font-size="13" font-weight="700" fill="#0D1B2A">状态与代际字段 (0x00–0x03)</text>
+  <text x="38" y="244" font-size="10.8" fill="#334155">flags: [0]Valid [1]Est [3:2]Proto [5:4]pdn_id</text>
+  <text x="38" y="262" font-size="10.8" fill="#334155">cidx: 终端池索引 (0..15)</text>
+  <text x="38" y="280" font-size="10.8" fill="#334155">cgen/pgen: 复用递增防旧包串流</text>
+  <rect x="342" y="198" width="296" height="100" rx="9" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <text x="356" y="223" font-size="13" font-weight="700" fill="#0D1B2A">校验和移除 (0x0C–0x0F)</text>
+  <text x="356" y="244" font-size="10.8" fill="#334155">原 csum delta 已置空为 rsvd0</text>
+  <text x="356" y="262" font-size="10.8" fill="#334155">改用 RFC 1624 在线增量计算</text>
+  <text x="356" y="280" font-size="10.8" fill="#334155">减少控制面与快路径状态同步</text>
+  <rect x="660" y="198" width="296" height="100" rx="9" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="674" y="223" font-size="13" font-weight="700" fill="#0D1B2A">溢出链指针 (0x14–0x15)</text>
+  <text x="674" y="244" font-size="10.8" fill="#334155">next_idx: 0xFFFF 表示链尾</text>
+  <text x="674" y="262" font-size="10.8" fill="#334155">仅在 2-Choice 4 槽全满时启用</text>
+  <text x="674" y="280" font-size="10.8" fill="#334155">硬上限 NAT_UL_MAX_CHAIN_LEN = 4</text>
+
+</svg>

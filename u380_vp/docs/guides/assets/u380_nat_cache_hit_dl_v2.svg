@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 680" width="1280" height="680" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <style>
+      .mono { font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace; }
+      .panel-hdr { font-size: 12.5px; font-weight: 700; fill: #0D1B2A; }
+      .panel-sub { font-size: 10px; fill: #64748B; }
+      .mem-tag { font-size: 9.5px; font-weight: 700; fill: #FFFFFF; }
+      .arr-name { font-size: 10.5px; font-weight: 700; fill: #0D1B2A; }
+      .cell-txt { font-size: 9.2px; fill: #334155; }
+      .cell-hdr { font-size: 8.6px; fill: #64748B; font-weight: 700; }
+      .step-num { font-size: 10px; font-weight: 700; fill: #FFFFFF; }
+      .flow-title { font-size: 12.5px; font-weight: 700; fill: #0D1B2A; }
+      .flow-sub { font-size: 10px; fill: #334155; }
+      .flow-code { font-size: 9.5px; fill: #0F766E; font-weight: 600; }
+
+      /* Synchronized 10s loop */
+      @keyframes f1 { 0%,1% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 2%,14% { stroke:#0F766E; stroke-width:2.8; filter:url(#gTeal); } 16%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+      @keyframes f2 { 0%,15% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 17%,30% { stroke:#B45309; stroke-width:2.8; filter:url(#gAmber); } 32%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+      @keyframes f3 { 0%,31% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 33%,46% { stroke:#0F766E; stroke-width:2.8; filter:url(#gTeal); } 48%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+      @keyframes f4 { 0%,47% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 49%,64% { stroke:#16A34A; stroke-width:3.2; filter:url(#gGreen); } 66%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+      @keyframes f5 { 0%,65% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 67%,81% { stroke:#1B6CA8; stroke-width:2.8; filter:url(#gBlue); } 83%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+      @keyframes f6 { 0%,82% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } 84%,97% { stroke:#1B6CA8; stroke-width:2.8; filter:url(#gBlue); } 99%,100% { stroke:#CBD5E1; stroke-width:1.4; filter:none; } }
+
+      @keyframes ulSkip    { 0%,15% { opacity:0.55; } 17%,30% { opacity:0.95; stroke:#EF4444; stroke-width:1.8; } 32%,100% { opacity:0.55; } }
+      @keyframes invRead   { 0%,31% { fill:#FFFFFF; stroke:#CBD5E1; } 33%,46% { fill:#CCFBF1; stroke:#0F766E; stroke-width:2.2; } 48%,100% { fill:#F0FDFA; stroke:#99F6E4; } }
+      @keyframes soaTagHit { 0%,47% { fill:#F8FAFC; stroke:#CBD5E1; } 49%,64% { fill:#DCFCE7; stroke:#16A34A; stroke-width:2.2; } 66%,100% { fill:#F0FDF4; stroke:#86EFAC; } }
+      @keyframes soaRefUp  { 0%,52% { fill:#F8FAFC; stroke:#CBD5E1; } 54%,64% { fill:#BBF7D0; stroke:#15803D; stroke-width:2.2; } 66%,100% { fill:#F0FDF4; stroke:#86EFAC; } }
+      @keyframes dataRead  { 0%,65% { fill:#FFFFFF; stroke:#CBD5E1; } 67%,81% { fill:#DBEAFE; stroke:#1B6CA8; stroke-width:2.2; } 83%,100% { fill:#EFF6FF; stroke:#93C5FD; } }
+      @keyframes hyperSkip { 0%,47% { opacity:0.55; stroke:#94A3B8; } 49%,64% { opacity:0.95; stroke:#EF4444; stroke-width:2; } 66%,100% { opacity:0.55; stroke:#94A3B8; } }
+      @keyframes prog { 0% { width:0px; } 98% { width:1232px; } 100% { width:1232px; } }
+      @keyframes dashFlow { to { stroke-dashoffset: -20; } }
+
+      @keyframes c1 { 0%,1% { opacity:0; } 2%,14% { opacity:1; } 16%,100% { opacity:0; } }
+      @keyframes c2 { 0%,16% { opacity:0; } 17%,30% { opacity:1; } 32%,100% { opacity:0; } }
+      @keyframes c3 { 0%,32% { opacity:0; } 33%,46% { opacity:1; } 48%,100% { opacity:0; } }
+      @keyframes c4 { 0%,48% { opacity:0; } 49%,64% { opacity:1; } 66%,100% { opacity:0; } }
+      @keyframes c5 { 0%,66% { opacity:0; } 67%,81% { opacity:1; } 83%,100% { opacity:0; } }
+      @keyframes c6 { 0%,83% { opacity:0; } 84%,97% { opacity:1; } 99%,100% { opacity:0; } }
+
+      .r1 { animation: f1 10s infinite; }
+      .r2 { animation: f2 10s infinite; }
+      .r3 { animation: f3 10s infinite; }
+      .r4 { animation: f4 10s infinite; }
+      .r5 { animation: f5 10s infinite; }
+      .r6 { animation: f6 10s infinite; }
+      .ulskip{ animation: ulSkip 10s infinite; }
+      .invr  { animation: invRead 10s infinite; }
+      .soahit{ animation: soaTagHit 10s infinite; }
+      .refup { animation: soaRefUp 10s infinite; }
+      .dread { animation: dataRead 10s infinite; }
+      .hskip { animation: hyperSkip 10s infinite; }
+      .prog  { animation: prog 10s linear infinite; }
+      .flow  { stroke-dasharray: 5 5; animation: dashFlow 0.8s linear infinite; }
+      .cap1 { animation: c1 10s infinite; }
+      .cap2 { animation: c2 10s infinite; }
+      .cap3 { animation: c3 10s infinite; }
+      .cap4 { animation: c4 10s infinite; }
+      .cap5 { animation: c5 10s infinite; }
+      .cap6 { animation: c6 10s infinite; }
+    </style>
+
+    <filter id="gTeal" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.5" flood-color="#0F766E" flood-opacity="0.45"/>
+    </filter>
+    <filter id="gAmber" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.5" flood-color="#B45309" flood-opacity="0.45"/>
+    </filter>
+    <filter id="gGreen" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="0" stdDeviation="4.5" flood-color="#16A34A" flood-opacity="0.5"/>
+    </filter>
+    <filter id="gBlue" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.5" flood-color="#1B6CA8" flood-opacity="0.45"/>
+    </filter>
+    <marker id="arrT" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <path id="dlFlowSpine" d="M 784 146 L 784 576" fill="none"/>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1280" height="680" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="0" y="0" width="1280" height="74" rx="14" fill="#0D1B2A"/>
+  <rect x="0" y="60" width="1280" height="14" fill="#0D1B2A"/>
+  <rect x="24" y="18" width="90" height="22" rx="11" fill="#0F766E"/>
+  <text x="69" y="33" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#FFFFFF;">DL · HIT v2</text>
+  <text x="128" y="36" style="font-size:19px;font-weight:700;fill:#FFFFFF;">下行（DL）NAT Cache 命中：片内 / HyperRAM 数据结构访问 + 数据流同步演示</text>
+  <text x="24" y="57" style="font-size:11.5px;fill:#94A3B8;">左：Shared SRAM（免查 UL 表）/ N22 DLM SoA / HyperRAM 真实数组视图　|　右：同步 6 步数据流（0 B 下行哈希表，逆元 6645 O(1) 反解）</text>
+
+  <!-- Top Progress Track -->
+  <rect x="24" y="84" width="1232" height="5" rx="2.5" fill="#E2E8F0"/>
+  <rect x="24" y="84" width="0" height="5" rx="2.5" fill="#0F766E" class="prog"/>
+
+  <!-- =================================================================== -->
+  <!-- LEFT PANEL: DATA STRUCTURE ARRAY ACCESS VIEW                        -->
+  <!-- =================================================================== -->
+  <rect x="24" y="100" width="702" height="512" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="40" y="121" class="panel-hdr">左侧：片内 &amp; 片外内存数据结构访问（精确到槽位、掩码与字节偏移）</text>
+  <text x="710" y="121" text-anchor="end" class="panel-sub">与右侧 S1–S6 严格 10s 同步</text>
+
+  <!-- BLOCK A: Shared SRAM (0x2000_0000) -->
+  <rect x="38" y="132" width="674" height="126" rx="8" fill="#F8FAFC" stroke="#99F6E4" stroke-width="1.2"/>
+  <rect x="38" y="132" width="174" height="20" rx="6" fill="#0F766E"/>
+  <text x="125" y="146" text-anchor="middle" class="mem-tag">Shared SRAM · 0x2000_0000</text>
+  <text x="222" y="146" class="panel-sub mono">ul_hash_table[4096][2] (DL 跳过!) + g_set_inv_gen[64] (必读)</text>
+
+  <!-- ul_hash_table SKIPPED in DL -->
+  <rect x="48" y="160" width="654" height="58" rx="6" fill="#F1F5F9" class="ulskip" stroke="#CBD5E1" stroke-dasharray="5 4"/>
+  <text x="60" y="182" class="arr-name mono" style="fill:#64748B;">ul_hash_table[4096][2] (32 KB) — 下行完全免查</text>
+  <text x="60" y="201" class="cell-txt mono" style="fill:#64748B;">DL 无需 FNV 哈希：5 条 RV32E 指令直接用逆元 6645 从 wan_port 反解 entry_idx 与 port_gen</text>
+  <rect x="550" y="170" width="140" height="38" rx="6" fill="#FFFFFF" stroke="#EF4444" stroke-width="1.1"/>
+  <text x="620" y="187" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#DC2626;">✕ S2 免查 SRAM 表</text>
+  <text x="620" y="201" text-anchor="middle" style="font-size:9px;fill:#64748B;">下行哈希表 = 0 B</text>
+
+  <!-- g_set_inv_gen[64] strip -->
+  <text x="48" y="242" class="arr-name mono">g_set_inv_gen[64]</text>
+  <rect x="176" y="229" width="76" height="19" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="214" y="242" text-anchor="middle" class="cell-txt mono">[17]=0x04</text>
+  <rect x="256" y="229" width="104" height="19" rx="3" class="invr" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="308" y="242" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#0F766E;">[18]=0x0007</text>
+  <rect x="364" y="229" width="76" height="19" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="402" y="242" text-anchor="middle" class="cell-txt mono">[19]=0x0C</text>
+  <text x="448" y="242" class="cell-hdr mono" style="fill:#0F766E;">← S3 ACQUIRE 读</text>
+
+  <!-- BLOCK B: N22 DLM (0x1000_0000) SoA SW Cache -->
+  <rect x="38" y="268" width="674" height="214" rx="8" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.3"/>
+  <rect x="38" y="268" width="160" height="20" rx="6" fill="#0F766E"/>
+  <text x="118" y="282" text-anchor="middle" class="mem-tag">N22 DLM · 0x1000_0000</text>
+  <text x="208" y="282" class="panel-sub mono">nat_sw_elephant_cache_t (SoA 零填充 · 64×4=9,984 B · 当前访问 set=18)</text>
+
+  <!-- SoA Row 1: tag_idx[18][0..3] -->
+  <text x="48" y="309" class="arr-name mono">tag_idx[18][4]</text>
+  <text x="150" y="309" class="cell-hdr">(u16)</text>
+  <rect x="192" y="295" width="98" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="241" y="309" text-anchor="middle" class="cell-txt mono">W0: 0x021A</text>
+  <rect x="296" y="295" width="108" height="20" rx="3" class="soahit" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="350" y="309" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#15803D;">W1: 0x04D2 ✓</text>
+  <rect x="410" y="295" width="98" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="459" y="309" text-anchor="middle" class="cell-txt mono">W2: 0x089F</text>
+  <rect x="514" y="295" width="92" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="560" y="309" text-anchor="middle" class="cell-txt mono">W3: 0x110C</text>
+  <text x="614" y="309" class="cell-hdr mono" style="fill:#15803D;">← S4 比对</text>
+
+  <!-- SoA Row 2: cached_gen[18][0..3] -->
+  <text x="48" y="335" class="arr-name mono">cached_gen[18][4]</text>
+  <rect x="192" y="321" width="98" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="241" y="335" text-anchor="middle" class="cell-txt mono">W0: 0x0007</text>
+  <rect x="296" y="321" width="108" height="20" rx="3" class="soahit" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="350" y="335" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#15803D;">W1: 0x0007 ✓</text>
+  <rect x="410" y="321" width="98" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="459" y="335" text-anchor="middle" class="cell-txt mono">W2: 0x0006</text>
+  <rect x="514" y="321" width="92" height="20" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="560" y="335" text-anchor="middle" class="cell-txt mono">W3: 0x0007</text>
+  <text x="614" y="335" class="cell-hdr mono" style="fill:#15803D;">== cur_gen</text>
+
+  <!-- SoA Row 3: 4 control u8 fields -->
+  <text x="48" y="365" class="arr-name mono">控制掩码 (4×u8)</text>
+  <rect x="192" y="350" width="114" height="22" rx="3" class="invr" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="249" y="365" text-anchor="middle" class="cell-txt mono">valid: 0b1111</text>
+  <rect x="312" y="350" width="138" height="22" rx="3" class="refup" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="381" y="365" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#15803D;">ref: 0b0101→0b0111</text>
+  <rect x="456" y="350" width="76" height="22" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="494" y="365" text-anchor="middle" class="cell-txt mono">hand: 2</text>
+  <rect x="538" y="350" width="68" height="22" rx="3" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="572" y="365" text-anchor="middle" class="cell-txt mono">age: 0</text>
+  <text x="614" y="365" class="cell-hdr mono" style="fill:#15803D;">← S4 晋升</text>
+
+  <!-- SoA Row 4: data[18][1] 32B nat_hot_entry_t -->
+  <text x="48" y="399" class="arr-name mono">data[18][1] (32 B nat_hot_entry_t 镜像)</text>
+  <text x="336" y="399" class="cell-hdr mono" style="fill:#1B6CA8;">← S5 直读字段，无需 DMA1</text>
+
+  <!-- 32B Byte Strip -->
+  <rect x="48"  y="409" width="52" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="74"  y="424" text-anchor="middle" class="cell-txt mono" style="font-weight:700;">flg:0x07</text>
+  <text x="74"  y="438" text-anchor="middle" class="cell-hdr mono">0x00 u8</text>
+
+  <rect x="102" y="409" width="52" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="128" y="424" text-anchor="middle" class="cell-txt mono">cidx:3</text>
+  <text x="128" y="438" text-anchor="middle" class="cell-hdr mono">0x01 u8</text>
+
+  <rect x="156" y="409" width="52" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="182" y="424" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#1B6CA8;">cgen:2</text>
+  <text x="182" y="438" text-anchor="middle" class="cell-hdr mono">0x02 u8</text>
+
+  <rect x="210" y="409" width="56" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="238" y="424" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#1B6CA8;">pgen:2</text>
+  <text x="238" y="438" text-anchor="middle" class="cell-hdr mono">0x03 u8</text>
+
+  <rect x="268" y="409" width="76" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="306" y="424" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#1B6CA8;">lan:54321</text>
+  <text x="306" y="438" text-anchor="middle" class="cell-hdr mono">0x04 u16</text>
+
+  <rect x="346" y="409" width="72" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="382" y="424" text-anchor="middle" class="cell-txt mono">rmt:443</text>
+  <text x="382" y="438" text-anchor="middle" class="cell-hdr mono">0x06 u16</text>
+
+  <rect x="420" y="409" width="110" height="36" rx="3" class="dread" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="475" y="424" text-anchor="middle" class="cell-txt mono" style="font-weight:700;fill:#1B6CA8;">ip:104.21.8.9</text>
+  <text x="475" y="438" text-anchor="middle" class="cell-hdr mono">0x08 u32</text>
+
+  <rect x="532" y="409" width="84" height="36" rx="3" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="574" y="424" text-anchor="middle" class="cell-txt mono" style="fill:#94A3B8;">rsvd0(删)</text>
+  <text x="574" y="438" text-anchor="middle" class="cell-hdr mono">0x0C u32</text>
+
+  <rect x="618" y="409" width="84" height="36" rx="3" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="660" y="424" text-anchor="middle" class="cell-txt mono" style="fill:#94A3B8;">key/next</text>
+  <text x="660" y="438" text-anchor="middle" class="cell-hdr mono">0x10..1F</text>
+
+  <text x="48" y="465" class="panel-sub mono">反向校验：port_gen==2 &amp;&amp; client_gen==2 &amp;&amp; src_ip==104.21.8.9 → 还原 (client_ip, 54321) + RFC 1624</text>
+
+  <!-- BLOCK C: HyperRAM (0x4000_0000) BYPASSED -->
+  <rect x="38" y="494" width="674" height="104" rx="8" fill="#F1F5F9" class="hskip" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="6 4"/>
+  <rect x="38" y="494" width="174" height="20" rx="6" fill="#64748B"/>
+  <text x="125" y="508" text-anchor="middle" class="mem-tag">HyperRAM · 0x4000_0000</text>
+  <text x="222" y="508" class="panel-sub mono">nat_hot_table[8192] (256 KB · 32 B/条 · N45 Single-Writer 只读热表)</text>
+
+  <rect x="48" y="524" width="490" height="18" rx="3" fill="#E2E8F0" stroke="#CBD5E1"/>
+  <text x="56" y="537" class="cell-txt mono" style="fill:#64748B;">[1233] 0x4000_9A20 : flg=0x03 cidx=1 cgen=4 pgen=1 lan=40120 rmt=80  next=0xFFFF</text>
+
+  <rect x="48" y="546" width="490" height="21" rx="3" fill="#FEE2E2" fill-opacity="0.45" stroke="#EF4444" stroke-dasharray="4 3"/>
+  <text x="56" y="560" class="cell-txt mono" style="fill:#7F1D1D;">[1234] 0x4000_9A40 : flg=0x07 cidx=3 cgen=2 pgen=2 lan=54321 rmt=443 next=0xFFFF</text>
+
+  <rect x="48" y="571" width="490" height="18" rx="3" fill="#E2E8F0" stroke="#CBD5E1"/>
+  <text x="56" y="584" class="cell-txt mono" style="fill:#64748B;">[1235] 0x4000_9A60 : flg=0x03 cidx=2 cgen=1 pgen=0 lan=55102 rmt=443 next=0xFFFF</text>
+
+  <rect x="548" y="530" width="152" height="52" rx="6" fill="#FFFFFF" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="624" y="550" text-anchor="middle" style="font-size:10.5px;font-weight:700;fill:#DC2626;">✕ HIT 时 0 次访问</text>
+  <text x="624" y="566" text-anchor="middle" style="font-size:9px;fill:#64748B;">仅 MISS 时由 DMA1</text>
+  <text x="624" y="577" text-anchor="middle" style="font-size:9px;fill:#64748B;">32 B COPY 读入 DLM</text>
+
+  <!-- =================================================================== -->
+  <!-- RIGHT PANEL: SYNCHRONIZED 6-STEP DATA FLOW DIAGRAM                  -->
+  <!-- =================================================================== -->
+  <rect x="744" y="100" width="512" height="512" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="760" y="121" class="panel-hdr">右侧：同步下行（DL）数据流</text>
+  <text x="1240" y="121" text-anchor="end" class="panel-sub">节点高亮与左侧数组同步</text>
+
+  <line x1="784" y1="194" x2="784" y2="213" stroke="#0F766E" stroke-width="2" class="flow" marker-end="url(#arrT)"/>
+  <line x1="784" y1="274" x2="784" y2="293" stroke="#0F766E" stroke-width="2" class="flow" marker-end="url(#arrT)"/>
+  <line x1="784" y1="354" x2="784" y2="373" stroke="#1B6CA8" stroke-width="2" class="flow" marker-end="url(#arrB)"/>
+  <line x1="784" y1="434" x2="784" y2="453" stroke="#1B6CA8" stroke-width="2" class="flow" marker-end="url(#arrB)"/>
+  <line x1="784" y1="514" x2="784" y2="533" stroke="#1B6CA8" stroke-width="2" class="flow" marker-end="url(#arrB)"/>
+
+  <!-- S1 -->
+  <rect x="760" y="134" width="480" height="60" rx="8" fill="#F8FAFC" class="r1" stroke="#CBD5E1"/>
+  <circle cx="784" cy="164" r="11" fill="#0F766E"/>
+  <text x="784" y="168" text-anchor="middle" class="step-num">S1</text>
+  <text x="806" y="158" class="flow-title">下行帧抵达 N22 DLM Ping（Cellular DTD）</text>
+  <text x="806" y="177" class="flow-sub mono">提取外网目的端口 wan_port (32768..65535)</text>
+
+  <!-- S2 -->
+  <rect x="760" y="214" width="480" height="60" rx="8" fill="#FFFBEB" class="r2" stroke="#CBD5E1"/>
+  <circle cx="784" cy="244" r="11" fill="#B45309"/>
+  <text x="784" y="248" text-anchor="middle" class="step-num">S2</text>
+  <text x="806" y="238" class="flow-title">5 条指令逆置换反解（跳过 SRAM 哈希表）</text>
+  <text x="806" y="257" class="flow-code mono" style="fill:#92400E;">((off&gt;&gt;2)^0x15A3)*6645 &amp; 0x1FFF → idx=1234, pgen=2</text>
+
+  <!-- S3 -->
+  <rect x="760" y="294" width="480" height="60" rx="8" fill="#F8FAFC" class="r3" stroke="#CBD5E1"/>
+  <circle cx="784" cy="324" r="11" fill="#0F766E"/>
+  <text x="784" y="328" text-anchor="middle" class="step-num">S3</text>
+  <text x="806" y="318" class="flow-title">读 g_set_inv_gen[18] + ACQUIRE 屏障</text>
+  <text x="806" y="337" class="flow-code mono">set=1234&amp;63=18 · cur_gen=0x0007 · valid=0b1111</text>
+
+  <!-- S4 -->
+  <rect x="760" y="374" width="480" height="60" rx="8" fill="#F0FDF4" class="r4" stroke="#CBD5E1"/>
+  <circle cx="784" cy="404" r="11" fill="#16A34A"/>
+  <text x="784" y="408" text-anchor="middle" class="step-num">S4</text>
+  <text x="806" y="398" class="flow-title">SoA 4 路比对 → Way 1 CACHE HIT!</text>
+  <text x="806" y="417" class="flow-code mono" style="fill:#15803D;">ref_mask[18] |= (1&lt;&lt;1) · 旁路 HyperRAM[1234]</text>
+
+  <!-- S5 -->
+  <rect x="760" y="454" width="480" height="60" rx="8" fill="#EFF6FF" class="r5" stroke="#CBD5E1"/>
+  <circle cx="784" cy="484" r="11" fill="#1B6CA8"/>
+  <text x="784" y="488" text-anchor="middle" class="step-num">S5</text>
+  <text x="806" y="478" class="flow-title">直读 data[18][1] 校验 gen &amp; 反向 NAT 改写</text>
+  <text x="806" y="497" class="flow-code mono" style="fill:#1B6CA8;">还原 (client_ip, lan:54321) + RFC 1624 校验和</text>
+
+  <!-- S6 -->
+  <rect x="760" y="534" width="480" height="60" rx="8" fill="#F8FAFC" class="r6" stroke="#CBD5E1"/>
+  <circle cx="784" cy="564" r="11" fill="#1B6CA8"/>
+  <text x="784" y="568" text-anchor="middle" class="step-num">S6</text>
+  <text x="806" y="558" class="flow-title">DMA2 (HW_SG 64 B LLI) 发往 USB / SDIO</text>
+  <text x="806" y="577" class="flow-sub mono">全程 0 次 SRAM 哈希 · 0 次 DMA1 / HyperRAM 访存</text>
+
+  <!-- Synchronized Moving Packet Dot -->
+  <circle r="7" fill="#0F766E" stroke="#FFFFFF" stroke-width="2">
+    <animateMotion dur="10s" repeatCount="indefinite"
+      keyPoints="0;0.19;0.37;0.56;0.76;0.96;1"
+      keyTimes="0;0.16;0.32;0.48;0.66;0.83;1"
+      calcMode="linear">
+      <mpath href="#dlFlowSpine"/>
+    </animateMotion>
+  </circle>
+
+  <!-- Bottom Live Synchronized Caption Bar -->
+  <rect x="24" y="622" width="1232" height="42" rx="8" fill="#0D1B2A"/>
+  <text x="44" y="648" style="font-size:12px;font-weight:600;fill:#E2E8F0;" class="cap1">S1：下行帧从 Cellular DTD 入 N22 DLM Ping，仅提取外网目的端口 wan_port</text>
+  <text x="44" y="648" style="font-size:12px;font-weight:600;fill:#FDE68A;" class="cap2">S2：5 条 RV32E 指令逆元 6645 O(1) 反解 idx=1234, pgen=2；左侧 ul_hash_table 全程免查</text>
+  <text x="44" y="648" style="font-size:12px;font-weight:600;fill:#5EEAD4;" class="cap3">S3：读取 Shared SRAM g_set_inv_gen[18]=0x0007 与 DLM valid_mask[18]=0b1111（ACQUIRE 屏障）</text>
+  <text x="44" y="648" style="font-size:12px;font-weight:700;fill:#86EFAC;" class="cap4">S4：DLM SoA Way 1 命中！ref_mask[18] 置位 0b0101→0b0111；HyperRAM[1234] 标记为 HIT 跳过（0 次片外读）</text>
+  <text x="44" y="648" style="font-size:12px;font-weight:600;fill:#93C5FD;" class="cap5">S5：直读 DLM data[18][1] (32 B) 校验 port_gen/client_gen/remote_ip，还原内网 IP/端口与校验和</text>
+  <text x="44" y="648" style="font-size:12px;font-weight:600;fill:#93C5FD;" class="cap6">S6：DMA2 HW_SG 硬件链表发往 USB/SDIO 终端，本帧 SRAM 哈希与片外访存均为 0</text>
+  <text x="1236" y="647" text-anchor="end" style="font-size:10px;fill:#64748B;">10s 左右同步循环</text>
+</svg>

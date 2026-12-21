@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 296" width="980" height="296" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="296" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">USB RNDIS ↔ DTD 双向封装与解封装层级图</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">UL 剥离 58 B 外壳后交 DTD，DL 还原内网五元组后重装 44B+14B 头</text>
+  
+  <text x="24" y="102" font-size="12" font-weight="700" fill="#1B6CA8">上行 UL (PC → USB → N22 剥壳 + SNAT → DTD 纯 L3)</text>
+  <rect x="24.0" y="118" width="167.8" height="48" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="107.9" y="139.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">RNDIS 44B</text>
+  <text x="107.9" y="155.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">头</text>
+  <rect x="191.8" y="118" width="53.4" height="48" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="218.5" y="139.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">Eth 14B</text>
+  <text x="218.5" y="155.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">L2</text>
+  <rect x="245.2" y="118" width="228.8" height="48" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="359.6" y="139.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">IPv4 + TCP/UDP (L3)</text>
+  <text x="359.6" y="155.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">载荷</text>
+  <line x1="478" y1="142" x2="538" y2="142" stroke="#1B6CA8" stroke-width="2.4" marker-end="url(#arrBlue)"/>
+  <rect x="546.0" y="118" width="280.0" height="48" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="686.0" y="139.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">IPv4 + TCP/UDP (L3)</text>
+  <text x="686.0" y="155.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">SNAT 后交 DTD</text>
+
+  <text x="24" y="206" font-size="12" font-weight="700" fill="#0F766E">下行 DL (DTD 纯 L3 → N22 逆置换 DNAT + 重封装 → USB)</text>
+  <rect x="24.0" y="222" width="280.0" height="48" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="164.0" y="243.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">IPv4 + TCP/UDP (L3)</text>
+  <text x="164.0" y="259.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">来自 DTD</text>
+  <line x1="308" y1="246" x2="368" y2="246" stroke="#0F766E" stroke-width="2.4" marker-end="url(#arrTeal)"/>
+  <rect x="376.0" y="222" width="202.5" height="48" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="477.3" y="243.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">RNDIS 44B</text>
+  <text x="477.3" y="259.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">头</text>
+  <rect x="578.5" y="222" width="64.4" height="48" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="610.8" y="243.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">Eth 14B</text>
+  <text x="610.8" y="259.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">L2</text>
+  <rect x="643.0" y="222" width="276.2" height="48" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="781.1" y="243.1" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">IPv4 + TCP/UDP (L3)</text>
+  <text x="781.1" y="259.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">DNAT 后</text>
+  <rect x="919.2" y="222" width="36.8" height="48" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="937.6" y="243.1" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">pad</text>
+  <text x="937.6" y="259.0" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">8B</text>
+
+</svg>

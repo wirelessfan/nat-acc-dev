@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 322" width="980" height="322" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="322" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">N22 数据面四个核心 RTC 任务分工与协作</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">定义位置: firmware/n22_sdio_fw.c:5055–5215</text>
+  
+  <rect x="24" y="98" width="296" height="128" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="36" y="108" width="58" height="20" rx="10" fill="#0F766E"/>
+  <text x="65.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">HIGH</text>
+  <text x="38" y="146" font-size="13" font-weight="700" fill="#0D1B2A">HIGH_REAP (优先级 0)</text>
+  <text x="38" y="167" font-size="10.8" fill="#334155">回收已完成 TX HyperRAM 槽位</text>
+  <text x="38" y="185" font-size="10.8" fill="#334155">处理 Core0 ctrl_inv 失效通知</text>
+  <text x="38" y="203" font-size="10.8" fill="#334155">收割 DMA1 异步 RSP 回执</text>
+  <text x="38" y="221" font-size="10.8" fill="#334155">按需重新唤醒 DL / UL 任务</text>
+  <rect x="342" y="98" width="296" height="128" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <rect x="354" y="108" width="58" height="20" rx="10" fill="#B45309"/>
+  <text x="383.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">HIGH</text>
+  <text x="356" y="146" font-size="13" font-weight="700" fill="#0D1B2A">HIGH_DL (优先级 0)</text>
+  <text x="356" y="167" font-size="10.8" fill="#334155">优先放行 SDIO WAIT 挂起帧</text>
+  <text x="356" y="185" font-size="10.8" fill="#334155">按到达序 drain ready miss 上下文</text>
+  <text x="356" y="203" font-size="10.8" fill="#334155">每切片只处理 1 个 dl_batch</text>
+  <text x="356" y="221" font-size="10.8" fill="#334155">行内快收释放，遇失效回 REAP</text>
+  <rect x="660" y="98" width="296" height="128" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="672" y="108" width="56" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="700.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">MED</text>
+  <text x="674" y="146" font-size="13" font-weight="700" fill="#0D1B2A">MED_UL (优先级 1)</text>
+  <text x="674" y="167" font-size="10.8" fill="#334155">DTD 满深度时非阻塞让出</text>
+  <text x="674" y="185" font-size="10.8" fill="#334155">每切片最多处理 8 帧 mini-batch</text>
+  <text x="674" y="203" font-size="10.8" fill="#334155">逐帧加锁/解锁保护共享窗口</text>
+  <text x="674" y="221" font-size="10.8" fill="#334155">每帧毕检查 HIGH 是否就绪</text>
+  <rect x="24" y="244" width="932" height="58" rx="9" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5"/>
+  <text x="38" y="269" font-size="13" font-weight="700" fill="#0D1B2A">LOW_DIAG (优先级 2 · 仅空闲时执行)</text>
+  <text x="38" y="290" font-size="10.8" fill="#334155">增量式扫描 0xA5A5A5A5 魔数（每次仅 256 words ≈ 4–5 µs），避免一次性扫全栈拉高 HIGH 调度抖动。</text>
+  <line x1="320" y1="162" x2="340" y2="162" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
+  <line x1="638" y1="162" x2="658" y2="162" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+</svg>

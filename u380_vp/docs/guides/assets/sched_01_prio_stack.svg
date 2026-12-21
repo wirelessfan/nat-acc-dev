@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 326" width="980" height="326" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="326" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">N22 3 级固定优先级与单共享栈 QK/SRP 抢占模型</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">高优先级可抢占低优先级，返回时沿栈自然退回</text>
+  
+  <rect x="24" y="96" width="440" height="40" rx="7" fill="#FEE2E2" stroke="#EF4444"/>
+  <text x="244" y="121" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">硬件 ISR (1 级非嵌套，仅清标志 + 发事件)</text>
+  <rect x="24" y="148" width="440" height="44" rx="7" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="244" y="175" text-anchor="middle" font-size="12" font-weight="700" fill="#B45309">HIGH = 0 · HIGH_REAP / HIGH_DL (220 Mbps)</text>
+  <rect x="24" y="204" width="440" height="44" rx="7" fill="#EFF6FF" stroke="#1B6CA8"/>
+  <text x="244" y="231" text-anchor="middle" font-size="12" font-weight="700" fill="#1B6CA8">MED = 1 · MED_UL (110 Mbps)</text>
+  <rect x="24" y="260" width="440" height="44" rx="7" fill="#F1F5F9" stroke="#64748B"/>
+  <text x="244" y="287" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">LOW = 2 · LOW_DIAG (增量栈水位扫描)</text>
+
+  <text x="720" y="106" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0D1B2A">单共享栈 (严格 LIFO，高地址 → 低地址)</text>
+  <rect x="530" y="118" width="380" height="36" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="720" y="141" text-anchor="middle" font-size="11" fill="#334155">LOW_DIAG 栈帧  ← __stack_top</text>
+  <rect x="530" y="154" width="380" height="36" fill="#EFF6FF" stroke="#93C5FD"/>
+  <text x="720" y="177" text-anchor="middle" font-size="11" fill="#1B6CA8">MED_UL 栈帧 (被 HIGH 抢占)</text>
+  <rect x="530" y="190" width="380" height="36" fill="#FFFBEB" stroke="#FCD34D"/>
+  <text x="720" y="213" text-anchor="middle" font-size="11" fill="#B45309">HIGH_DL 栈帧 (被 ISR 抢占)</text>
+  <rect x="530" y="226" width="380" height="36" fill="#FEE2E2" stroke="#FCA5A5"/>
+  <text x="720" y="249" text-anchor="middle" font-size="11" fill="#991B1B">ISR 临时现场  ← 当前 sp</text>
+  <rect x="530" y="268" width="380" height="36" rx="5" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="720" y="290" text-anchor="middle" font-size="10.5" fill="#15803D">同优先级永不互抢 · 零 TCB 与上下文切换汇编</text>
+
+</svg>

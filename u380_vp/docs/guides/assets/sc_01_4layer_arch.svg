@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 376" width="980" height="376" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="376" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">u380_vp SystemC 四层建模架构框图</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">C++17 + SystemC TLM-2.0 LT / 近似周期建模，可选接入 RISC-V VP++</text>
+  
+  <rect x="24" y="90" width="932" height="54" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <text x="38" y="115" font-size="13" font-weight="700" fill="#0D1B2A">1. 宿主控制与回放层 (sc_main.cpp / ul_replay.cpp / bidi_replay.cpp)</text>
+  <text x="38" y="136" font-size="10.8" fill="#334155">负责命令行配置、PCAP/合成流量回放、sc_start() 与旁路观测器 resume_latency_profiler.hpp (0 B 固件扰动)</text>
+  <rect x="24" y="158" width="932" height="54" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="38" y="183" font-size="13" font-weight="700" fill="#0D1B2A">2. CPU 核模型层 (core0_n45_stub.hpp · core2_n22_stub.hpp · n22_vp.cpp / VP++)</text>
+  <text x="38" y="204" font-size="10.8" fill="#334155">N45 控制桩负责 Single-Writer 建表与失效；N22 支持快速行为桩或加载真实 RV32EMAC .elf</text>
+  <rect x="24" y="226" width="932" height="46" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <text x="38" y="251" font-size="13" font-weight="700" fill="#0D1B2A">3. 片上总线层 (axi_xbar_tlm.hpp) — QoS: PHY(15) &gt; DMA1(12) &gt; N22(8) &gt; DMA2(4)</text>
+  <text x="38" y="272" font-size="10.8" fill="#334155">统一计费多主设备并发争用与排队等待</text>
+  <rect x="24" y="286" width="296" height="68" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="38" y="311" font-size="13" font-weight="700" fill="#0D1B2A">存储模型</text>
+  <text x="38" y="332" font-size="10.8" fill="#334155">hyperram_tlm.hpp (带宽/延迟)</text>
+  <rect x="342" y="286" width="296" height="68" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="356" y="311" font-size="13" font-weight="700" fill="#0D1B2A">DMA 引擎模型</text>
+  <text x="356" y="332" font-size="10.8" fill="#334155">cmd_rsp_dma1 / dw_axi_dmac</text>
+  <rect x="660" y="286" width="296" height="68" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="674" y="311" font-size="13" font-weight="700" fill="#0D1B2A">外设接口模型</text>
+  <text x="674" y="332" font-size="10.8" fill="#334155">usb_rndis / sdio_wifi / cellular_dtd</text>
+
+</svg>

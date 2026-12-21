@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 338" width="980" height="338" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="338" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">ul_hash_slot_t（4 B）位域与 2-Choice 上行查找流程</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">4,096 桶 × 2 路 × 4 B = 32 KB Shared SRAM，覆盖 8,192 条动态流</text>
+  
+  <text x="24" y="97" font-size="12" font-weight="700" fill="#0D1B2A">ul_hash_slot_t — 单个 uint32_t（4 B 紧凑位域）</text>
+  <rect x="24.0" y="106" width="466.0" height="60" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="257.0" y="132.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">tag16 (五元组高 16 位指纹)</text>
+  <text x="257.0" y="152.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">bits [31:16]</text>
+  <rect x="490.0" y="106" width="378.6" height="60" fill="#CCFBF1" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="679.3" y="132.4" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">entry_idx (0..8191)</text>
+  <text x="679.3" y="152.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">bits [15:3]</text>
+  <rect x="868.6" y="106" width="29.1" height="60" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="883.2" y="132.4" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">r</text>
+  <text x="883.2" y="152.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">[2]</text>
+  <rect x="897.8" y="106" width="29.1" height="60" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="912.3" y="132.4" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">O</text>
+  <text x="912.3" y="152.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">[1]</text>
+  <rect x="926.9" y="106" width="29.1" height="60" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="941.4" y="132.4" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">V</text>
+  <text x="941.4" y="152.2" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">[0]</text>
+  <rect x="24" y="190" width="260" height="128" rx="9" fill="#FFFFFF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <text x="38" y="215" font-size="13" font-weight="700" fill="#0D1B2A">上行五元组 → FNV 哈希</text>
+  <text x="38" y="236" font-size="10.8" fill="#334155">提取 (src/dst IP, port, proto)</text>
+  <text x="38" y="254" font-size="10.8" fill="#334155">算出两个候选桶号:</text>
+  <text x="38" y="272" font-size="10.8" fill="#334155">  b0 = hash0 &amp; 0x0FFF</text>
+  <text x="38" y="290" font-size="10.8" fill="#334155">  b1 = hash1 &amp; 0x0FFF</text>
+  <text x="38" y="308" font-size="10.8" fill="#334155">插入时选较空桶，提高装载率</text>
+  <rect x="322" y="190" width="310" height="128" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="336" y="215" font-size="13" font-weight="700" fill="#0D1B2A">候选桶 b0 &amp; b1 (共 4 个 4 B 槽)</text>
+  <text x="336" y="236" font-size="10.8" fill="#334155">b0.W0: [tag16 | idx | O | V]</text>
+  <text x="336" y="254" font-size="10.8" fill="#334155">b0.W1: [tag16 | idx | r | V]</text>
+  <text x="336" y="272" font-size="10.8" fill="#334155">b1.W0: [tag16 | idx | r | V]</text>
+  <text x="336" y="290" font-size="10.8" fill="#334155">b1.W1: [tag16 | idx | r | V]</text>
+  <text x="336" y="308" font-size="10.8" fill="#334155">命中: V=1 且 tag16 一致 → 取 idx</text>
+  <rect x="670" y="190" width="286" height="128" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <text x="684" y="215" font-size="13" font-weight="700" fill="#0D1B2A">未命中且 b0.W0.O == 1</text>
+  <text x="684" y="236" font-size="10.8" fill="#334155">沿 HyperRAM next_idx 单链追踪</text>
+  <text x="684" y="254" font-size="10.8" fill="#334155">硬上限: 最多追 4 跳防死循环</text>
+  <text x="684" y="272" font-size="10.8" fill="#334155">未查到则 Punt 给 Core0 建表</text>
+  <line x1="284" y1="254" x2="320" y2="254" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <line x1="632" y1="254" x2="668" y2="254" stroke="#B45309" stroke-width="2" marker-end="url(#arrAmber)"/>
+
+</svg>

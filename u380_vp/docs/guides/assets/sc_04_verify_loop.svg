@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 256" width="980" height="256" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="256" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">u380_vp 建模一致性与验收闭环</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">用四道自动化防线确保虚拟原型与未来真实芯片行为一致</text>
+  
+  <rect x="24" y="98" width="214" height="134" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <text x="38" y="123" font-size="13" font-weight="700" fill="#0D1B2A">① SSOT 共享头文件</text>
+  <text x="38" y="144" font-size="10.8" fill="#334155">C11 固件与 C++17 模型</text>
+  <text x="38" y="162" font-size="10.8" fill="#334155">共用结构体定义</text>
+  <text x="38" y="180" font-size="10.8" fill="#334155">static_assert 编译期</text>
+  <text x="38" y="198" font-size="10.8" fill="#334155">锁死大小、偏移、对齐</text>
+  <rect x="262" y="98" width="214" height="134" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <text x="276" y="123" font-size="13" font-weight="700" fill="#0D1B2A">② RV32E 译码硬拦截</text>
+  <text x="276" y="144" font-size="10.8" fill="#334155">N22 仅有 x0..x15</text>
+  <text x="276" y="162" font-size="10.8" fill="#334155">VP++ 译码层拦截非法</text>
+  <text x="276" y="180" font-size="10.8" fill="#334155">x16..x31 访问并报错</text>
+  <text x="276" y="198" font-size="10.8" fill="#334155">杜绝工具链误配置</text>
+  <rect x="500" y="98" width="218" height="134" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="514" y="123" font-size="13" font-weight="700" fill="#0D1B2A">③ 黄金向量 &amp;amp; 永久守卫</text>
+  <text x="514" y="144" font-size="10.8" fill="#334155">RNDIS/SDIO SHA-256</text>
+  <text x="514" y="162" font-size="10.8" fill="#334155">8 项 DW 完成水位守卫</text>
+  <text x="514" y="180" font-size="10.8" fill="#334155">10 项 CMDQ 边界守卫</text>
+  <text x="514" y="198" font-size="10.8" fill="#334155">每次修改回归必跑</text>
+  <rect x="742" y="98" width="214" height="134" rx="9" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <text x="756" y="123" font-size="13" font-weight="700" fill="#0D1B2A">④ 双编译器交叉验收</text>
+  <text x="756" y="144" font-size="10.8" fill="#334155">Linux GCC 12.2.0 开发</text>
+  <text x="756" y="162" font-size="10.8" fill="#334155">合入主干前必须通过</text>
+  <text x="756" y="180" font-size="10.8" fill="#334155">Windows Andes GCC</text>
+  <text x="756" y="198" font-size="10.8" fill="#334155">14.2.0 最终实测验收</text>
+  <line x1="238" y1="165" x2="260" y2="165" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <line x1="476" y1="165" x2="498" y2="165" stroke="#B45309" stroke-width="2" marker-end="url(#arrAmber)"/>
+  <line x1="718" y1="165" x2="740" y2="165" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
+
+</svg>

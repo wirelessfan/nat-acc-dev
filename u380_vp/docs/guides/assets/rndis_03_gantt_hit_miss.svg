@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 336" width="980" height="336" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="336" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">USB RNDIS ↔ DTD 流水甘特图（稳态命中 vs 20 µs 异步卸载）</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">异步 CMD/RSP + WAIT 将长延迟阻塞占比由 100.0% 降至 33.3% (-66.7%)</text>
+  
+  <text x="24" y="98" font-size="11.5" font-weight="700" fill="#0F766E">场景 A：稳态命中流水重叠 (200 MHz，1 µs = 200 cycles)</text>
+  <text x="24" y="130" font-size="10.5" fill="#334155">USB RX DMA</text>
+  <rect x="132" y="114" width="160" height="22" rx="4" fill="#EFF6FF" stroke="#1B6CA8"/><text x="212" y="129" text-anchor="middle" font-size="9.5" fill="#1B6CA8">收 478 B</text>
+  <text x="24" y="158" font-size="10.5" fill="#334155">N22 计算</text>
+  <rect x="292" y="142" width="120" height="22" rx="4" fill="#F0FDF4" stroke="#15803D"/><text x="352" y="157" text-anchor="middle" font-size="9.5" fill="#15803D">P0 + SNAT</text>
+  <rect x="520" y="142" width="108" height="22" rx="4" fill="#F0FDF4" stroke="#15803D"/><text x="574" y="157" text-anchor="middle" font-size="9.5" fill="#15803D">P1 + SNAT</text>
+  <text x="24" y="186" font-size="10.5" fill="#334155">DMA2 → DTD</text>
+  <rect x="412" y="170" width="170" height="22" rx="4" fill="#FFFBEB" stroke="#B45309"/><text x="497" y="185" text-anchor="middle" font-size="9.5" fill="#B45309">搬 297 B</text>
+  <rect x="628" y="170" width="110" height="22" rx="4" fill="#FFFBEB" stroke="#B45309"/><text x="683" y="185" text-anchor="middle" font-size="9.5" fill="#B45309">搬 64 B</text>
+  <text x="24" y="214" font-size="10.5" fill="#334155">DTD 后端</text>
+  <rect x="582" y="198" width="140" height="22" rx="4" fill="#F0FDFA" stroke="#0F766E"/><text x="652" y="213" text-anchor="middle" font-size="9.5" fill="#0F766E">DTD0 (3 µs)</text>
+  <rect x="738" y="198" width="140" height="22" rx="4" fill="#F0FDFA" stroke="#0F766E"/><text x="808" y="213" text-anchor="middle" font-size="9.5" fill="#0F766E">DTD1 (3 µs)</text>
+
+  <text x="24" y="252" font-size="11.5" font-weight="700" fill="#B45309">场景 B：长延迟 Miss（注入 20 µs DMA1 COPY）</text>
+  <text x="24" y="282" font-size="10.5" fill="#334155">同步轮询</text>
+  <rect x="132" y="266" width="800" height="22" rx="4" fill="#FEE2E2" stroke="#EF4444"/><text x="532" y="281" text-anchor="middle" font-size="10" font-weight="700" fill="#991B1B">CPU 同步阻塞等待 20 µs (占用率 100.0%)</text>
+  <text x="24" y="312" font-size="10.5" fill="#334155">异步+WAIT</text>
+  <rect x="132" y="296" width="88" height="22" rx="4" fill="#EFF6FF" stroke="#1B6CA8"/><text x="176" y="311" text-anchor="middle" font-size="9.5" fill="#1B6CA8">提交 CMD</text>
+  <rect x="228" y="296" width="540" height="22" rx="4" fill="#F0FDF4" stroke="#15803D" stroke-dasharray="4 3"/><text x="498" y="311" text-anchor="middle" font-size="10" fill="#15803D">让出 CPU（处理其他命中流 / WFI 低功耗）</text>
+  <rect x="776" y="296" width="156" height="22" rx="4" fill="#F0FDFA" stroke="#0F766E"/><text x="854" y="311" text-anchor="middle" font-size="9.5" fill="#0F766E">收割 RSP + 续算 (33.3%)</text>
+
+</svg>

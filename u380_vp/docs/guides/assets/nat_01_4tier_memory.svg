@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 352" width="980" height="352" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="352" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">四层冷热分离 NAT 存储总览</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">0 KB 硬件 DataCache 约束下，按访问频度与读写属性分层</text>
+  
+  <text x="24" y="92" font-size="11" font-weight="700" fill="#15803D">◀ 访问最快 / 空间最小</text>
+  <text x="956" y="92" text-anchor="end" font-size="11" font-weight="700" fill="#64748B">访问最慢 / 空间最大 ▶</text>
+  <rect x="24" y="104" width="218" height="178" rx="9" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <rect x="36" y="114" width="118" height="20" rx="10" fill="#15803D"/>
+  <text x="95.0" y="128" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">第 1 层 · 极热</text>
+  <text x="38" y="152" font-size="13" font-weight="700" fill="#0D1B2A">N22 DLM 热缓存</text>
+  <text x="38" y="173" font-size="10.8" fill="#334155">位置: 0x1000_0000</text>
+  <text x="38" y="191" font-size="10.8" fill="#334155">容量: 1.2 ~ 9.9 KB</text>
+  <text x="38" y="209" font-size="10.8" fill="#334155">结构: SoA 零填充数组</text>
+  <text x="38" y="227" font-size="10.8" fill="#334155">内容: 活跃大象流镜像</text>
+  <text x="38" y="245" font-size="10.8" fill="#334155">命中: 1 周期直读</text>
+  <text x="38" y="263" font-size="10.8" fill="#334155">跳过所有外层访问</text>
+  <rect x="262" y="104" width="218" height="178" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="274" y="114" width="118" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="333.0" y="128" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">第 2 层 · 次热</text>
+  <text x="276" y="152" font-size="13" font-weight="700" fill="#0D1B2A">Shared SRAM 索引</text>
+  <text x="276" y="173" font-size="10.8" fill="#334155">位置: 0x2000_0000</text>
+  <text x="276" y="191" font-size="10.8" fill="#334155">容量: 32 KB (4096×2×4B)</text>
+  <text x="276" y="209" font-size="10.8" fill="#334155">结构: 2-Choice 哈希表</text>
+  <text x="276" y="227" font-size="10.8" fill="#334155">内容: 4 B 紧凑槽位</text>
+  <text x="276" y="245" font-size="10.8" fill="#334155">作用: 上行查表定位索引</text>
+  <text x="276" y="263" font-size="10.8" fill="#334155">下行免查 (0 B 哈希表)</text>
+  <rect x="500" y="104" width="218" height="178" rx="9" fill="#FFFBEB" stroke="#B45309" stroke-width="1.5"/>
+  <rect x="512" y="114" width="118" height="20" rx="10" fill="#B45309"/>
+  <text x="571.0" y="128" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">第 3 层 · 温热</text>
+  <text x="514" y="152" font-size="13" font-weight="700" fill="#0D1B2A">HyperRAM 热表</text>
+  <text x="514" y="173" font-size="10.8" fill="#334155">位置: 0x4000_0000</text>
+  <text x="514" y="191" font-size="10.8" fill="#334155">容量: 256 KB (8192×32B)</text>
+  <text x="514" y="209" font-size="10.8" fill="#334155">结构: 只读表项数组</text>
+  <text x="514" y="227" font-size="10.8" fill="#334155">内容: 完整 NAT 条目</text>
+  <text x="514" y="245" font-size="10.8" fill="#334155">读写: N45 单写 / N22 只读</text>
+  <text x="514" y="263" font-size="10.8" fill="#334155">仅未命中时 DMA1 搬运</text>
+  <rect x="738" y="104" width="218" height="178" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.5"/>
+  <rect x="750" y="114" width="128" height="20" rx="10" fill="#475569"/>
+  <text x="814.0" y="128" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">第 4 层 · 冷路径</text>
+  <text x="752" y="152" font-size="13" font-weight="700" fill="#0D1B2A">Core0 N45 控制面</text>
+  <text x="752" y="173" font-size="10.8" fill="#334155">位置: 控制核慢路径</text>
+  <text x="752" y="191" font-size="10.8" fill="#334155">职责: 建表 / 删流</text>
+  <text x="752" y="209" font-size="10.8" fill="#334155">职责: 静态规则更新</text>
+  <text x="752" y="227" font-size="10.8" fill="#334155">职责: 异常/首包 Punt</text>
+  <text x="752" y="245" font-size="10.8" fill="#334155">同步: 递增 set_inv_gen</text>
+  <text x="752" y="263" font-size="10.8" fill="#334155">不占数据面锁与关键路径</text>
+  <line x1="262" y1="193" x2="244" y2="193" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <line x1="500" y1="193" x2="482" y2="193" stroke="#B45309" stroke-width="2" marker-end="url(#arrAmber)"/>
+  <line x1="738" y1="193" x2="720" y2="193" stroke="#64748B" stroke-width="2" marker-end="url(#arrMuted)"/>
+  <rect x="24" y="298" width="932" height="36" rx="7" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="40" y="320" font-size="11" fill="#334155">无锁同步机制：Shared SRAM 另划出 <tspan font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace" font-weight="700" fill="#0F766E">g_set_inv_gen[64]</tspan>（256 B）。Core0 改表后 Release 递增版本号，N22 读前与回填前 Acquire 校验。</text>
+
+</svg>

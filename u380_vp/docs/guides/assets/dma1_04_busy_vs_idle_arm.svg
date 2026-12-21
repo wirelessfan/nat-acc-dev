@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 304" width="980" height="304" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="304" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">DMA1 两种软件等待模式对比</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">忙时低开销批收割，空闲时杜绝 ARM / WFI 竞态丢中断</text>
+  
+  <rect x="24" y="96" width="444" height="184" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="36" y="106" width="56" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="64.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">忙时</text>
+  <text x="38" y="144" font-size="13" font-weight="700" fill="#0D1B2A">忙时路径：主动指针回收 (IRQ_ARM = 0)</text>
+  <text x="38" y="165" font-size="10.8" fill="#334155">1. 先处理控制面失效 (ctrl_inv)</text>
+  <text x="38" y="183" font-size="10.8" fill="#334155">2. 主动检查 RSP_PROD != RSP_CONS</text>
+  <text x="38" y="201" font-size="10.8" fill="#334155">3. 校验 cookie / queue_epoch / gen_snapshot</text>
+  <text x="38" y="219" font-size="10.8" fill="#334155">4. 批量提交有输入与信用的 CMD</text>
+  <text x="38" y="237" font-size="10.8" fill="#334155">5. 执行有界切片，减少频繁进出中断开销</text>
+  <rect x="512" y="96" width="444" height="184" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="524" y="106" width="56" height="20" rx="10" fill="#0F766E"/>
+  <text x="552.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">空闲</text>
+  <text x="526" y="144" font-size="13" font-weight="700" fill="#0D1B2A">空闲路径：arm-before-recheck 防丢唤醒</text>
+  <text x="526" y="165" font-size="10.8" fill="#334155">1. 暂关全局中断 (n22_irq_save)</text>
+  <text x="526" y="183" font-size="10.8" fill="#334155">2. 先置位 IRQ_ARM = 1 并执行 I/O 屏障</text>
+  <text x="526" y="201" font-size="10.8" fill="#334155">3. 二次检查全部 RSP / DMA2 / RX / ready</text>
+  <text x="526" y="219" font-size="10.8" fill="#334155">4. 若有工作: 撤销 ARM 立即继续执行</text>
+  <text x="526" y="237" font-size="10.8" fill="#334155">5. 若无工作: WFI → 唤醒后撤 ARM 并回收</text>
+
+</svg>

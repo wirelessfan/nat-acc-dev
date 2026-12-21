@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 266" width="980" height="266" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="266" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">单条 DMA1 异步事务 7 个时间戳打点链路</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">蓝点 = 软件侧时间，橙点 = 硬件侧时间，精确拆分排队/搬运/唤醒耗时</text>
+  <line x1="60" y1="168" x2="920" y2="168" stroke="#CBD5E1" stroke-width="3"/>
+  <circle cx="86" cy="168" r="9" fill="#1B6CA8" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="28" y="112" width="116" height="42" rx="6" fill="#EFF6FF" stroke="#1B6CA8"/>
+  <text x="86" y="130" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1B6CA8">① t_publish</text>
+  <text x="86" y="146" text-anchor="middle" font-size="9.2" fill="#334155">(写CMD/敲门铃)</text>
+  <circle cx="220" cy="168" r="9" fill="#B45309" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="162" y="190" width="116" height="42" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="220" y="208" text-anchor="middle" font-size="10.2" font-weight="700" fill="#B45309">② t_accept</text>
+  <text x="220" y="224" text-anchor="middle" font-size="9.2" fill="#334155">(推进CMD_CONS)</text>
+  <circle cx="354" cy="168" r="9" fill="#B45309" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="296" y="112" width="116" height="42" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="354" y="130" text-anchor="middle" font-size="10.2" font-weight="700" fill="#B45309">③ t_start</text>
+  <text x="354" y="146" text-anchor="middle" font-size="9.2" fill="#334155">(启动总线读写)</text>
+  <circle cx="488" cy="168" r="9" fill="#B45309" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="430" y="190" width="116" height="42" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="488" y="208" text-anchor="middle" font-size="10.2" font-weight="700" fill="#B45309">④ t_done</text>
+  <text x="488" y="224" text-anchor="middle" font-size="9.2" fill="#334155">(数据写入完成)</text>
+  <circle cx="622" cy="168" r="9" fill="#B45309" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="564" y="112" width="116" height="42" rx="6" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="622" y="130" text-anchor="middle" font-size="10.2" font-weight="700" fill="#B45309">⑤ t_rsp_ready</text>
+  <text x="622" y="146" text-anchor="middle" font-size="9.2" fill="#334155">(发布RSP_PROD)</text>
+  <circle cx="756" cy="168" r="9" fill="#1B6CA8" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="698" y="190" width="116" height="42" rx="6" fill="#EFF6FF" stroke="#1B6CA8"/>
+  <text x="756" y="208" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1B6CA8">⑥ t_reap</text>
+  <text x="756" y="224" text-anchor="middle" font-size="9.2" fill="#334155">(软件取走回执)</text>
+  <circle cx="890" cy="168" r="9" fill="#1B6CA8" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="832" y="112" width="116" height="42" rx="6" fill="#EFF6FF" stroke="#1B6CA8"/>
+  <text x="890" y="130" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1B6CA8">⑦ t_resume</text>
+  <text x="890" y="146" text-anchor="middle" font-size="9.2" fill="#334155">(报文续跑)</text>
+</svg>

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 326" width="980" height="326" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="326" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">15-bit 可逆端口置换编解码（0 字节下行哈希表）</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">2653 为奇数与 8192 互素保证双射不撞号，复用必递增 port_gen</text>
+  
+  <rect x="24" y="96" width="444" height="118" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="36" y="106" width="56" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="64.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">编码</text>
+  <text x="38" y="144" font-size="13" font-weight="700" fill="#0D1B2A">上行编码 (UL → 分配 WAN_Port)</text>
+  <text x="38" y="165" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">perm13(idx) = ((idx × 2653) &amp; 0x1FFF) ^ 0x15A3</text>
+  <text x="38" y="183" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">off = (perm13(idx) &lt;&lt; 2) | (port_gen &amp; 3)</text>
+  <text x="38" y="201" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">wan_port = 32768 + off  (范围 32768..65535)</text>
+  <rect x="512" y="96" width="444" height="118" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="524" y="106" width="118" height="20" rx="10" fill="#0F766E"/>
+  <text x="583.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">解码 · 0 B 表</text>
+  <text x="526" y="144" font-size="13" font-weight="700" fill="#0D1B2A">下行解码 (DL → 5 条 RV32E 指令 O(1) 反解)</text>
+  <text x="526" y="165" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">off = wan_port - 32768</text>
+  <text x="526" y="183" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">port_gen = off &amp; 3</text>
+  <text x="526" y="201" font-size="10.8" fill="#334155" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">idx = ((off &gt;&gt; 2) ^ 0x15A3) × 6645 &amp; 0x1FFF</text>
+  <line x1="468" y1="155" x2="510" y2="155" stroke="#0F766E" stroke-width="2.4" marker-end="url(#arrTeal)"/>
+  <text x="24" y="239" font-size="12" font-weight="700" fill="#0D1B2A">15-bit 动态端口偏移 off 布局（编译期断言: 8,192 × 4 == 32,768）</text>
+  <rect x="24.0" y="248" width="807.7" height="54" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="427.9" y="271.8" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">nat_perm13(entry_idx) · 13 bit (0..8,191)</text>
+  <text x="427.9" y="289.6" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">bits [14:2] · 2653×6645 ≡ 1 (mod 8192)</text>
+  <rect x="831.7" y="248" width="124.3" height="54" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1.1"/>
+  <text x="893.9" y="271.8" text-anchor="middle" font-size="10.2" font-weight="700" fill="#0D1B2A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">port_gen · 2 bit</text>
+  <text x="893.9" y="289.6" text-anchor="middle" font-size="8.8" fill="#64748B" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">bits [1:0]</text>
+
+</svg>

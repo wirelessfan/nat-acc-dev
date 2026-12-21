@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 290" width="980" height="290" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="290" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">DMA1 硬件形态演进：Ch1 预取引擎 → 通用 CMD/RSP 调度器</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">基址 0x5000_0000，无额外内部数据缓存</text>
+  
+  <rect x="24" y="98" width="434" height="168" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="36" y="108" width="78" height="20" rx="10" fill="#64748B"/>
+  <text x="75.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">Legacy</text>
+  <text x="38" y="146" font-size="13" font-weight="700" fill="#0D1B2A">旧版 Ch1 专用预取引擎</text>
+  <text x="38" y="167" font-size="10.8" fill="#334155">MMIO 仅 0x24 B (0x00–0x20)</text>
+  <text x="38" y="185" font-size="10.8" fill="#334155">idx_pack[4] 打包 8 × 14-bit entry_idx</text>
+  <text x="38" y="203" font-size="10.8" fill="#334155">功能单一：仅支持固定顺序热表预取</text>
+  <text x="38" y="221" font-size="10.8" fill="#334155">缺少通用 completion / fault cookie 定位</text>
+  <text x="38" y="239" font-size="10.8" fill="#334155">成本参考：~3–4K gates，0 KB SRAM，QoS=12</text>
+  <rect x="522" y="98" width="434" height="168" rx="9" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="534" y="108" width="88" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="578.0" y="122" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">Current</text>
+  <text x="536" y="146" font-size="13" font-weight="700" fill="#0D1B2A">V0.9.8 通用 CMD/RSP 调度器 (ABI v1)</text>
+  <text x="536" y="167" font-size="10.8" fill="#334155">MMIO 0x60 B (ID=0x43515331, ABI=1)</text>
+  <text x="536" y="185" font-size="10.8" fill="#334155">CMD/RSP 双 32-entry 环形队列 (共 2,048 B)</text>
+  <text x="536" y="203" font-size="10.8" fill="#334155">首版支持 0x0001 COPY &amp; 0x0010 CSUM16</text>
+  <text x="536" y="221" font-size="10.8" fill="#334155">支持乱序完成 (OOO) · MAX_INFLIGHT = 4</text>
+  <text x="536" y="239" font-size="10.8" fill="#334155">IRQ_ACK 与 RSP_CONS 解耦，未收割可观察</text>
+  <line x1="458" y1="182" x2="520" y2="182" stroke="#1B6CA8" stroke-width="2.4" marker-end="url(#arrBlue)"/>
+
+</svg>
