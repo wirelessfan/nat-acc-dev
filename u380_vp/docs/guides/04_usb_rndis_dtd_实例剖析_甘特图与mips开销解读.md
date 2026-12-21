@@ -1,6 +1,6 @@
 # USB RNDIS ↔ DTD 实例剖析、甘特图与 MIPS 开销解读（图解版）
 
-> **适合读者**：3–5 年经验的网络协议栈 / 嵌入式性能工程师  
+> **适合读者**：网络协议栈 / 嵌入式性能工程师  
 > **数据依据**：`u380_vp/docs/06_RNDIS_SDIO_FORMATS.md`、`u380_vp/docs/05_CALIBRATION_AND_BENCHMARKS.md`
 
 ---

@@ -1,6 +1,6 @@
 # DMA1 功能定义、CMD/RSP 与软件编程接口详解（图解版）
 
-> **适合读者**：3–5 年经验的驱动 / SoC / 固件工程师  
+> **适合读者**：驱动 / SoC / 固件工程师  
 > **数据依据**：`u380_vp/docs/09_N22_CMD_RSP_DMA_SPEC.md`、`u380_vp/include/nat_dataplane_spec_v06_3.h`
 
 ---

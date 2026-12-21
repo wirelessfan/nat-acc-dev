@@ -1,6 +1,6 @@
 # SystemC 建模框架与方法介绍（图解版）
 
-> **适合读者**：3–5 年经验的嵌入式 / SoC / 网络数据面工程师  
+> **适合读者**：嵌入式 / SoC / 网络数据面工程师  
 > **数据依据**：`u380_vp/docs/02_ARCHITECTURE.md`、`u380_vp/docs/04_TESTING_AND_REGRESSION.md`、`u380_vp/docs/09_N22_CMD_RSP_DMA_SPEC.md`、`u380_vp/docs/20_V098_P2_RESUME_LATENCY_TASKS.md`
 
 ## 1. 为什么在 RTL 之前先搭 SystemC 虚拟原型？

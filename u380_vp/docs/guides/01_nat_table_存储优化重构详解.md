@@ -1,6 +1,6 @@
 # NAT Table 存储优化重构详解（图解版）
 
-> **适合读者**：3–5 年经验的嵌入式 / SoC / 网络数据面工程师  
+> **适合读者**：嵌入式 / SoC / 网络数据面工程师  
 > **数据依据**：`u380_vp/include/nat_dataplane_spec_v06_3.h`、`u380_vp/docs/03_KEY_TECH_IMPL.md`、`u380_vp/docs/05_CALIBRATION_AND_BENCHMARKS.md`
 
 ---
