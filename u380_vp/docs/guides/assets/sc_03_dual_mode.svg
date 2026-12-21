@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 272" width="980" height="272" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="272" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">两种 N22 建模运行模式对比</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">日常先用模式 A 扫边界，再用模式 B 跑真实 ELF 验收</text>
+  
+  <rect x="24" y="96" width="444" height="152" rx="9" fill="#FFFFFF" stroke="#1B6CA8" stroke-width="1.5"/>
+  <rect x="36" y="106" width="58" height="20" rx="10" fill="#1B6CA8"/>
+  <text x="65.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">快速验证</text>
+  <text x="38" y="144" font-size="13" font-weight="700" fill="#0D1B2A">模式 A：行为级快速桩 (core2_n22_stub.hpp)</text>
+  <text x="38" y="165" font-size="10.8" fill="#334155">• C++ 直接模拟查表 / 改写 / DMA 状态机</text>
+  <text x="38" y="183" font-size="10.8" fill="#334155">• 优点：速度极快，适合大批量扫边界与异常分支</text>
+  <text x="38" y="201" font-size="10.8" fill="#334155">• 局限：无法测量真实代码体积、栈水位与指令周期</text>
+  <rect x="512" y="96" width="444" height="152" rx="9" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="524" y="106" width="58" height="20" rx="10" fill="#0F766E"/>
+  <text x="553.0" y="120" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">权威验收</text>
+  <text x="526" y="144" font-size="13" font-weight="700" fill="#0D1B2A">模式 B：真实指令集核 (n22_vp.cpp + VP++)</text>
+  <text x="526" y="165" font-size="10.8" fill="#334155">• 加载 GCC 交叉编译的真实 RV32EMAC .elf</text>
+  <text x="526" y="183" font-size="10.8" fill="#334155">• 优点：真测 ILM/DLM、栈水位、-O2/-Os 与抢占</text>
+  <text x="526" y="201" font-size="10.8" fill="#334155">• 定位：性能门禁与最终容量验收的权威依据</text>
+
+</svg>

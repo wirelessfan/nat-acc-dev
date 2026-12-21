@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 240" width="980" height="240" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="240" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">共享栈 0xA5A5A5A5 魔数水位检测示意图</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">启动汇编 n22_ul_start.S 预填充魔数，运行期持续量化栈安全余量</text>
+  
+  <text x="24" y="102" font-size="11.5" fill="#64748B">低地址 __bss_end</text>
+  <text x="956" y="102" text-anchor="end" font-size="11.5" fill="#64748B">高地址 __stack_top</text>
+  <rect x="24" y="116" width="440" height="62" rx="6" fill="#F0FDF4" stroke="#15803D" stroke-width="1.6"/>
+  <text x="244" y="143" text-anchor="middle" font-size="13" font-weight="700" fill="#15803D" font-family="'JetBrains Mono', 'DejaVu Sans Mono', ui-monospace, monospace">0xA5A5A5A5 | 0xA5A5A5A5 | ...</text>
+  <text x="244" y="164" text-anchor="middle" font-size="11" fill="#334155">历史剩余未触达栈空间 (Andes 基线: 9,920 B · 门禁 ≥ 4,096 B)</text>
+  <rect x="464" y="116" width="492" height="62" rx="6" fill="#EFF6FF" stroke="#1B6CA8" stroke-width="1.6"/>
+  <text x="710" y="143" text-anchor="middle" font-size="13" font-weight="700" fill="#1B6CA8">已被调用栈帧覆盖区域</text>
+  <text x="710" y="164" text-anchor="middle" font-size="11" fill="#334155">历史最大已用栈深度 (由 lowest_sp 计算)</text>
+  <line x1="464" y1="106" x2="464" y2="196" stroke="#DC2626" stroke-width="2" stroke-dasharray="4 3"/>
+  <text x="464" y="214" text-anchor="middle" font-size="11" font-weight="700" fill="#DC2626">▲ 最低触达 sp 位置 (LOW_DIAG 每次增量扫 256 words)</text>
+
+</svg>

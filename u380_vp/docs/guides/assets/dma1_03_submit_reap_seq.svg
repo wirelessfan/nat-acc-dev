@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 352" width="980" height="352" font-family="'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#1B6CA8"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+  <rect width="980" height="352" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="0" y="0" width="980" height="68" rx="12" fill="#0D1B2A"/>
+  <rect x="0" y="56" width="980" height="12" fill="#0D1B2A"/>
+  <text x="24" y="32" font-size="16" font-weight="700" fill="#FFFFFF">DMA1 异步事务顺序与信用保护时序图</text>
+  <text x="24" y="54" font-size="11.5" fill="#94A3B8">不变量: 已发布未消费 RSP + 在途未完成 CMD ≤ 环深度 (32)</text>
+  
+  <text x="150" y="96" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1B6CA8">N22 软件</text>
+  <text x="490" y="96" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0F766E">CMD / RSP 环 (内存)</text>
+  <text x="830" y="96" text-anchor="middle" font-size="12.5" font-weight="700" fill="#B45309">DMA1 硬件 &amp; 总线</text>
+  <line x1="150" y1="106" x2="150" y2="334" stroke="#93C5FD" stroke-width="2" stroke-dasharray="4 4"/>
+  <line x1="490" y1="106" x2="490" y2="334" stroke="#5EEAD4" stroke-width="2" stroke-dasharray="4 4"/>
+  <line x1="830" y1="106" x2="830" y2="334" stroke="#FCD34D" stroke-width="2" stroke-dasharray="4 4"/>
+  <line x1="150" y1="128" x2="486" y2="128" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <text x="318" y="122" text-anchor="middle" font-size="10.2" fill="#0D1B2A">1. 写 32 B CMD → Release → 更新 CMD_PROD</text>
+  <line x1="150" y1="162" x2="826" y2="162" stroke="#1B6CA8" stroke-width="2" marker-end="url(#arrBlue)"/>
+  <text x="490" y="156" text-anchor="middle" font-size="10.2" fill="#0D1B2A">2. 写 DOORBELL(W1P) · 软件立即返回处理其他包</text>
+  <line x1="830" y1="196" x2="494" y2="196" stroke="#B45309" stroke-width="2" marker-end="url(#arrAmber)"/>
+  <text x="662" y="190" text-anchor="middle" font-size="10.2" fill="#0D1B2A">3. 预留执行槽 &amp; RSP 信用后推进 CMD_CONS</text>
+  <rect x="758" y="210" width="144" height="28" rx="5" fill="#FFFBEB" stroke="#B45309"/>
+  <text x="830" y="228" text-anchor="middle" font-size="10" font-weight="700" fill="#B45309">4. 读 HyperRAM → 写 DLM</text>
+  <line x1="830" y1="262" x2="494" y2="262" stroke="#0F766E" stroke-width="2" marker-end="url(#arrTeal)"/>
+  <text x="662" y="256" text-anchor="middle" font-size="10.2" fill="#0D1B2A">5. 写 32 B RSP → 最后发布 RSP_PROD</text>
+  <line x1="490" y1="294" x2="154" y2="294" stroke="#15803D" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <text x="318" y="288" text-anchor="middle" font-size="10.2" fill="#0D1B2A">6. Acquire 读 RSP_PROD，校验 cookie/epoch</text>
+  <line x1="150" y1="322" x2="486" y2="322" stroke="#15803D" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <text x="318" y="316" text-anchor="middle" font-size="10.2" fill="#0D1B2A">7. 推进任务并更新 RSP_CONS 归还信用</text>
+
+</svg>
