@@ -42,14 +42,14 @@ gcc -std=c11 -Wall -Wextra -O2 nat_demo.c -o nat_demo.exe
 进入交互命令行：
 
 ```
-nat> demo                                          # 自动跑 3 个包
+nat> demo                                          # 自动跑 5 个包（含两个缓存未命中 DMA1 搬运）
 nat> show flows | clients | cache                  # 查看各张表
 nat> ul 192.168.100.10 49152 8.8.8.8 53 udp          # 上行包
 nat> dl 43728 8.8.8.8 53 udp                       # 下行包（wan_port 见 show flows）
 nat> help | quit
 ```
 
-`demo` 演示三条路径：UL 命中、DL 命中（回包端口闭环）、UL 新流（Cache Miss + DMA1 回填 + Core0 建流）。
+`demo` 演示五条路径：UL 命中、DL 命中（回包端口闭环）、UL 新流（Cache Miss + DMA1 回填 + Core0 建流），以及 UL / DL 两个独立的缓存未命中 DMA1 搬运场景。
 
 ## 输出示例（UL 命中）
 
@@ -78,7 +78,7 @@ python export_trace.py      # 运行 nat_demo.exe 一组 case -> trace_data.js
 ```
 
 `export_trace.py` 实跑 demo 并把文本输出解析成结构化 JSON（`trace_data.js`），
-涵盖初始化状态（热表/Client 表/缓存预热）和 6 个包的完整步骤：
+涵盖初始化状态（热表/Client 表/缓存预热）和 8 个包的完整步骤：
 
 | Case | 覆盖路径 |
 |---|---|
@@ -88,6 +88,8 @@ python export_trace.py      # 运行 nat_demo.exe 一组 case -> trace_data.js
 | P4 | DL 校验失败（remote_ip 不匹配→防端口复用串流丢弃） |
 | P5 | **UL 溢出链命中**：4 槽全满→OVERFLOW 置位→沿 `next_idx` 追 2 跳到 entry_idx=204→缓存 MISS→DMA1 回填 |
 | P6 | 另一个 Client（192.168.100.40）的 UL 新流，验证 Client 代际与端口分配 |
+| P7 | **UL 缓存未命中**：idx=42 / set2 MISS → DMA1 CMD COPY → RSP 回填 → 校验/改写 |
+| P8 | **DL 缓存未命中**：perm13 反解 idx=777 / set1 MISS → DMA1 COPY → 回填 → 下行改写 |
 
 界面组成：
 
@@ -96,7 +98,8 @@ python export_trace.py      # 运行 nat_demo.exe 一组 case -> trace_data.js
   访问表时用虚线从 N22 / DMA1 指向目标表，实线才是数据主路径（输入 → N22 → 出口 / DMA1 ⇄ HyperRAM）；播放时 N22 对应处理块与表同步点亮，绿=命中 / 黄=未命中 / 红=校验失败
 - **② 初始化状态**：预置的 12 条流、4 个 Client、4 组缓存预热，直接表格呈现；P5 会在 `next` 列逐级点亮溢出链
 - **③ 步骤时间轴**：当前 case 的每一步，可点任意步跳转；右侧显示该步的详细输入/计算结果
-- 控制：**播放 / 单步 / 重置 / 速度（0.5×~4×）**，下拉切换 case
+- **④ N22 / DMA1 甘特图**：按累计访存周期估算，把每个步骤落到 `N22·PARSE / CLIENT / UL-2C / CACHE / PERM13 / VERIFY / REWR / CSUM / FLT / DMA-CMD / EGRESS` 与 `DMA1·COPY / REFILL` 泳道；色块按 HIT/MISS/FAIL/REFILL 着色，播放头随当前步移动
+- 控制：**播放 / 单步 / 重置 / 速度（0.5×~4×）**，下拉切换 case；右上角 **☀ 浅色 / 打印** 切换浅色主题，浏览器打印时自动转浅色并只保留拓扑图和甘特图（A4 横向）
 
 换 case：编辑 `export_trace.py` 的 `DEFAULT_CASES`，重跑脚本，刷新页面即可。
 

@@ -199,6 +199,80 @@
   .legend span{display:inline-flex;align-items:center;gap:5px}
   .legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
   .foot-note{padding:0 14px 12px;color:var(--dim);font-size:11px;line-height:1.5}
+
+  /* Gantt */
+  .gantt .row-line{stroke:var(--line);stroke-width:.6}
+  .gantt .lbl{font-size:9.5px;fill:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .gantt .axis{font-size:9px;fill:var(--dim);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .gantt .bar{opacity:.82;transition:opacity .2s}
+  .gantt .bar.cur{stroke:var(--panel);stroke-width:1.6;opacity:1}
+  .gantt .bar.blue{fill:var(--blue)} .gantt .bar.green{fill:var(--green)}
+  .gantt .bar.amber{fill:var(--amber)} .gantt .bar.red{fill:var(--red)}
+  .gantt .bar.purple{fill:var(--purple)} .gantt .bar.cyan{fill:var(--cyan)}
+  .gantt .bar-txt{font-size:8.5px;fill:#06121f;font-family:ui-monospace,Consolas,monospace;font-weight:700;pointer-events:none}
+  .gantt .play{stroke:var(--red);stroke-width:1.2;stroke-dasharray:3 2}
+
+  /* ---------- 浅色 / 打印主题 ---------- */
+  html[data-theme="light"]{
+    --bg:#f5f7fa; --panel:#ffffff; --panel2:#f1f5f9; --panel3:#e8eef5;
+    --line:#cbd5e1; --line2:#94a3b8;
+    --fg:#16202c; --muted:#526174; --dim:#7b8b9e;
+    --blue:#1d6fc4; --cyan:#0f8f83; --green:#15803d;
+    --amber:#a86a00; --red:#b42318; --purple:#6d28d9;
+  }
+  html[data-theme="light"] body{background:var(--bg);color:var(--fg)}
+  html[data-theme="light"] header{background:#fff;border-bottom:1px solid var(--line)}
+  html[data-theme="light"] .card-hd{background:#f8fafc}
+  html[data-theme="light"] .card{box-shadow:0 3px 14px rgba(15,23,42,.06)}
+  html[data-theme="light"] .node text{fill:#16202c}
+  html[data-theme="light"] .node .ttl{fill:#16202c}
+  html[data-theme="light"] .node .cap{fill:#526174}
+  html[data-theme="light"] .lane-lbl{fill:#475569 !important}
+  html[data-theme="light"] .node rect.box{fill:#fff;stroke:#94a3b8}
+  html[data-theme="light"] .node.tier-dlm rect.box{fill:#e6fffb;stroke:#0f8f83}
+  html[data-theme="light"] .node.tier-sram rect.box{fill:#eaf2ff;stroke:#1d6fc4}
+  html[data-theme="light"] .node.tier-flt rect.box{fill:#f2ebff;stroke:#6d28d9}
+  html[data-theme="light"] .node.tier-hram rect.box{fill:#fff3d6;stroke:#a86a00}
+  html[data-theme="light"] .node.actor rect.box{fill:#e8f1ff;stroke:#1d6fc4;stroke-width:2.1}
+  html[data-theme="light"] .node .sub rect{fill:#fff;stroke:#a9bdd4}
+  html[data-theme="light"] .node .sub text{fill:#334155}
+  html[data-theme="light"] .node .sub.active rect{fill:#dbeafe;stroke:#1d6fc4}
+  html[data-theme="light"] .node .sub.hit rect{fill:#dcfce7;stroke:#15803d}
+  html[data-theme="light"] .node .sub.miss rect{fill:#fef3c7;stroke:#a86a00}
+  html[data-theme="light"] .node .sub.fail rect{fill:#fee2e2;stroke:#b42318}
+  html[data-theme="light"] .node.active rect.box{fill:#dbeafe !important;stroke:#1d6fc4 !important}
+  html[data-theme="light"] .node.hit rect.box{fill:#dcfce7 !important;stroke:#15803d !important}
+  html[data-theme="light"] .node.miss rect.box{fill:#fef3c7 !important;stroke:#a86a00 !important}
+  html[data-theme="light"] .node.fail rect.box{fill:#fee2e2 !important;stroke:#b42318 !important}
+  html[data-theme="light"] .edge{stroke:#94a3b8}
+  html[data-theme="light"] .edge.access{stroke:#94a3b8}
+  html[data-theme="light"] .lane{stroke:#cbd5e1 !important}
+  html[data-theme="light"] tr.row-read td{background:#dbeafe;color:#0f2b4d}
+  html[data-theme="light"] tr.row-hit td{background:#dcfce7;color:#14532d}
+  html[data-theme="light"] tr.row-miss td{background:#fef3c7;color:#713f12}
+  html[data-theme="light"] tr.row-fail td{background:#fee2e2;color:#7f1d1d}
+  html[data-theme="light"] tr td mark{background:#1d6fc4;color:#fff}
+  .theme-btn{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;
+    padding:6px 11px;font-size:11.5px;cursor:pointer;white-space:nowrap}
+  .theme-btn:hover{border-color:var(--blue)}
+
+  @media print{
+    @page{size:A4 landscape;margin:10mm}
+    html,html[data-theme="light"],body{background:#fff !important;color:#111 !important}
+    header{position:static;background:#fff !important;border-bottom:1px solid #bbb}
+    .wrap{display:block;padding:0;max-width:none}
+    .card{border:1px solid #bbb;box-shadow:none;break-inside:avoid;margin-bottom:8mm}
+    .card:not(.topo-card):not(.gantt-card){display:none !important}
+    .controls,.theme-btn,.timeline,.tabs,.legend,.foot-note{display:none !important}
+    .canvas{padding:2mm}
+    svg{max-height:165mm}
+    .node rect.box,.edge,.lane{stroke:#333 !important}
+    .node text,.node .ttl,.node .cap,.lane-lbl{fill:#111 !important}
+    .kpi{border:1px solid #bbb;background:#fff}
+    .kpi .k,.kpi .v{color:#111 !important}
+    .card-hd{background:#fff !important;border-bottom:1px solid #bbb}
+    .card-hd h2,.card-hd .hint{color:#111 !important}
+  }
 </style>
 </head>
 <body>
@@ -216,11 +290,12 @@
     <div class="kpi"><span class="k">状态</span><span class="v" id="kpiStatus">READY</span></div>
     <div class="kpi"><span class="k">累计访存估值</span><span class="v" id="kpiCyc">0 cyc</span></div>
   </div>
+  <button class="theme-btn" id="themeBtn" title="切换浅色主题（适合打印）">☀ 浅色 / 打印</button>
 </header>
 
 <div class="wrap">
   <!-- 左：存储层级拓扑与动态报文 -->
-  <div class="card">
+  <div class="card topo-card">
     <div class="card-hd">
       <h2>① 数据面存储层次与报文流向</h2>
       <span class="hint" id="phaseLabel">阶段：初始化完成，等待播放</span>
@@ -403,6 +478,17 @@
     </div>
   </div>
 
+  <!-- N22 / DMA1 甘特图 -->
+  <div class="card full gantt-card">
+    <div class="card-hd">
+      <h2>④ N22 / DMA1 甘特图（按累计访存周期估算）</h2>
+      <span class="hint" id="ganttHint">随当前 case 实时重绘</span>
+    </div>
+    <div class="canvas">
+      <svg id="gantt" class="gantt" viewBox="0 0 740 306" role="img" aria-label="N22 与 DMA1 处理甘特图"></svg>
+    </div>
+  </div>
+
   <div class="card full">
     <div class="legend">
       <span><i style="background:var(--cyan)"></i>DLM 缓存（近/快/小）</span>
@@ -459,6 +545,21 @@
     egress:'e_core_out'
   };
   const stepCost = {parse:1,client:6,ulindex:6,cache:1,perm:1,dma1:28,verify:2,rewrite:2,csum:2,punt:28,update:6,egress:1,generic:0};
+  const ganttLanes = [
+    ['n22.parse','N22·PARSE'], ['n22.client','N22·CLIENT'], ['n22.ul','N22·UL-2C'],
+    ['n22.cache','N22·CACHE'], ['n22.perm','N22·PERM13'], ['n22.verify','N22·VERIFY'],
+    ['n22.rew','N22·REWR'], ['n22.csum','N22·CSUM'], ['n22.flt','N22·FLT'],
+    ['n22.dma','N22·DMA-CMD'], ['n22.out','N22·EGRESS'],
+    ['dma1.copy','DMA1·COPY'], ['dma1.refill','DMA1·REFILL']
+  ];
+  function ganttLane(s){
+    if(s.node==='dma1') return /RSP|回收|回填|REFILL/.test(s.text) ? 'dma1.refill' : 'dma1.copy';
+    if(s.node==='punt') return 'n22.dma';
+    if(s.node==='egress') return 'n22.out';
+    return ({parse:'n22.parse',client:'n22.client',ulindex:'n22.ul',cache:'n22.cache',
+      perm:'n22.perm',verify:'n22.verify',rewrite:'n22.rew',csum:'n22.csum',
+      update:'n22.flt'})[s.node] || 'n22.parse';
+  }
 
   // Init tables
   const warmCnt = D.init.cache.filter(c=>c.ways.length).length;
@@ -572,6 +673,48 @@
     core.setAttribute('cx', x); core.setAttribute('cy', y); core.setAttribute('fill', color);
     $('pkt').classList.add('show');
   }
+  function buildGantt(p){
+    const X0=96, X1=724, W=X1-X0, Y0=28, RH=19;
+    const durations = p.steps.map(s=>{
+      let d = stepCost[s.node] || 0;
+      if(s.node==='ulindex' && /OVERFLOW/.test(s.text)) d += 28;
+      return d;
+    });
+    const total = durations.reduce((a,b)=>a+b,0) || 1;
+    const laneY = {}; ganttLanes.forEach((l,i)=>laneY[l[0]] = Y0 + i*RH);
+    const H = Y0 + ganttLanes.length*RH + 18;
+    const g = $('gantt'); g.setAttribute('viewBox', `0 0 740 ${H}`);
+    let out = '';
+    for(let k=0;k<=4;k++){
+      const x = X0 + W*k/4;
+      out += `<line class="row-line" x1="${x}" y1="${Y0-8}" x2="${x}" y2="${Y0+ganttLanes.length*RH}"/>`;
+      out += `<text class="axis" x="${x}" y="${Y0-11}" text-anchor="middle">~${Math.round(total*k/4)}</text>`;
+    }
+    ganttLanes.forEach(([id,label],i)=>{
+      const y = laneY[id];
+      out += `<line class="row-line" x1="${X0}" y1="${y+RH-2}" x2="${X1}" y2="${y+RH-2}"/>`;
+      out += `<text class="lbl" x="8" y="${y+12}">${label}</text>`;
+    });
+    let t = 0;
+    p.steps.forEach((s,i)=>{
+      const d = durations[i], y = laneY[ganttLane(s)];
+      const x = X0 + W*t/total, w = Math.max(2, W*d/total);
+      let cls = 'blue';
+      if(s.badge==='HIT') cls='green';
+      else if(s.badge==='MISS') cls='amber';
+      else if(s.badge==='FAIL') cls='red';
+      else if(s.badge==='CREATE'||s.badge==='PUNT') cls='purple';
+      else if(s.badge==='REFILL'||s.node==='dma1') cls='cyan';
+      out += `<rect class="bar ${cls} ${i===idx?'cur':''}" x="${x}" y="${y+2}" width="${w}" height="${RH-6}" rx="2"><title>#${s.n} ${esc(s.text)}</title></rect>`;
+      if(w>22) out += `<text class="bar-txt" x="${x+3}" y="${y+12}">${s.n}</text>`;
+      t += d;
+    });
+    const curEnd = durations.slice(0,idx+1).reduce((a,b)=>a+b,0);
+    const px = X0 + W*curEnd/total;
+    out += `<line class="play" x1="${px}" y1="${Y0-8}" x2="${px}" y2="${Y0+ganttLanes.length*RH}"/>`;
+    g.innerHTML = out;
+    $('ganttHint').textContent = `P${p.id} · 总计 ~${total} cyc · 当前 #${p.steps[idx].n} 完成于 ~${curEnd} cyc`;
+  }
   function render(){
     const p = D.packets.find(x=>x.id===cur); if(!p) return;
     const s = p.steps[idx]; if(!s) return;
@@ -633,6 +776,7 @@
     $('kpiStatus').textContent = s.badge || 'TRACE';
     $('kpiStatus').className = 'v ' + (s.badge==='HIT'?'hit':s.badge==='MISS'?'miss':s.badge==='FAIL'?'fail':'');
     $('kpiCyc').textContent = `~${cyc} cyc`;
+    buildGantt(p);
 
     $('stepNo').textContent = `步骤 ${s.n} / ${p.steps.length}  ·  P${p.id} ${p.dir}  ${p.title}`;
     const bEl = $('stepBadge');
@@ -687,6 +831,7 @@
     $('stepDetail').textContent='输入 / 位域公式 / 表项变化会在这里实时显示。';
     $('progBar').style.width='0'; $('progTxt').textContent=`0 / ${n}`;
     $('kpiNode').textContent='—'; $('kpiStatus').textContent='READY'; $('kpiStatus').className='v'; $('kpiCyc').textContent='0 cyc';
+    buildGantt(D.packets.find(x=>x.id===cur));
     $('phaseLabel').textContent='阶段：初始化完成，等待播放';
     document.querySelectorAll('.tl-row').forEach(r=>r.classList.remove('cur'));
   };
@@ -697,6 +842,13 @@
     document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('on'));
     t.classList.add('on'); $('pane-'+t.dataset.tab).classList.add('on');
   });
+
+  $('themeBtn').onclick = ()=>{
+    const light = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = light ? 'dark' : 'light';
+    $('themeBtn').textContent = light ? '☀ 浅色 / 打印' : '🌙 深色';
+  };
+  window.addEventListener('beforeprint', ()=>{ document.documentElement.dataset.theme = 'light'; });
 
   buildTimeline(); render();
 })();

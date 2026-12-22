@@ -519,6 +519,10 @@ static void run_demo(void) {
     process_dl(nat_encode_wan_port(3, 0), ip2u("8.8.8.8"), 53, NAT_PROTO_UDP);
     printf("\n* 场景 3：上行新流（client0 访问 1.1.1.1:443，触发建流）\n");
     process_ul(ip2u("192.168.100.10"), 60000, ip2u("1.1.1.1"), 443, NAT_PROTO_TCP);
+    printf("\n* 场景 4：上行缓存未命中（client2 访问 114.114.114.114:80，set2 MISS -> DMA1 COPY/REFILL）\n");
+    process_ul(ip2u("192.168.100.30"), 51000, ip2u("114.114.114.114"), 80, NAT_PROTO_TCP);
+    printf("\n* 场景 5：下行缓存未命中（idx=777，set1 MISS -> DMA1 COPY/REFILL）\n");
+    process_dl(34712, ip2u("203.0.113.9"), 8080, NAT_PROTO_TCP);
     printf("\n********** 自动演示结束 **********\n");
 }
 

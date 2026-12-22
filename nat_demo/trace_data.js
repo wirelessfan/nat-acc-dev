@@ -10,6 +10,8 @@ window.NAT_TRACE = {
       "dl 43728 1.1.1.1 53 udp",
       "ul 192.168.100.10 3643 198.18.1.221 443 tcp",
       "ul 192.168.100.40 54000 203.0.113.9 8080 tcp",
+      "ul 192.168.100.30 51000 114.114.114.114 80 tcp",
+      "dl 34712 203.0.113.9 8080 tcp",
       "quit"
     ],
     "generated_by": "export_trace.py"
@@ -928,6 +930,224 @@ window.NAT_TRACE = {
         }
       ],
       "outcome": "出口：蜂窝 DTD（纯 L3 载荷）"
+    },
+    {
+      "id": 7,
+      "dir": "UL",
+      "title": "192.168.100.30:51000 -> 114.114.114.114:80 TCP",
+      "steps": [
+        {
+          "n": 1,
+          "text": "解析五元组 sip=192.168.100.30 sp=51000 dip=114.114.114.114 dp=80 proto=TCP(flags编码=1)",
+          "node": "parse",
+          "badge": "",
+          "refs": {}
+        },
+        {
+          "n": 2,
+          "text": "Client 表 [SRAM 0xC000] idx=2 : LAN=192.168.100.30 gen=1 flags=Valid  HIT",
+          "node": "client",
+          "badge": "HIT",
+          "refs": {
+            "client": 2
+          }
+        },
+        {
+          "n": 3,
+          "text": "UL 2-Choice 索引 [SRAM 0x4000] : bucket13.way0 (tag16=0x7272) -> HIT (entry_idx=42)",
+          "node": "ulindex",
+          "badge": "HIT",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13
+          }
+        },
+        {
+          "n": 4,
+          "text": "SoA 软件缓存 [DLM 0x200] : set2 MISS",
+          "node": "cache",
+          "badge": "MISS",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 5,
+          "text": "DMA1 CMD COPY [QoS=12] : 读 HyperRAM[0x40000000 + 42*32] -> DLM 结果槽",
+          "node": "dma1",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 6,
+          "text": "DMA1 RSP 回收 : 32B 表项落 DLM，回填 SoA 缓存",
+          "node": "dma1",
+          "badge": "REFILL",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 7,
+          "text": "校验 : flags=0x07(Valid=1 Est=1 Proto=TCP) client_gen=1/1 port_gen=0 set_inv_gen[2]=7",
+          "node": "verify",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 8,
+          "text": "改写 : src_ip 192.168.100.30 -> 10.0.0.5 (WAN)",
+          "node": "rewrite",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 9,
+          "text": "改写 : src_port 51000 -> 39812 = 32768 + (perm13(42)=1761 <<2 | gen0)",
+          "node": "rewrite",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 10,
+          "text": "校验和 : IP.csum 0x1234 -> 0x84AB (RFC1624 增量示意，TTL-1 折叠)",
+          "node": "csum",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        },
+        {
+          "n": 11,
+          "text": "影响的表 : hot[42].lan_port=51000(保持) FLT[42]=1000 cache.ref_mask[2]=0x01",
+          "node": "update",
+          "badge": "",
+          "refs": {
+            "client": 2,
+            "flow": 42,
+            "bucket": 13,
+            "cache_set": 2
+          }
+        }
+      ],
+      "outcome": "出口：蜂窝 DTD（纯 L3 载荷）"
+    },
+    {
+      "id": 8,
+      "dir": "DL",
+      "title": "203.0.113.9:8080 -> WAN:34712  TCP",
+      "steps": [
+        {
+          "n": 1,
+          "text": "解析 : wan_port=34712 remote=203.0.113.9:8080",
+          "node": "parse",
+          "badge": "",
+          "refs": {}
+        },
+        {
+          "n": 2,
+          "text": "0-哈希反解 : off=1944 -> gen=0, enc=486 -> perm13_inv(486) -> idx=777",
+          "node": "perm",
+          "badge": "",
+          "refs": {
+            "flow": 777
+          }
+        },
+        {
+          "n": 3,
+          "text": "SoA 软件缓存 [DLM 0x200] : set1 MISS",
+          "node": "cache",
+          "badge": "MISS",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1
+          }
+        },
+        {
+          "n": 4,
+          "text": "DMA1 CMD COPY : 读 HyperRAM 32B -> DLM 结果槽；回填缓存",
+          "node": "dma1",
+          "badge": "REFILL",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1
+          }
+        },
+        {
+          "n": 5,
+          "text": "校验 : Valid=1 port_gen 0/0 client_gen 1/1 remote 203.0.113.9:8080 TCP",
+          "node": "verify",
+          "badge": "",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1
+          }
+        },
+        {
+          "n": 6,
+          "text": "Client 表 [SRAM 0xC000] idx=3 : LAN=192.168.100.40 dst_port=0",
+          "node": "client",
+          "badge": "",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1,
+            "client": 3
+          }
+        },
+        {
+          "n": 7,
+          "text": "改写 : dst_ip 10.0.0.5 -> 192.168.100.40 (LAN), dst_port 34712 -> 53000 (hot.lan_port)",
+          "node": "rewrite",
+          "badge": "",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1,
+            "client": 3
+          }
+        },
+        {
+          "n": 8,
+          "text": "影响的表 : hot[777] FLT[777]=1000 cache.ref_mask[1]=0x01",
+          "node": "update",
+          "badge": "",
+          "refs": {
+            "flow": 777,
+            "cache_set": 1,
+            "client": 3
+          }
+        }
+      ],
+      "outcome": "出口：USB RNDIS / SDIO Wi-Fi"
     }
   ]
 };

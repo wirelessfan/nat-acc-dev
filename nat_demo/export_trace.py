@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 EXE = (HERE / "nat_demo.exe") if (HERE / "nat_demo.exe").exists() else (HERE / "nat_demo")
 
-# 默认 case 组：覆盖 UL/DL 命中、新流建流、校验失败、缓存未命中、2-Choice 溢出链
+# 默认 case 组：覆盖 UL/DL 命中、新流建流、校验失败、缓存未命中、2-Choice 溢出链、DMA1 搬运
 DEFAULT_CASES = [
     "show clients",
     "show cache",
@@ -29,6 +29,8 @@ DEFAULT_CASES = [
     "dl 43728 1.1.1.1 53 udp",                            # P4 DL 校验失败(防串流)
     "ul 192.168.100.10 3643 198.18.1.221 443 tcp",       # P5 2-Choice 溢出链 HIT
     "ul 192.168.100.40 54000 203.0.113.9 8080 tcp",      # P6 另一 Client(c3) 的 UL 新流建表
+    "ul 192.168.100.30 51000 114.114.114.114 80 tcp",    # P7 UL Cache MISS -> DMA1 COPY/REFILL (set2)
+    "dl 34712 203.0.113.9 8080 tcp",                      # P8 DL Cache MISS -> DMA1 COPY/REFILL (set1)
     "quit",
 ]
 
