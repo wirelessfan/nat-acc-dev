@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>U380 NAT 数据面 · 架构仿真与时序回放</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#111821; --panel2:#18212c; --panel3:#1f2a38;
+    --line:#273445; --line2:#33445a;
+    --fg:#e8eef6; --muted:#8c9cb0; --dim:#5f7085;
+    --blue:#4ea1ff; --cyan:#2dd4bf; --green:#34d399;
+    --amber:#f5b041; --red:#f87171; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:radial-gradient(1200px 600px at 15% -10%,rgba(78,161,255,.08),transparent 60%),var(--bg);
+    color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:13px;line-height:1.45;
+  }
+  header{
+    padding:12px 20px;border-bottom:1px solid var(--line);
+    background:rgba(17,24,33,.92);backdrop-filter:blur(8px);
+    display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+    position:sticky;top:0;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand-dot{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--cyan),var(--blue));box-shadow:0 0 10px rgba(45,212,191,.5)}
+  header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.2px}
+  header .sub{color:var(--muted);font-size:11.5px}
+  .kpis{display:flex;gap:8px;flex-wrap:wrap}
+  .kpi{
+    background:var(--panel2);border:1px solid var(--line);border-radius:7px;
+    padding:4px 10px;display:flex;flex-direction:column;min-width:86px;
+  }
+  .kpi .k{font-size:10px;color:var(--muted);letter-spacing:.2px}
+  .kpi .v{font-size:12px;font-weight:650;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--fg)}
+  .kpi .v.ul{color:var(--blue)} .kpi .v.dl{color:var(--cyan)}
+  .kpi .v.hit{color:var(--green)} .kpi .v.miss{color:var(--amber)} .kpi .v.fail{color:var(--red)}
+
+  .wrap{
+    display:grid;grid-template-columns:minmax(600px,1.45fr) minmax(380px,1fr);
+    gap:14px;padding:14px 18px 20px;max-width:1540px;margin:0 auto;
+  }
+  @media (max-width:1100px){.wrap{grid-template-columns:1fr}}
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.28);
+  }
+  .card-hd{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(24,33,44,.55);
+  }
+  .card-hd h2{font-size:12.5px;margin:0;color:var(--fg);font-weight:600;letter-spacing:.2px}
+  .card-hd .hint{font-size:11px;color:var(--muted)}
+  .canvas{padding:10px 12px 6px}
+  svg{width:100%;height:auto;display:block}
+
+  /* Tier swimlanes */
+  .lane{rx:10;stroke-width:1;stroke-dasharray:4 4}
+  .lane-lbl{font-size:10.5px;font-weight:600;letter-spacing:.3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+
+  /* Nodes */
+  .node rect.box{fill:var(--panel2);stroke:var(--line2);stroke-width:1.4;transition:fill .25s,stroke .25s,filter .25s}
+  .node text{fill:var(--fg);pointer-events:none}
+  .node .ttl{font-size:12px;font-weight:650}
+  .node .cap{fill:var(--muted);font-size:9.8px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .node .tag{font-size:9px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+
+  .node.tier-dlm rect.box{fill:#0c2627;stroke:rgba(45,212,191,.7)}
+  .node.tier-dlm .ttl{fill:#5eead4}
+  .node.tier-sram rect.box{fill:#10233a;stroke:rgba(78,161,255,.72)}
+  .node.tier-sram .ttl{fill:#7cb8ff}
+  .node.tier-flt rect.box{fill:#221a3b;stroke:rgba(167,139,250,.72)}
+  .node.tier-flt .ttl{fill:#c4b5fd}
+  .node.tier-hram rect.box{fill:#2c2210;stroke:rgba(245,176,65,.78)}
+  .node.tier-hram .ttl{fill:#fcd37d}
+  .node.tier-calc rect.box{fill:#152a2e;stroke:rgba(45,212,191,.55);stroke-dasharray:4 2}
+  .node.tier-calc .ttl{fill:#7ce9da}
+  /* 两个主力实体：N22 与 DMA1 */
+  .node.actor rect.box{fill:#142a44;stroke:#6ea8ff;stroke-width:2.1}
+  .node.actor .ttl{fill:#d7e9ff}
+  /* N22 内部的小处理块 */
+  .node .sub rect{fill:#0f2237;stroke:#3a5675;stroke-width:1;transition:fill .2s,stroke .2s}
+  .node .sub text{fill:#93a9c4;font-size:8px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .node .sub.active rect{fill:#1d4f7c;stroke:#6ea8ff;stroke-width:1.4}
+  .node .sub.hit rect{fill:#12543c;stroke:#34d399;stroke-width:1.4}
+  .node .sub.miss rect{fill:#4a360f;stroke:#f5b041;stroke-width:1.4}
+  .node .sub.fail rect{fill:#512024;stroke:#f87171;stroke-width:1.4}
+  .node .sub.active text,.node .sub.hit text,.node .sub.miss text,.node .sub.fail text{fill:#eaf4ff}
+
+  .node.active rect.box{fill:#183659 !important;stroke:var(--blue) !important;stroke-width:2.4;filter:url(#glow-blue)}
+  .node.hit rect.box{fill:#0f3125 !important;stroke:var(--green) !important;stroke-width:2.5;filter:url(#glow-green)}
+  .node.hit .ttl{fill:#6ee7b7 !important}
+  .node.miss rect.box{fill:#38280d !important;stroke:var(--amber) !important;stroke-width:2.5;filter:url(#glow-amber)}
+  .node.miss .ttl{fill:#fde68a !important}
+  .node.fail rect.box{fill:#3b1518 !important;stroke:var(--red) !important;stroke-width:2.5;filter:url(#glow-red)}
+  .node.fail .ttl{fill:#fca5a5 !important}
+
+  /* Edges */
+  .edge{stroke:#33465d;stroke-width:1.45;fill:none;transition:stroke .25s,stroke-width .25s,opacity .25s;stroke-linecap:round;stroke-linejoin:round}
+  .edge.dl-path{stroke-dasharray:5 3;stroke:#2d5a60}
+  /* 虚线 = N22 / DMA1 对表的访问关系 */
+  .edge.access{stroke-dasharray:2 3;stroke:#3d5c7a}
+  .edge.lit{stroke:var(--blue);stroke-width:2.6;stroke-dasharray:7 5;animation:flow .65s linear infinite;marker-end:url(#ah-blue)}
+  .edge.lit-hit{stroke:var(--green);marker-end:url(#ah-green)}
+  .edge.lit-miss{stroke:var(--amber);marker-end:url(#ah-amber)}
+  .edge.lit-fail{stroke:var(--red);marker-end:url(#ah-red)}
+  @keyframes flow{to{stroke-dashoffset:-24}}
+
+  .pkt{opacity:0;transition:opacity .2s}
+  .pkt.show{opacity:1}
+  .pkt circle{transition:cx .42s cubic-bezier(.22,1,.36,1),cy .42s cubic-bezier(.22,1,.36,1),fill .2s}
+
+  /* Controls */
+  .controls{
+    display:flex;gap:8px;align-items:center;padding:10px 14px;flex-wrap:wrap;
+    border-top:1px solid var(--line);background:rgba(24,33,44,.4);
+  }
+  button,select{
+    background:var(--panel2);color:var(--fg);border:1px solid var(--line2);
+    border-radius:7px;padding:6px 11px;font-size:12px;transition:border-color .2s,background .2s;
+  }
+  button{cursor:pointer;font-weight:500}
+  button:hover,select:hover{border-color:var(--blue);background:var(--panel3)}
+  button.primary{background:linear-gradient(180deg,#5ba9ff,#3b82f6);color:#06121f;border-color:#5ba9ff;font-weight:650}
+  button.primary:hover{filter:brightness(1.08)}
+  .prog{flex:1;min-width:110px;height:6px;background:var(--panel2);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
+  .prog i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--blue));width:0;transition:width .28s ease}
+  .prog-txt{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;min-width:44px;text-align:right}
+
+  /* Step inspector */
+  .stepinfo{padding:12px 14px 14px;border-top:1px solid var(--line);min-height:112px}
+  .step-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .sn{color:var(--blue);font-weight:650;font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:10.5px;font-weight:700;letter-spacing:.3px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .badge.HIT{background:rgba(52,211,153,.14);color:var(--green);border:1px solid rgba(52,211,153,.35)}
+  .badge.MISS{background:rgba(245,176,65,.14);color:var(--amber);border:1px solid rgba(245,176,65,.35)}
+  .badge.FAIL{background:rgba(248,113,113,.14);color:var(--red);border:1px solid rgba(248,113,113,.35)}
+  .badge.CREATE,.badge.PUNT{background:rgba(167,139,250,.15);color:var(--purple);border:1px solid rgba(167,139,250,.35)}
+  .badge.REFILL{background:rgba(45,212,191,.14);color:var(--cyan);border:1px solid rgba(45,212,191,.35)}
+  .badge.STEP{background:rgba(78,161,255,.12);color:var(--blue);border:1px solid rgba(78,161,255,.3)}
+  .stxt{margin:7px 0 8px;font-size:13px;line-height:1.5;color:var(--fg)}
+  .detail{
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;color:#b8c7d9;
+    background:#0c1219;border:1px solid var(--line);border-radius:8px;padding:9px 11px;white-space:pre-wrap;line-height:1.55;
+  }
+
+  /* Right panel tabs & tables */
+  .tabs{display:flex;border-bottom:1px solid var(--line);background:rgba(24,33,44,.55)}
+  .tab{padding:10px 15px;cursor:pointer;color:var(--muted);font-size:12px;font-weight:550;border-bottom:2px solid transparent;transition:color .2s}
+  .tab:hover{color:var(--fg)}
+  .tab.on{color:var(--fg);border-bottom-color:var(--blue)}
+  .tabpane{display:none;padding:10px 14px 14px;max-height:660px;overflow:auto}
+  .tabpane.on{display:block}
+  .init-note{
+    color:var(--muted);font-size:11px;padding:7px 10px;margin-bottom:10px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:7px;line-height:1.5;
+  }
+  .tbl-title{
+    display:flex;align-items:center;justify-content:space-between;
+    font-size:11px;font-weight:600;color:var(--muted);margin:12px 0 5px;
+  }
+  .tbl-title:first-of-type{margin-top:2px}
+  .pill{font-size:9.5px;padding:1px 6px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .pill.hram{background:rgba(245,176,65,.14);color:var(--amber)}
+  .pill.dlm{background:rgba(45,212,191,.14);color:var(--cyan)}
+  .pill.sram{background:rgba(78,161,255,.14);color:var(--blue)}
+
+  table{width:100%;border-collapse:collapse;font-size:11px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  th,td{text-align:left;padding:5px 7px;border-bottom:1px solid rgba(39,52,69,.75)}
+  th{color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--panel);z-index:2}
+  tbody tr:hover td{background:rgba(24,33,44,.75)}
+  tr.row-read td{background:rgba(78,161,255,.13);color:#d7eaff;box-shadow:inset 0 1px 0 rgba(78,161,255,.35),inset 0 -1px 0 rgba(78,161,255,.35)}
+  tr.row-hit td{background:rgba(52,211,153,.14);color:#bbf7d0;box-shadow:inset 0 1px 0 rgba(52,211,153,.42),inset 0 -1px 0 rgba(52,211,153,.42)}
+  tr.row-miss td{background:rgba(245,176,65,.14);color:#fde68a;box-shadow:inset 0 1px 0 rgba(245,176,65,.42),inset 0 -1px 0 rgba(245,176,65,.42)}
+  tr.row-fail td{background:rgba(248,113,113,.15);color:#fecaca;box-shadow:inset 0 1px 0 rgba(248,113,113,.45),inset 0 -1px 0 rgba(248,113,113,.45)}
+  tr td mark{background:var(--blue);color:#06121f;border-radius:3px;padding:0 4px;font-weight:700}
+  tr.row-hit td mark{background:var(--green)}
+  tr.row-miss td mark{background:var(--amber)}
+  tr.row-fail td mark{background:var(--red)}
+  tr.row-ghost td{color:#d8b4fe;background:rgba(167,139,250,.09)}
+
+  /* Timeline */
+  .timeline{display:flex;flex-direction:column;gap:4px}
+  .tl-row{
+    display:grid;grid-template-columns:24px 62px 1fr;gap:8px;align-items:start;
+    padding:7px 10px;border:1px solid transparent;border-radius:7px;cursor:pointer;
+    background:rgba(24,33,44,.45);font-size:11.5px;transition:all .15s;
+  }
+  .tl-row:hover{background:var(--panel2);border-color:var(--line2)}
+  .tl-row.cur{background:rgba(78,161,255,.15);border-color:rgba(78,161,255,.5)}
+  .tl-n{color:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:600}
+  .tl-node{color:var(--cyan);font-size:10.5px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;padding-top:1px}
+  .tl-txt{color:var(--fg);line-height:1.42}
+
+  .full{grid-column:1/-1}
+  .legend{display:flex;gap:14px;padding:10px 14px;color:var(--muted);font-size:11px;flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px}
+  .foot-note{padding:0 14px 12px;color:var(--dim);font-size:11px;line-height:1.5}
+
+  /* Gantt */
+  .gantt .row-line{stroke:var(--line);stroke-width:.6}
+  .gantt .lbl{font-size:9.5px;fill:var(--muted);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .gantt .axis{font-size:9px;fill:var(--dim);font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .gantt .bar{opacity:.82;transition:opacity .2s}
+  .gantt .bar.cur{stroke:var(--panel);stroke-width:1.6;opacity:1}
+  .gantt .bar.blue{fill:var(--blue)} .gantt .bar.green{fill:var(--green)}
+  .gantt .bar.amber{fill:var(--amber)} .gantt .bar.red{fill:var(--red)}
+  .gantt .bar.purple{fill:var(--purple)} .gantt .bar.cyan{fill:var(--cyan)}
+  .gantt .bar-txt{font-size:8.5px;fill:#06121f;font-family:ui-monospace,Consolas,monospace;font-weight:700;pointer-events:none}
+  .gantt .play{stroke:var(--red);stroke-width:1.2;stroke-dasharray:3 2}
+
+  /* ---------- 浅色 / 打印主题 ---------- */
+  html[data-theme="light"]{
+    --bg:#f5f7fa; --panel:#ffffff; --panel2:#f1f5f9; --panel3:#e8eef5;
+    --line:#cbd5e1; --line2:#94a3b8;
+    --fg:#16202c; --muted:#526174; --dim:#7b8b9e;
+    --blue:#1d6fc4; --cyan:#0f8f83; --green:#15803d;
+    --amber:#a86a00; --red:#b42318; --purple:#6d28d9;
+  }
+  html[data-theme="light"] body{background:var(--bg);color:var(--fg)}
+  html[data-theme="light"] header{background:#fff;border-bottom:1px solid var(--line)}
+  html[data-theme="light"] .card-hd{background:#f8fafc}
+  html[data-theme="light"] .card{box-shadow:0 3px 14px rgba(15,23,42,.06)}
+  html[data-theme="light"] .node text{fill:#16202c}
+  html[data-theme="light"] .node .ttl{fill:#16202c}
+  html[data-theme="light"] .node .cap{fill:#526174}
+  html[data-theme="light"] .lane-lbl{fill:#475569 !important}
+  html[data-theme="light"] .node rect.box{fill:#fff;stroke:#94a3b8}
+  html[data-theme="light"] .node.tier-dlm rect.box{fill:#e6fffb;stroke:#0f8f83}
+  html[data-theme="light"] .node.tier-sram rect.box{fill:#eaf2ff;stroke:#1d6fc4}
+  html[data-theme="light"] .node.tier-flt rect.box{fill:#f2ebff;stroke:#6d28d9}
+  html[data-theme="light"] .node.tier-hram rect.box{fill:#fff3d6;stroke:#a86a00}
+  html[data-theme="light"] .node.actor rect.box{fill:#e8f1ff;stroke:#1d6fc4;stroke-width:2.1}
+  html[data-theme="light"] .node .sub rect{fill:#fff;stroke:#a9bdd4}
+  html[data-theme="light"] .node .sub text{fill:#334155}
+  html[data-theme="light"] .node .sub.active rect{fill:#dbeafe;stroke:#1d6fc4}
+  html[data-theme="light"] .node .sub.hit rect{fill:#dcfce7;stroke:#15803d}
+  html[data-theme="light"] .node .sub.miss rect{fill:#fef3c7;stroke:#a86a00}
+  html[data-theme="light"] .node .sub.fail rect{fill:#fee2e2;stroke:#b42318}
+  html[data-theme="light"] .node.active rect.box{fill:#dbeafe !important;stroke:#1d6fc4 !important}
+  html[data-theme="light"] .node.hit rect.box{fill:#dcfce7 !important;stroke:#15803d !important}
+  html[data-theme="light"] .node.miss rect.box{fill:#fef3c7 !important;stroke:#a86a00 !important}
+  html[data-theme="light"] .node.fail rect.box{fill:#fee2e2 !important;stroke:#b42318 !important}
+  html[data-theme="light"] .edge{stroke:#94a3b8}
+  html[data-theme="light"] .edge.access{stroke:#94a3b8}
+  html[data-theme="light"] .lane{stroke:#cbd5e1 !important}
+  html[data-theme="light"] tr.row-read td{background:#dbeafe;color:#0f2b4d}
+  html[data-theme="light"] tr.row-hit td{background:#dcfce7;color:#14532d}
+  html[data-theme="light"] tr.row-miss td{background:#fef3c7;color:#713f12}
+  html[data-theme="light"] tr.row-fail td{background:#fee2e2;color:#7f1d1d}
+  html[data-theme="light"] tr td mark{background:#1d6fc4;color:#fff}
+  .theme-btn{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:7px;
+    padding:6px 11px;font-size:11.5px;cursor:pointer;white-space:nowrap}
+  .theme-btn:hover{border-color:var(--blue)}
+
+  @media print{
+    @page{size:A4 landscape;margin:10mm}
+    html,html[data-theme="light"],body{background:#fff !important;color:#111 !important}
+    header{position:static;background:#fff !important;border-bottom:1px solid #bbb}
+    .wrap{display:block;padding:0;max-width:none}
+    .card{border:1px solid #bbb;box-shadow:none;break-inside:avoid;margin-bottom:8mm}
+    .card:not(.topo-card):not(.gantt-card){display:none !important}
+    .controls,.theme-btn,.timeline,.tabs,.legend,.foot-note{display:none !important}
+    .canvas{padding:2mm}
+    svg{max-height:165mm}
+    .node rect.box,.edge,.lane{stroke:#333 !important}
+    .node text,.node .ttl,.node .cap,.lane-lbl{fill:#111 !important}
+    .kpi{border:1px solid #bbb;background:#fff}
+    .kpi .k,.kpi .v{color:#111 !important}
+    .card-hd{background:#fff !important;border-bottom:1px solid #bbb}
+    .card-hd h2,.card-hd .hint{color:#111 !important}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <div>
+      <h1>U380 NAT 数据面 · 架构仿真与时序回放</h1>
+      <div class="sub">对齐 nat_dataplane_spec_v06_3.h · 数据由 nat_demo 实跑导出（file:// 离线可用）</div>
+    </div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k">方向</span><span class="v" id="kpiDir">—</span></div>
+    <div class="kpi"><span class="k">当前节点</span><span class="v" id="kpiNode">—</span></div>
+    <div class="kpi"><span class="k">状态</span><span class="v" id="kpiStatus">READY</span></div>
+    <div class="kpi"><span class="k">累计访存估值</span><span class="v" id="kpiCyc">0 cyc</span></div>
+  </div>
+  <button class="theme-btn" id="themeBtn" title="切换浅色主题（适合打印）">☀ 浅色 / 打印</button>
+</header>
+
+<div class="wrap">
+  <!-- 左：存储层级拓扑与动态报文 -->
+  <div class="card topo-card">
+    <div class="card-hd">
+      <h2>① 数据面存储层次与报文流向</h2>
+      <span class="hint" id="phaseLabel">阶段：初始化完成，等待播放</span>
+    </div>
+    <div class="canvas">
+      <svg id="topo" viewBox="0 0 740 486" role="img" aria-label="U380 NAT 数据面存储层次拓扑">
+        <defs>
+          <filter id="glow-blue" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#4ea1ff" flood-opacity="0.45"/></filter>
+          <filter id="glow-green" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#34d399" flood-opacity="0.45"/></filter>
+          <filter id="glow-amber" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#f5b041" flood-opacity="0.45"/></filter>
+          <filter id="glow-red" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#f87171" flood-opacity="0.45"/></filter>
+          <marker id="ah-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#4ea1ff"/></marker>
+          <marker id="ah-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#34d399"/></marker>
+          <marker id="ah-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#f5b041"/></marker>
+          <marker id="ah-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#f87171"/></marker>
+          <marker id="ah-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M1 1.5L8.5 5L1 8.5Z" fill="#425874"/></marker>
+        </defs>
+
+        <!-- 存储层级泳道背景 -->
+        <rect class="lane" x="14" y="14" width="712" height="76" fill="rgba(148,163,184,.03)" stroke="rgba(148,163,184,.18)"/>
+        <text class="lane-lbl" x="26" y="30" fill="#8c9cb0">COMPUTE · Core2 N22 (RV32EMAC · 200 MHz · 0 KB D$)</text>
+
+        <rect class="lane" x="14" y="102" width="712" height="84" fill="rgba(45,212,191,.045)" stroke="rgba(45,212,191,.24)"/>
+        <text class="lane-lbl" x="26" y="118" fill="#2dd4bf">DLM · 1 cyc · 最近 / 最快 / 最小（&lt;10 KB 缓存预算）</text>
+
+        <rect class="lane" x="14" y="198" width="712" height="148" fill="rgba(78,161,255,.04)" stroke="rgba(78,161,255,.22)"/>
+        <text class="lane-lbl" x="26" y="214" fill="#4ea1ff">Shared SRAM · ~6 cyc · 片上中距共享表</text>
+
+        <rect class="lane" x="14" y="358" width="712" height="104" fill="rgba(245,176,65,.045)" stroke="rgba(245,176,65,.26)"/>
+        <text class="lane-lbl" x="26" y="374" fill="#f5b041">HyperRAM x16 · ~28 cyc · 片外最远 / 最大（256 KB 全量热表）</text>
+
+        <!-- 连线：实线 = 数据主路径（输入→N22→出口 / DMA1 搬运）；虚线 = N22/DMA1 对表的访问关系 -->
+        <path class="edge" id="e_in_core"    marker-end="url(#ah-dim)" d="M164 59 L268 59"/>
+        <path class="edge" id="e_core_out"   marker-end="url(#ah-dim)" d="M564 59 L600 59"/>
+        <path class="edge access" id="e_n22_client" marker-end="url(#ah-dim)" d="M356 68 L356 94 L108 94 L108 226"/>
+        <path class="edge access" id="e_n22_ul"     marker-end="url(#ah-dim)" d="M408 68 L408 102 L301 102 L301 226"/>
+        <path class="edge access" id="e_n22_cache"  marker-end="url(#ah-dim)" d="M460 68 L460 110 L583 110 L583 126"/>
+        <path class="edge access" id="e_cache_core" marker-end="url(#ah-dim)" d="M583 126 L583 120 L520 120 L520 86"/>
+        <path class="edge access" id="e_n22_flt"    marker-end="url(#ah-dim)" d="M436 68 L436 118 L436 286"/>
+        <path class="edge" id="e_core_dma"   marker-end="url(#ah-dim)" d="M540 68 L694 68 L694 388 L634 388"/>
+        <path class="edge" id="e_dma_hram"   marker-end="url(#ah-dim)" d="M508 416 L424 416"/>
+        <path class="edge" id="e_dma_cache"  marker-end="url(#ah-dim)" d="M571 388 L680 388 L680 150 L658 150"/>
+
+        <!-- 顶行节点 -->
+        <g class="node" id="n_in" transform="translate(26,38)">
+          <rect class="box" width="138" height="42" rx="8"/>
+          <text class="ttl" x="69" y="18" text-anchor="middle">输入报文</text>
+          <text class="cap" x="69" y="33" text-anchor="middle">CLI 五元组注入</text>
+        </g>
+        <g class="node actor" id="n_core" transform="translate(268,20)">
+          <rect class="box" width="296" height="66" rx="10"/>
+          <text class="ttl" x="12" y="16">Core2 · N22</text>
+          <text class="cap" x="284" y="16" text-anchor="end">RV32EMAC · 200 MHz · 0 KB D$</text>
+          <g class="sub" id="u_parse"   transform="translate(16,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">PARSE</text></g>
+          <g class="sub" id="u_client"  transform="translate(68,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CLIENT</text></g>
+          <g class="sub" id="u_ulindex" transform="translate(120,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">UL-2C</text></g>
+          <g class="sub" id="u_cache"   transform="translate(172,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CACHE</text></g>
+          <g class="sub" id="n_perm"    transform="translate(224,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">PERM13</text></g>
+          <g class="sub" id="u_verify"  transform="translate(16,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">VERIFY</text></g>
+          <g class="sub" id="u_rewrite" transform="translate(68,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">REWR</text></g>
+          <g class="sub" id="u_csum"    transform="translate(120,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CSUM</text></g>
+          <g class="sub" id="u_update"  transform="translate(172,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">FLT</text></g>
+          <g class="sub" id="u_dma1"    transform="translate(224,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">DMA-CMD</text></g>
+        </g>
+        <g class="node" id="n_out" transform="translate(600,38)">
+          <rect class="box" width="112" height="42" rx="8"/>
+          <text class="ttl" x="56" y="18" text-anchor="middle">出口</text>
+          <text class="cap" x="56" y="33" text-anchor="middle">DTD / USB / Wi-Fi</text>
+        </g>
+
+        <!-- DLM 层：SoA 缓存（perm13 已并入 N22 内部 PERM13 处理块） -->
+        <g class="node tier-dlm" id="n_cache" transform="translate(508,126)">
+          <rect class="box" width="150" height="48" rx="8"/>
+          <text class="ttl" x="75" y="19" text-anchor="middle">SoA 大象流缓存</text>
+          <text class="cap" x="75" y="34" text-anchor="middle">8×4 demo · 1 cyc</text>
+          <text class="tag" x="140" y="12" text-anchor="end" fill="#5eead4">DLM</text>
+        </g>
+
+        <!-- Shared SRAM 层 -->
+        <g class="node tier-sram" id="n_client" transform="translate(36,226)">
+          <rect class="box" width="144" height="50" rx="8"/>
+          <text class="ttl" x="72" y="20" text-anchor="middle">Client 表</text>
+          <text class="cap" x="72" y="36" text-anchor="middle">16×16B · 0xC000</text>
+        </g>
+        <g class="node tier-sram" id="n_ulindex" transform="translate(226,226)">
+          <rect class="box" width="150" height="50" rx="8"/>
+          <text class="ttl" x="75" y="20" text-anchor="middle">UL 2-Choice 索引</text>
+          <text class="cap" x="75" y="36" text-anchor="middle">4096×2×4B · 32 KB</text>
+        </g>
+        <g class="node tier-flt" id="n_update" transform="translate(396,286)">
+          <rect class="box" width="196" height="46" rx="8"/>
+          <text class="ttl" x="98" y="19" text-anchor="middle">FLT · 活跃度 · set_inv_gen</text>
+          <text class="cap" x="98" y="34" text-anchor="middle">Shared SRAM · ~6 cyc</text>
+        </g>
+
+        <!-- HyperRAM 层 -->
+        <g class="node tier-hram" id="n_hyperram" transform="translate(136,388)">
+          <rect class="box" width="288" height="56" rx="9"/>
+          <text class="ttl" x="144" y="22" text-anchor="middle">32B 全量热表 · HyperRAM</text>
+          <text class="cap" x="144" y="39" text-anchor="middle">8,192×32B = 256 KB · 溢出链 next_idx ≤ 4 跳</text>
+        </g>
+        <g class="node tier-hram actor" id="n_dma1" transform="translate(508,388)">
+          <rect class="box" width="126" height="56" rx="9"/>
+          <text class="ttl" x="63" y="22" text-anchor="middle">DMA1</text>
+          <text class="cap" x="63" y="39" text-anchor="middle">QoS=12 · COPY 32B</text>
+        </g>
+
+        <!-- 动态报文光球 -->
+        <g class="pkt" id="pkt">
+          <circle id="pktHalo" cx="95" cy="59" r="11" fill="#4ea1ff" opacity="0.22"/>
+          <circle id="pktCore" cx="95" cy="59" r="5.5" fill="#4ea1ff" stroke="#e8eef6" stroke-width="1.4"/>
+        </g>
+        <text x="26" y="479" class="cap" style="font-size:10px;fill:#6c7e93">虚线 = N22 / DMA1 对表的访问关系 ｜ 实线 = 数据主路径（输入 → N22 → 出口；DMA1 ⇄ HyperRAM / SoA 缓存）</text>
+      </svg>
+    </div>
+
+    <div class="controls">
+      <select id="caseSel" title="选择报文场景"></select>
+      <button class="primary" id="playBtn">▶ 播放</button>
+      <button id="stepBtn">单步</button>
+      <button id="resetBtn">重置</button>
+      <select id="speedSel" title="播放速度">
+        <option value="1400">0.5×</option>
+        <option value="850" selected>1×</option>
+        <option value="420">2×</option>
+        <option value="200">4×</option>
+      </select>
+      <div class="prog"><i id="progBar"></i></div>
+      <span class="prog-txt" id="progTxt">0 / 0</span>
+    </div>
+
+    <div class="stepinfo">
+      <div class="step-head">
+        <span class="sn" id="stepNo">步骤 —</span>
+        <span class="badge STEP" id="stepBadge">READY</span>
+      </div>
+      <div class="stxt" id="stepTxt">点击「播放」或「单步」查看逐跳访存、命中状态与字段改写。</div>
+      <div class="detail" id="stepDetail">输入 / 位域公式 / 表项变化会在这里实时显示。</div>
+    </div>
+  </div>
+
+  <!-- 右：表状态与时间轴 -->
+  <div class="card">
+    <div class="tabs">
+      <div class="tab on" data-tab="init">② 存储表状态</div>
+      <div class="tab" data-tab="tl">③ 步骤时间轴</div>
+    </div>
+    <div class="tabpane on" id="pane-init">
+      <div class="init-note" id="initNote"></div>
+
+      <div class="tbl-title">
+        <span>32B 热表（12 条预置 · 含 5 条同桶溢出链）</span>
+        <span class="pill hram">HyperRAM · ~28 cyc</span>
+      </div>
+      <table id="tblFlows">
+        <thead><tr><th>idx</th><th>wan_port</th><th>c/gen</th><th>remote</th><th>lan_p</th><th>proto</th><th>next</th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <div class="tbl-title">
+        <span>SoA 软件大象流缓存（8×4 演示规模）</span>
+        <span class="pill dlm">DLM · 1 cyc</span>
+      </div>
+      <table id="tblCache">
+        <thead><tr><th>set</th><th>gen</th><th>ref</th><th>ways</th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <div class="tbl-title">
+        <span>Client 表（16×16 B）</span>
+        <span class="pill sram">Shared SRAM · ~6 cyc</span>
+      </div>
+      <table id="tblClients">
+        <thead><tr><th>c</th><th>LAN IP</th><th>gen</th><th>MAC</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="tabpane" id="pane-tl">
+      <div class="timeline" id="timeline"></div>
+    </div>
+  </div>
+
+  <!-- N22 / DMA1 甘特图 -->
+  <div class="card full gantt-card">
+    <div class="card-hd">
+      <h2>④ N22 / DMA1 甘特图（按累计访存周期估算）</h2>
+      <span class="hint" id="ganttHint">随当前 case 实时重绘</span>
+    </div>
+    <div class="canvas">
+      <svg id="gantt" class="gantt" viewBox="0 0 740 306" role="img" aria-label="N22 与 DMA1 处理甘特图"></svg>
+    </div>
+  </div>
+
+  <div class="card full">
+    <div class="legend">
+      <span><i style="background:var(--cyan)"></i>DLM 缓存（近/快/小）</span>
+      <span><i style="background:var(--blue)"></i>Shared SRAM（中距）</span>
+      <span><i style="background:var(--purple)"></i>FLT / 新建流 PUNT</span>
+      <span><i style="background:var(--amber)"></i>HyperRAM / 未命中 MISS</span>
+      <span><i style="background:var(--green)"></i>命中 HIT</span>
+      <span><i style="background:var(--red)"></i>校验失败 FAIL</span>
+      <span><i style="background:#3d5c7a"></i>虚线 = N22 / DMA1 对表的访问关系</span>
+    </div>
+    <div class="foot-note">
+      数据由 <b>export_trace.py</b> 实跑 <b>nat_demo</b> 生成至 <b>trace_data.js</b>。
+      <code>ul_lookup()</code> 已启用 <code>tag16</code> 预过滤 + 完整五元组校验（<code>client_idx / lan_port / remote_ip / remote_port / proto</code>），溢出链挂接在 <code>h0.slot[0]</code>（对齐头文件 <code>b1.slot[0]</code>）。
+    </div>
+  </div>
+</div>
+
+<script src="trace_data.js"></script>
+<script>
+(function(){
+  const D = window.NAT_TRACE;
+  if(!D){document.body.innerHTML='<p style="padding:20px;color:#f87171">未找到 trace_data.js，请先运行 python export_trace.py</p>';return;}
+  const $ = id=>document.getElementById(id);
+  const allNodes = ['n_in','n_client','n_ulindex','n_cache','n_perm','n_hyperram','n_dma1','n_core','n_out','n_update',
+    'u_parse','u_client','u_ulindex','u_cache','u_verify','u_rewrite','u_csum','u_update','u_dma1'];
+  // N22 与 DMA1 是主力实体：访问表时 N22 内部处理块同步点亮
+  const nodeMap = {
+    parse:['n_in','n_core','u_parse'],
+    client:['n_core','u_client','n_client'],
+    ulindex:['n_core','u_ulindex','n_ulindex'],
+    cache:['n_core','u_cache','n_cache'],
+    perm:['n_core','n_perm'],
+    dma1:['n_dma1','u_dma1','n_hyperram'],
+    verify:['n_core','u_verify'],
+    rewrite:['n_core','u_rewrite'],
+    csum:['n_core','u_csum'],
+    punt:['n_core','u_update','n_hyperram'],
+    update:['n_core','u_update','n_update'],
+    egress:['n_core','u_rewrite','n_out'],
+    generic:[]
+  };
+  const edgeMap = {
+    parse:'e_in_core',
+    client:'e_n22_client',
+    ulindex:'e_n22_ul',
+    cache:'e_n22_cache',
+    perm:'e_in_core',
+    dma1:'e_dma_hram',
+    verify:'',
+    rewrite:'',
+    csum:'',
+    punt:'e_core_dma',
+    update:'e_n22_flt',
+    egress:'e_core_out'
+  };
+  const stepCost = {parse:1,client:6,ulindex:6,cache:1,perm:1,dma1:28,verify:2,rewrite:2,csum:2,punt:28,update:6,egress:1,generic:0};
+  const ganttLanes = [
+    ['n22.parse','N22·PARSE'], ['n22.client','N22·CLIENT'], ['n22.ul','N22·UL-2C'],
+    ['n22.cache','N22·CACHE'], ['n22.perm','N22·PERM13'], ['n22.verify','N22·VERIFY'],
+    ['n22.rew','N22·REWR'], ['n22.csum','N22·CSUM'], ['n22.flt','N22·FLT'],
+    ['n22.dma','N22·DMA-CMD'], ['n22.out','N22·EGRESS'],
+    ['dma1.copy','DMA1·COPY'], ['dma1.refill','DMA1·REFILL']
+  ];
+  function ganttLane(s){
+    if(s.node==='dma1') return /RSP|回收|回填|REFILL/.test(s.text) ? 'dma1.refill' : 'dma1.copy';
+    if(s.node==='punt') return 'n22.dma';
+    if(s.node==='egress') return 'n22.out';
+    return ({parse:'n22.parse',client:'n22.client',ulindex:'n22.ul',cache:'n22.cache',
+      perm:'n22.perm',verify:'n22.verify',rewrite:'n22.rew',csum:'n22.csum',
+      update:'n22.flt'})[s.node] || 'n22.parse';
+  }
+
+  // Init tables
+  const warmCnt = D.init.cache.filter(c=>c.ways.length).length;
+  $('initNote').textContent = `预置 ${D.init.clients.length} 客户端 · ${D.init.flows.length} 条流 · ${warmCnt} 组缓存预热 · 置换 ${D.init.constants.perm_a}×${D.init.constants.perm_a_inv} mod 8192 = 1`;
+
+  const fb = $('tblFlows').querySelector('tbody');
+  D.init.flows.forEach(f=>{
+    const tr = document.createElement('tr');
+    tr.dataset.flow = f.idx;
+    tr.innerHTML = `<td>${f.idx}</td><td>${f.wan_port}</td><td>c${f.client}/g${f.client_gen}</td>`+
+      `<td>${f.remote_ip}:${f.remote_port}</td><td>${f.lan_port}</td><td>${f.proto}</td>`+
+      `<td>${f.next===65535?'—':f.next}</td>`;
+    fb.appendChild(tr);
+  });
+  const hb = $('tblCache').querySelector('tbody');
+  D.init.cache.forEach(c=>{
+    const tr = document.createElement('tr');
+    tr.dataset.cset = c.set;
+    tr.innerHTML = `<td>${c.set}</td><td>${c.gen}</td><td>${c.ref}</td>`+
+      `<td>${c.ways.length?c.ways.map(w=>`w${w.way}=#${w.idx}(g${w.gen})`).join(', '):'<span style="color:var(--dim)">（空）</span>'}</td>`;
+    hb.appendChild(tr);
+  });
+  const cb = $('tblClients').querySelector('tbody');
+  D.init.clients.forEach(c=>{
+    const tr = document.createElement('tr');
+    tr.dataset.client = c.idx;
+    tr.innerHTML = `<td>c${c.idx}</td><td>${c.lan_ip}</td><td>${c.gen}</td><td>${c.mac}</td>`;
+    cb.appendChild(tr);
+  });
+
+  const sel = $('caseSel');
+  D.packets.forEach(p=>{
+    const o = document.createElement('option');
+    o.value = p.id;
+    o.textContent = `P${p.id} · ${p.dir} · ${p.title}`;
+    sel.appendChild(o);
+  });
+
+  let cur = D.packets[0].id, idx = 0, timer = null;
+
+  function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+  function clear(){
+    allNodes.forEach(n=>$(n).classList.remove('active','hit','miss','fail'));
+    document.querySelectorAll('.edge').forEach(e=>e.classList.remove('lit','lit-hit','lit-miss','lit-fail'));
+    $('pkt').classList.remove('show');
+    document.querySelectorAll('tr.row-read,tr.row-hit,tr.row-miss,tr.row-fail')
+      .forEach(r=>r.classList.remove('row-read','row-hit','row-miss','row-fail'));
+    document.querySelectorAll('td mark').forEach(m=>m.replaceWith(document.createTextNode(m.textContent)));
+  }
+  function purgeGhostRows(){
+    document.querySelectorAll('#tblFlows tr.row-ghost').forEach(tr=>tr.remove());
+  }
+  function ensureFlowRow(fidx, text){
+    let tr = document.querySelector(`#tblFlows tr[data-flow="${fidx}"]`);
+    if(tr) return tr;
+    tr = document.createElement('tr');
+    tr.dataset.flow = fidx;
+    tr.className = 'row-ghost';
+    const wp = (text.match(/外网端口 (\d+)/)||[])[1] || '—';
+    tr.innerHTML = `<td>${fidx}</td><td>${wp}</td><td>新建</td><td colspan="4">本次 PUNT 建流 · ${esc(text.slice(0,30))}</td>`;
+    fb.appendChild(tr);
+    return tr;
+  }
+  function markCell(tr, col, cls){
+    if(!tr) return;
+    tr.classList.add(cls||'row-read');
+    const td = tr.children[col];
+    if(td && !td.querySelector('mark')){
+      td.innerHTML = td.innerHTML.replace(/([^<>]+)/, '<mark>$1</mark>');
+    }
+    tr.scrollIntoView({block:'nearest'});
+  }
+  function highlightOverflowChain(flowIdx){
+    const byIdx = {};
+    D.init.flows.forEach(f=>byIdx[f.idx]=f);
+    const chain = [byIdx[flowIdx]].filter(Boolean);
+    let guard = 0;
+    while(guard++ < 8 && chain.length){
+      const prev = D.init.flows.find(f=>f.next===chain[0].idx);
+      if(!prev || prev.next===65535) break;
+      chain.unshift(prev);
+    }
+    chain.forEach((f,i)=>{
+      const tr = document.querySelector(`#tblFlows tr[data-flow="${f.idx}"]`);
+      if(!tr) return;
+      if(i===chain.length-1) markCell(tr, 0, 'row-hit');
+      else markCell(tr, 6, 'row-read');
+    });
+  }
+  function highlightData(s){
+    const refs = s.refs || {};
+    const cls = s.badge==='HIT'?'row-hit':s.badge==='FAIL'?'row-fail':s.badge==='MISS'?'row-miss':'row-read';
+    if(refs.client!==undefined) markCell(document.querySelector(`#tblClients tr[data-client="${refs.client}"]`), 1, cls);
+    if(refs.flow!==undefined && !(s.node==='ulindex' && s.badge==='MISS')) markCell(ensureFlowRow(refs.flow, s.text), 0, cls);
+    if(refs.cache_set!==undefined) markCell(document.querySelector(`#tblCache tr[data-cset="${refs.cache_set}"]`), 0, cls);
+    if(s.node==='ulindex' && /OVERFLOW/.test(s.text) && refs.flow!==undefined) highlightOverflowChain(refs.flow);
+  }
+  function detailFor(s, p){
+    const c = D.init.constants;
+    let extra = '';
+    if(s.node==='perm') extra = `\n公式: off = wan_port - ${c.wan_port_base}; gen = off & 3; idx = perm13_inv(off >> 2)\n逆元: ${c.perm_a} × ${c.perm_a_inv} ≡ 1 (mod 8192)`;
+    if(s.node==='ulindex') extra = `\n槽位: [31:16] tag16 | [15:3] entry_idx | [2] rsvd | [1] OVERFLOW | [0] VALID\n核验: tag16 预过滤 + client_idx + lan_port + remote_ip + remote_port + proto`;
+    if(s.node==='rewrite'||s.node==='csum') extra = `\n编码: wan_port = ${c.wan_port_base} + (perm13(idx) << 2 | port_gen)`;
+    if(s.node==='dma1') extra = `\n搬运: HyperRAM[0x4000_0000 + idx*32] -> DLM 结果槽（32B），随后回填 SoA 缓存`;
+    if(s.node==='update') extra = `\n说明: 热表保持 32B；FLT 16 KB 记录活跃度；统计下沉 DMA2`;
+    return `输入: ${p.title}\n步骤: ${s.text}${extra}`;
+  }
+  function setPkt(x, y, color){
+    const halo = $('pktHalo'), core = $('pktCore');
+    halo.setAttribute('cx', x); halo.setAttribute('cy', y); halo.setAttribute('fill', color);
+    core.setAttribute('cx', x); core.setAttribute('cy', y); core.setAttribute('fill', color);
+    $('pkt').classList.add('show');
+  }
+  function buildGantt(p){
+    const X0=96, X1=724, W=X1-X0, Y0=28, RH=19;
+    const durations = p.steps.map(s=>{
+      let d = stepCost[s.node] || 0;
+      if(s.node==='ulindex' && /OVERFLOW/.test(s.text)) d += 28;
+      return d;
+    });
+    const total = durations.reduce((a,b)=>a+b,0) || 1;
+    const laneY = {}; ganttLanes.forEach((l,i)=>laneY[l[0]] = Y0 + i*RH);
+    const H = Y0 + ganttLanes.length*RH + 18;
+    const g = $('gantt'); g.setAttribute('viewBox', `0 0 740 ${H}`);
+    let out = '';
+    for(let k=0;k<=4;k++){
+      const x = X0 + W*k/4;
+      out += `<line class="row-line" x1="${x}" y1="${Y0-8}" x2="${x}" y2="${Y0+ganttLanes.length*RH}"/>`;
+      out += `<text class="axis" x="${x}" y="${Y0-11}" text-anchor="middle">~${Math.round(total*k/4)}</text>`;
+    }
+    ganttLanes.forEach(([id,label],i)=>{
+      const y = laneY[id];
+      out += `<line class="row-line" x1="${X0}" y1="${y+RH-2}" x2="${X1}" y2="${y+RH-2}"/>`;
+      out += `<text class="lbl" x="8" y="${y+12}">${label}</text>`;
+    });
+    let t = 0;
+    p.steps.forEach((s,i)=>{
+      const d = durations[i], y = laneY[ganttLane(s)];
+      const x = X0 + W*t/total, w = Math.max(2, W*d/total);
+      let cls = 'blue';
+      if(s.badge==='HIT') cls='green';
+      else if(s.badge==='MISS') cls='amber';
+      else if(s.badge==='FAIL') cls='red';
+      else if(s.badge==='CREATE'||s.badge==='PUNT') cls='purple';
+      else if(s.badge==='REFILL'||s.node==='dma1') cls='cyan';
+      out += `<rect class="bar ${cls} ${i===idx?'cur':''}" x="${x}" y="${y+2}" width="${w}" height="${RH-6}" rx="2"><title>#${s.n} ${esc(s.text)}</title></rect>`;
+      if(w>22) out += `<text class="bar-txt" x="${x+3}" y="${y+12}">${s.n}</text>`;
+      t += d;
+    });
+    const curEnd = durations.slice(0,idx+1).reduce((a,b)=>a+b,0);
+    const px = X0 + W*curEnd/total;
+    out += `<line class="play" x1="${px}" y1="${Y0-8}" x2="${px}" y2="${Y0+ganttLanes.length*RH}"/>`;
+    g.innerHTML = out;
+    $('ganttHint').textContent = `P${p.id} · 总计 ~${total} cyc · 当前 #${p.steps[idx].n} 完成于 ~${curEnd} cyc`;
+  }
+  function render(){
+    const p = D.packets.find(x=>x.id===cur); if(!p) return;
+    const s = p.steps[idx]; if(!s) return;
+    clear();
+    highlightData(s);
+
+    const statusCls = s.badge==='HIT'?'hit':s.badge==='MISS'?'miss':s.badge==='FAIL'?'fail':'active';
+    const pktColor = s.badge==='HIT'?'#34d399':s.badge==='MISS'?'#f5b041':s.badge==='FAIL'?'#f87171':'#4ea1ff';
+
+    (nodeMap[s.node]||[]).forEach(n=>{
+      const el=$(n); if(el) el.classList.add(statusCls);
+    });
+
+    // Edge selection: dashed access edges + solid main data path
+    const litEdges = new Set();
+    let eid = edgeMap[s.node];
+    if(p.dir==='DL' && s.node==='cache') eid = 'e_cache_core';
+    if(p.dir==='UL' && s.node==='ulindex' && /OVERFLOW/.test(s.text)) eid = 'e_dma_hram';
+    if(eid) litEdges.add(eid);
+    if(s.node==='dma1'){ litEdges.add('e_core_dma'); litEdges.add('e_dma_cache'); }
+    if(p.dir==='DL' && s.node==='cache') litEdges.add('e_n22_cache');
+    litEdges.forEach(id=>{
+      const e=$(id); if(!e) return;
+      e.classList.add('lit');
+      if(s.badge==='HIT') e.classList.add('lit-hit');
+      else if(s.badge==='MISS') e.classList.add('lit-miss');
+      else if(s.badge==='FAIL') e.classList.add('lit-fail');
+    });
+
+    const anchors = {
+      parse:  [[95,59],[308,51]],
+      client: [[360,51],[360,94],[108,226]],
+      ulindex:[[412,51],[412,102],[301,226]],
+      cache:  [[464,51],[464,110],[583,150]],
+      perm:   [[516,51],[516,51]],
+      dma1:   [[516,69],[694,68],[694,388],[571,388],[280,416]],
+      verify: [[308,69],[360,69]],
+      rewrite:[[360,69],[412,69]],
+      csum:   [[412,69],[464,69]],
+      punt:   [[516,69],[694,68],[694,388],[280,416]],
+      update: [[464,69],[436,286]],
+      egress: [[516,69],[656,59]],
+      generic:[[95,59]]
+    };
+    let seen = 0;
+    for(let k=0;k<idx;k++) if(p.steps[k].node===s.node) seen++;
+    const seq = anchors[s.node] || anchors.generic;
+    const pt = seq[seen % seq.length];
+    setPkt(pt[0], pt[1], pktColor);
+
+    // Cumulative estimated latency
+    let cyc = 0;
+    for(let k=0;k<=idx;k++) cyc += (stepCost[p.steps[k].node]||0);
+    if(s.node==='ulindex' && /OVERFLOW/.test(s.text)) cyc += 28; // off-chip chain walk
+
+    $('kpiDir').textContent = p.dir==='UL' ? 'UL 上行' : 'DL 下行';
+    $('kpiDir').className = 'v ' + (p.dir==='UL' ? 'ul' : 'dl');
+    $('kpiNode').textContent = s.node;
+    $('kpiStatus').textContent = s.badge || 'TRACE';
+    $('kpiStatus').className = 'v ' + (s.badge==='HIT'?'hit':s.badge==='MISS'?'miss':s.badge==='FAIL'?'fail':'');
+    $('kpiCyc').textContent = `~${cyc} cyc`;
+    buildGantt(p);
+
+    $('stepNo').textContent = `步骤 ${s.n} / ${p.steps.length}  ·  P${p.id} ${p.dir}  ${p.title}`;
+    const bEl = $('stepBadge');
+    bEl.textContent = s.badge || s.node.toUpperCase();
+    bEl.className = 'badge ' + (s.badge || 'STEP');
+    $('stepTxt').textContent = s.text;
+    $('stepDetail').textContent = detailFor(s, p);
+    $('progBar').style.width = ((idx+1)/p.steps.length*100) + '%';
+    $('progTxt').textContent = `${idx+1} / ${p.steps.length}`;
+    $('phaseLabel').textContent = `阶段：${p.dir==='UL'?'上行 LAN→WAN':'下行 WAN→LAN'} · P${p.id} · ${s.node}`;
+
+    document.querySelectorAll('.tl-row').forEach((r,i)=>r.classList.toggle('cur', i===idx));
+    const curRow = document.querySelector('.tl-row.cur');
+    if(curRow) curRow.scrollIntoView({block:'nearest'});
+  }
+  function buildTimeline(){
+    const p = D.packets.find(x=>x.id===cur);
+    const tl = $('timeline'); tl.innerHTML = '';
+    p.steps.forEach((s,i)=>{
+      const row = document.createElement('div');
+      row.className = 'tl-row';
+      row.innerHTML = `<span class="tl-n">${s.n}</span><span class="tl-node">${s.node}</span><span class="tl-txt">${esc(s.text)}</span>`;
+      row.onclick = ()=>{stop(); idx=i; render();};
+      tl.appendChild(row);
+    });
+  }
+  function stop(){if(timer){clearInterval(timer);timer=null;}$('playBtn').textContent='▶ 播放';}
+  function showInitTab(){
+    document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on', x.dataset.tab==='init'));
+    document.querySelectorAll('.tabpane').forEach(x=>x.classList.toggle('on', x.id==='pane-init'));
+  }
+  function play(){
+    const len = D.packets.find(x=>x.id===cur).steps.length;
+    if(idx >= len-1) idx = 0;
+    showInitTab();
+    $('playBtn').textContent = '⏸ 暂停';
+    timer = setInterval(()=>{
+      const n = D.packets.find(x=>x.id===cur).steps.length;
+      if(idx >= n-1){stop();return;}
+      idx++; render();
+    }, parseInt($('speedSel').value, 10));
+    render();
+  }
+
+  $('playBtn').onclick = ()=>{timer?stop():play();};
+  $('stepBtn').onclick = ()=>{stop(); showInitTab(); const n=D.packets.find(x=>x.id===cur).steps.length; idx=(idx+1)%n; render();};
+  $('resetBtn').onclick = ()=>{
+    stop(); idx=0; clear(); purgeGhostRows();
+    const n = D.packets.find(x=>x.id===cur).steps.length;
+    $('stepNo').textContent='步骤 —'; $('stepBadge').textContent='READY'; $('stepBadge').className='badge STEP';
+    $('stepTxt').textContent='已重置，点击「播放」或「单步」开始。';
+    $('stepDetail').textContent='输入 / 位域公式 / 表项变化会在这里实时显示。';
+    $('progBar').style.width='0'; $('progTxt').textContent=`0 / ${n}`;
+    $('kpiNode').textContent='—'; $('kpiStatus').textContent='READY'; $('kpiStatus').className='v'; $('kpiCyc').textContent='0 cyc';
+    buildGantt(D.packets.find(x=>x.id===cur));
+    $('phaseLabel').textContent='阶段：初始化完成，等待播放';
+    document.querySelectorAll('.tl-row').forEach(r=>r.classList.remove('cur'));
+  };
+  sel.onchange = ()=>{stop(); purgeGhostRows(); cur=parseInt(sel.value,10); idx=0; buildTimeline(); render();};
+  $('speedSel').onchange = ()=>{if(timer){stop(); play();}};
+  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('on'));
+    t.classList.add('on'); $('pane-'+t.dataset.tab).classList.add('on');
+  });
+
+  $('themeBtn').onclick = ()=>{
+    const light = document.documentElement.dataset.theme === 'light';
+    document.documentElement.dataset.theme = light ? 'dark' : 'light';
+    $('themeBtn').textContent = light ? '☀ 浅色 / 打印' : '🌙 深色';
+  };
+  window.addEventListener('beforeprint', ()=>{ document.documentElement.dataset.theme = 'light'; });
+
+  buildTimeline(); render();
+})();
+</script>
+</body>
+</html>
