@@ -92,7 +92,8 @@ python export_trace.py      # 运行 nat_demo.exe 一组 case -> trace_data.js
 界面组成：
 
 - **① SVG 拓扑**：按与 N22 的距离分层——teal 的 DLM/SoA 缓存（最近/最快/最小）、blue 的 Client 表与 UL 索引、purple 的 FLT、amber 的 HyperRAM 32B 热表（最远/最慢/最大，矩形也最大）；
-  播放时按步骤点亮当前经过的表，连线流动动画，绿=命中 / 黄=未命中 / 红=校验失败
+  两个主力实体是 **Core2 N22**（内含 PARSE / CLIENT / UL-2C / CACHE / PERM13 / VERIFY / REWR / CSUM / FLT / DMA-CMD 小处理块）和 **DMA1**；
+  访问表时用虚线从 N22 / DMA1 指向目标表，实线才是数据主路径（输入 → N22 → 出口 / DMA1 ⇄ HyperRAM）；播放时 N22 对应处理块与表同步点亮，绿=命中 / 黄=未命中 / 红=校验失败
 - **② 初始化状态**：预置的 12 条流、4 个 Client、4 组缓存预热，直接表格呈现；P5 会在 `next` 列逐级点亮溢出链
 - **③ 步骤时间轴**：当前 case 的每一步，可点任意步跳转；右侧显示该步的详细输入/计算结果
 - 控制：**播放 / 单步 / 重置 / 速度（0.5×~4×）**，下拉切换 case

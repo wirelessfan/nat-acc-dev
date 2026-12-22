@@ -77,6 +77,17 @@
   .node.tier-hram .ttl{fill:#fcd37d}
   .node.tier-calc rect.box{fill:#152a2e;stroke:rgba(45,212,191,.55);stroke-dasharray:4 2}
   .node.tier-calc .ttl{fill:#7ce9da}
+  /* 两个主力实体：N22 与 DMA1 */
+  .node.actor rect.box{fill:#142a44;stroke:#6ea8ff;stroke-width:2.1}
+  .node.actor .ttl{fill:#d7e9ff}
+  /* N22 内部的小处理块 */
+  .node .sub rect{fill:#0f2237;stroke:#3a5675;stroke-width:1;transition:fill .2s,stroke .2s}
+  .node .sub text{fill:#93a9c4;font-size:8px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+  .node .sub.active rect{fill:#1d4f7c;stroke:#6ea8ff;stroke-width:1.4}
+  .node .sub.hit rect{fill:#12543c;stroke:#34d399;stroke-width:1.4}
+  .node .sub.miss rect{fill:#4a360f;stroke:#f5b041;stroke-width:1.4}
+  .node .sub.fail rect{fill:#512024;stroke:#f87171;stroke-width:1.4}
+  .node .sub.active text,.node .sub.hit text,.node .sub.miss text,.node .sub.fail text{fill:#eaf4ff}
 
   .node.active rect.box{fill:#183659 !important;stroke:var(--blue) !important;stroke-width:2.4;filter:url(#glow-blue)}
   .node.hit rect.box{fill:#0f3125 !important;stroke:var(--green) !important;stroke-width:2.5;filter:url(#glow-green)}
@@ -89,6 +100,8 @@
   /* Edges */
   .edge{stroke:#33465d;stroke-width:1.45;fill:none;transition:stroke .25s,stroke-width .25s,opacity .25s;stroke-linecap:round;stroke-linejoin:round}
   .edge.dl-path{stroke-dasharray:5 3;stroke:#2d5a60}
+  /* 虚线 = N22 / DMA1 对表的访问关系 */
+  .edge.access{stroke-dasharray:2 3;stroke:#3d5c7a}
   .edge.lit{stroke:var(--blue);stroke-width:2.6;stroke-dasharray:7 5;animation:flow .65s linear infinite;marker-end:url(#ah-blue)}
   .edge.lit-hit{stroke:var(--green);marker-end:url(#ah-green)}
   .edge.lit-miss{stroke:var(--amber);marker-end:url(#ah-amber)}
@@ -239,19 +252,17 @@
         <rect class="lane" x="14" y="358" width="712" height="104" fill="rgba(245,176,65,.045)" stroke="rgba(245,176,65,.26)"/>
         <text class="lane-lbl" x="26" y="374" fill="#f5b041">HyperRAM x16 · ~28 cyc · 片外最远 / 最大（256 KB 全量热表）</text>
 
-        <!-- 连线（全部非重叠正交路径） -->
-        <path class="edge" id="e_in_client"  marker-end="url(#ah-dim)" d="M90 80 L90 226"/>
-        <path class="edge dl-path" id="e_in_perm" marker-end="url(#ah-dim)" d="M164 58 L206 58 L206 124 L424 124 L424 148"/>
-        <path class="edge" id="e_client_ul"  marker-end="url(#ah-dim)" d="M180 251 L226 251"/>
-        <path class="edge" id="e_ul_cache"   marker-end="url(#ah-dim)" d="M300 226 L300 176 L496 176 L496 150"/>
-        <path class="edge dl-path" id="e_perm_cache" marker-end="url(#ah-dim)" d="M480 150 L508 150"/>
-        <path class="edge" id="e_cache_core" marker-end="url(#ah-dim)" d="M566 126 L566 80 L438 80 L438 78"/>
-        <path class="edge" id="e_core_out"   marker-end="url(#ah-dim)" d="M474 58 L600 58"/>
-        <path class="edge" id="e_ul_hram"    marker-end="url(#ah-dim)" d="M292 276 L292 388"/>
-        <path class="edge" id="e_hram_dma"   marker-end="url(#ah-dim)" d="M424 416 L508 416"/>
-        <path class="edge" id="e_dma_cache"  marker-end="url(#ah-dim)" d="M568 388 L568 176"/>
-        <path class="edge" id="e_core_upd"   marker-end="url(#ah-dim)" d="M402 80 L402 288"/>
-        <path class="edge" id="e_client_hram" marker-end="url(#ah-dim)" d="M108 276 L108 416 L136 416"/>
+        <!-- 连线：实线 = 数据主路径（输入→N22→出口 / DMA1 搬运）；虚线 = N22/DMA1 对表的访问关系 -->
+        <path class="edge" id="e_in_core"    marker-end="url(#ah-dim)" d="M164 59 L268 59"/>
+        <path class="edge" id="e_core_out"   marker-end="url(#ah-dim)" d="M564 59 L600 59"/>
+        <path class="edge access" id="e_n22_client" marker-end="url(#ah-dim)" d="M356 68 L356 94 L108 94 L108 226"/>
+        <path class="edge access" id="e_n22_ul"     marker-end="url(#ah-dim)" d="M408 68 L408 102 L301 102 L301 226"/>
+        <path class="edge access" id="e_n22_cache"  marker-end="url(#ah-dim)" d="M460 68 L460 110 L583 110 L583 126"/>
+        <path class="edge access" id="e_cache_core" marker-end="url(#ah-dim)" d="M583 126 L583 120 L520 120 L520 86"/>
+        <path class="edge access" id="e_n22_flt"    marker-end="url(#ah-dim)" d="M436 68 L436 118 L436 286"/>
+        <path class="edge" id="e_core_dma"   marker-end="url(#ah-dim)" d="M540 68 L694 68 L694 388 L634 388"/>
+        <path class="edge" id="e_dma_hram"   marker-end="url(#ah-dim)" d="M508 416 L424 416"/>
+        <path class="edge" id="e_dma_cache"  marker-end="url(#ah-dim)" d="M571 388 L680 388 L680 150 L658 150"/>
 
         <!-- 顶行节点 -->
         <g class="node" id="n_in" transform="translate(26,38)">
@@ -259,10 +270,20 @@
           <text class="ttl" x="69" y="18" text-anchor="middle">输入报文</text>
           <text class="cap" x="69" y="33" text-anchor="middle">CLI 五元组注入</text>
         </g>
-        <g class="node" id="n_core" transform="translate(332,38)">
-          <rect class="box" width="142" height="42" rx="8"/>
-          <text class="ttl" x="71" y="18" text-anchor="middle">Core2 · N22</text>
-          <text class="cap" x="71" y="33" text-anchor="middle">校验 / 改写 / 增量csum</text>
+        <g class="node actor" id="n_core" transform="translate(268,20)">
+          <rect class="box" width="296" height="66" rx="10"/>
+          <text class="ttl" x="12" y="16">Core2 · N22</text>
+          <text class="cap" x="284" y="16" text-anchor="end">RV32EMAC · 200 MHz · 0 KB D$</text>
+          <g class="sub" id="u_parse"   transform="translate(16,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">PARSE</text></g>
+          <g class="sub" id="u_client"  transform="translate(68,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CLIENT</text></g>
+          <g class="sub" id="u_ulindex" transform="translate(120,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">UL-2C</text></g>
+          <g class="sub" id="u_cache"   transform="translate(172,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CACHE</text></g>
+          <g class="sub" id="n_perm"    transform="translate(224,24)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">PERM13</text></g>
+          <g class="sub" id="u_verify"  transform="translate(16,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">VERIFY</text></g>
+          <g class="sub" id="u_rewrite" transform="translate(68,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">REWR</text></g>
+          <g class="sub" id="u_csum"    transform="translate(120,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">CSUM</text></g>
+          <g class="sub" id="u_update"  transform="translate(172,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">FLT</text></g>
+          <g class="sub" id="u_dma1"    transform="translate(224,42)"><rect width="48" height="14" rx="2"/><text x="24" y="10" text-anchor="middle">DMA-CMD</text></g>
         </g>
         <g class="node" id="n_out" transform="translate(600,38)">
           <rect class="box" width="112" height="42" rx="8"/>
@@ -270,13 +291,7 @@
           <text class="cap" x="56" y="33" text-anchor="middle">DTD / USB / Wi-Fi</text>
         </g>
 
-        <!-- DLM 层：perm13 纯计算 + SoA 缓存 -->
-        <g class="node tier-calc" id="n_perm" transform="translate(362,126)">
-          <rect class="box" width="118" height="48" rx="8"/>
-          <text class="ttl" x="59" y="19" text-anchor="middle">perm13 反解</text>
-          <text class="cap" x="59" y="34" text-anchor="middle">DL 零哈希 · O(1)</text>
-          <text class="tag" x="108" y="12" text-anchor="end" fill="#5eead4">ALU</text>
-        </g>
+        <!-- DLM 层：SoA 缓存（perm13 已并入 N22 内部 PERM13 处理块） -->
         <g class="node tier-dlm" id="n_cache" transform="translate(508,126)">
           <rect class="box" width="150" height="48" rx="8"/>
           <text class="ttl" x="75" y="19" text-anchor="middle">SoA 大象流缓存</text>
@@ -307,7 +322,7 @@
           <text class="ttl" x="144" y="22" text-anchor="middle">32B 全量热表 · HyperRAM</text>
           <text class="cap" x="144" y="39" text-anchor="middle">8,192×32B = 256 KB · 溢出链 next_idx ≤ 4 跳</text>
         </g>
-        <g class="node tier-hram" id="n_dma1" transform="translate(508,388)">
+        <g class="node tier-hram actor" id="n_dma1" transform="translate(508,388)">
           <rect class="box" width="126" height="56" rx="9"/>
           <text class="ttl" x="63" y="22" text-anchor="middle">DMA1</text>
           <text class="cap" x="63" y="39" text-anchor="middle">QoS=12 · COPY 32B</text>
@@ -318,7 +333,7 @@
           <circle id="pktHalo" cx="95" cy="59" r="11" fill="#4ea1ff" opacity="0.22"/>
           <circle id="pktCore" cx="95" cy="59" r="5.5" fill="#4ea1ff" stroke="#e8eef6" stroke-width="1.4"/>
         </g>
-        <text x="26" y="479" class="cap" style="font-size:10px;fill:#6c7e93">虚线 = 下行 DL 零哈希快路径（跳过 UL 2-Choice 索引）｜ 实线 = 上行 UL 路径 / 片外回填路径</text>
+        <text x="26" y="479" class="cap" style="font-size:10px;fill:#6c7e93">虚线 = N22 / DMA1 对表的访问关系 ｜ 实线 = 数据主路径（输入 → N22 → 出口；DMA1 ⇄ HyperRAM / SoA 缓存）</text>
       </svg>
     </div>
 
@@ -396,6 +411,7 @@
       <span><i style="background:var(--amber)"></i>HyperRAM / 未命中 MISS</span>
       <span><i style="background:var(--green)"></i>命中 HIT</span>
       <span><i style="background:var(--red)"></i>校验失败 FAIL</span>
+      <span><i style="background:#3d5c7a"></i>虚线 = N22 / DMA1 对表的访问关系</span>
     </div>
     <div class="foot-note">
       数据由 <b>export_trace.py</b> 实跑 <b>nat_demo</b> 生成至 <b>trace_data.js</b>。
@@ -410,25 +426,36 @@
   const D = window.NAT_TRACE;
   if(!D){document.body.innerHTML='<p style="padding:20px;color:#f87171">未找到 trace_data.js，请先运行 python export_trace.py</p>';return;}
   const $ = id=>document.getElementById(id);
-  const allNodes = ['n_in','n_client','n_ulindex','n_cache','n_perm','n_hyperram','n_dma1','n_core','n_out','n_update'];
+  const allNodes = ['n_in','n_client','n_ulindex','n_cache','n_perm','n_hyperram','n_dma1','n_core','n_out','n_update',
+    'u_parse','u_client','u_ulindex','u_cache','u_verify','u_rewrite','u_csum','u_update','u_dma1'];
+  // N22 与 DMA1 是主力实体：访问表时 N22 内部处理块同步点亮
   const nodeMap = {
-    parse:['n_in'], client:['n_client'], ulindex:['n_ulindex'], cache:['n_cache'],
-    perm:['n_perm'], dma1:['n_dma1','n_hyperram'], verify:['n_core'], rewrite:['n_core'],
-    csum:['n_core'], punt:['n_client','n_ulindex','n_hyperram'], update:['n_update'],
-    egress:['n_out'], generic:[]
+    parse:['n_in','n_core','u_parse'],
+    client:['n_core','u_client','n_client'],
+    ulindex:['n_core','u_ulindex','n_ulindex'],
+    cache:['n_core','u_cache','n_cache'],
+    perm:['n_core','n_perm'],
+    dma1:['n_dma1','u_dma1','n_hyperram'],
+    verify:['n_core','u_verify'],
+    rewrite:['n_core','u_rewrite'],
+    csum:['n_core','u_csum'],
+    punt:['n_core','u_update','n_hyperram'],
+    update:['n_core','u_update','n_update'],
+    egress:['n_core','u_rewrite','n_out'],
+    generic:[]
   };
   const edgeMap = {
-    parse:'e_in_client',
-    client:'e_in_client',
-    ulindex:'e_client_ul',
-    cache:'e_ul_cache',
-    perm:'e_in_perm',
-    dma1:'e_hram_dma',
-    verify:'e_cache_core',
-    rewrite:'e_cache_core',
-    csum:'e_cache_core',
-    punt:'e_client_hram',
-    update:'e_core_upd',
+    parse:'e_in_core',
+    client:'e_n22_client',
+    ulindex:'e_n22_ul',
+    cache:'e_n22_cache',
+    perm:'e_in_core',
+    dma1:'e_dma_hram',
+    verify:'',
+    rewrite:'',
+    csum:'',
+    punt:'e_core_dma',
+    update:'e_n22_flt',
     egress:'e_core_out'
   };
   const stepCost = {parse:1,client:6,ulindex:6,cache:1,perm:1,dma1:28,verify:2,rewrite:2,csum:2,punt:28,update:6,egress:1,generic:0};
@@ -558,33 +585,35 @@
       const el=$(n); if(el) el.classList.add(statusCls);
     });
 
-    // Edge selection (DL uses perm13 -> cache fast path without touching UL index)
+    // Edge selection: dashed access edges + solid main data path
+    const litEdges = new Set();
     let eid = edgeMap[s.node];
-    if(p.dir==='DL' && s.node==='cache') eid = 'e_perm_cache';
-    if(p.dir==='UL' && s.node==='ulindex' && /OVERFLOW/.test(s.text)) eid = 'e_ul_hram';
-    if(eid){
-      const e=$(eid);
-      if(e){
-        e.classList.add('lit');
-        if(s.badge==='HIT') e.classList.add('lit-hit');
-        else if(s.badge==='MISS') e.classList.add('lit-miss');
-        else if(s.badge==='FAIL') e.classList.add('lit-fail');
-      }
-    }
+    if(p.dir==='DL' && s.node==='cache') eid = 'e_cache_core';
+    if(p.dir==='UL' && s.node==='ulindex' && /OVERFLOW/.test(s.text)) eid = 'e_dma_hram';
+    if(eid) litEdges.add(eid);
+    if(s.node==='dma1'){ litEdges.add('e_core_dma'); litEdges.add('e_dma_cache'); }
+    if(p.dir==='DL' && s.node==='cache') litEdges.add('e_n22_cache');
+    litEdges.forEach(id=>{
+      const e=$(id); if(!e) return;
+      e.classList.add('lit');
+      if(s.badge==='HIT') e.classList.add('lit-hit');
+      else if(s.badge==='MISS') e.classList.add('lit-miss');
+      else if(s.badge==='FAIL') e.classList.add('lit-fail');
+    });
 
     const anchors = {
-      parse:  [[95,59],[164,59]],
-      client: [[108,251],[180,251]],
-      ulindex:[[301,251],[301,310]],
-      cache:  [[583,150],[566,126]],
-      perm:   [[421,150],[480,150]],
-      dma1:   [[280,416],[571,416]],
-      verify: [[403,59],[446,59]],
-      rewrite:[[403,59],[468,59]],
-      csum:   [[403,59],[468,59]],
-      punt:   [[280,416],[403,59]],
-      update: [[494,309],[402,100]],
-      egress: [[520,59],[656,59]],
+      parse:  [[95,59],[308,51]],
+      client: [[360,51],[360,94],[108,226]],
+      ulindex:[[412,51],[412,102],[301,226]],
+      cache:  [[464,51],[464,110],[583,150]],
+      perm:   [[516,51],[516,51]],
+      dma1:   [[516,69],[694,68],[694,388],[571,388],[280,416]],
+      verify: [[308,69],[360,69]],
+      rewrite:[[360,69],[412,69]],
+      csum:   [[412,69],[464,69]],
+      punt:   [[516,69],[694,68],[694,388],[280,416]],
+      update: [[464,69],[436,286]],
+      egress: [[516,69],[656,59]],
       generic:[[95,59]]
     };
     let seen = 0;
