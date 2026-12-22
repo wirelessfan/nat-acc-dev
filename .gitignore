@@ -4,3 +4,7 @@ from_gemini/
 
 __pycache__/
 *.pyc
+
+# nat_demo 本地编译/运行产物（源码与 trace_data.js 保留，viewer 开箱即用）
+nat_demo/nat_demo.exe
+nat_demo/trace.txt

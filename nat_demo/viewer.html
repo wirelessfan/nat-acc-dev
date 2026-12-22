@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>U380 NAT 数据面 · 包处理动画演示</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#30363d;
+    --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --green:#3fb950;
+    --amber:#d29922; --red:#f85149; --purple:#bc8cff; --cyan:#39c5cf;
+    --hit:#3fb950; --miss:#d29922; --fail:#f85149;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .sub{color:var(--muted);font-size:12px}
+  .wrap{display:grid;grid-template-columns:minmax(560px,1.4fr) minmax(360px,1fr);
+    gap:14px;padding:14px;max-width:1500px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .card h2{font-size:13px;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);
+    color:var(--muted);font-weight:600;letter-spacing:.3px}
+  .canvas{padding:8px}
+  svg{width:100%;height:auto;display:block}
+  .node rect{fill:var(--panel2);stroke:var(--line);stroke-width:1.2;transition:all .35s}
+  .node text{fill:var(--fg)}
+  .node .cap{fill:var(--muted);font-size:10px}
+  .node .ttl{font-size:12px;font-weight:600}
+  /* 存储层级配色：DLM(近/快/小) teal · SRAM(中) blue · HyperRAM(远/慢/大) amber */
+  .node.tier-dlm rect{fill:#0f2e2b;stroke:var(--cyan);stroke-width:1.6}
+  .node.tier-dlm .ttl{fill:var(--cyan)}
+  .node.tier-dlm .cap{fill:#79c9cd}
+  .node.tier-sram rect{fill:#132741;stroke:var(--accent);stroke-width:1.6}
+  .node.tier-sram .ttl{fill:var(--accent)}
+  .node.tier-sram .cap{fill:#9dc6f5}
+  /* FLT 同在 SRAM，但用紫色单独标定，避免与 Client 表混淆 */
+  .node.tier-sram.flt rect{fill:#2a1f3d;stroke:var(--purple);stroke-width:1.6}
+  .node.tier-sram.flt .ttl{fill:var(--purple)}
+  .node.tier-sram.flt .cap{fill:#d1b3ff}
+  .node.tier-hram rect{fill:#3a2e12;stroke:var(--amber);stroke-width:1.8}
+  .node.tier-hram .ttl{fill:var(--amber)}
+  .node.tier-hram .cap{fill:#e0c584}
+  .node.active rect,.node.hit rect,.node.miss rect,.node.fail rect{stroke-width:2.6}
+  .node.active rect{fill:#1f3a5f;stroke:var(--accent);stroke-width:2.2}
+  .node.active .ttl{fill:var(--accent)}
+  .node.hit rect{fill:#12331f;stroke:var(--hit);stroke-width:2.2}
+  .node.hit .ttl{fill:var(--hit)}
+  .node.miss rect{fill:#3a2e12;stroke:var(--miss);stroke-width:2.2}
+  .node.miss .ttl{fill:var(--miss)}
+  .node.fail rect{fill:#3d1a1a;stroke:var(--fail);stroke-width:2.2}
+  .edge{stroke:var(--line);stroke-width:1.3;fill:none;transition:stroke .3s}
+  .edge.lit{stroke:var(--accent);stroke-width:2.6;stroke-dasharray:6 4;
+    animation:flow .7s linear infinite}
+  @keyframes flow{to{stroke-dashoffset:-20}}
+  .pkt{opacity:0;transition:opacity .2s}
+  .pkt.show{opacity:1}
+  .pkt circle{fill:var(--accent)}
+  .controls{display:flex;gap:8px;align-items:center;padding:10px 14px;flex-wrap:wrap}
+  button{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  select{background:var(--panel2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:6px 8px;font-size:12px}
+  .prog{flex:1;min-width:120px;height:5px;background:var(--panel2);border-radius:3px;overflow:hidden}
+  .prog i{display:block;height:100%;background:var(--accent);width:0;transition:width .3s}
+  .stepinfo{padding:12px 14px;border-top:1px solid var(--line);min-height:96px}
+  .stepinfo .sn{color:var(--accent);font-weight:600;font-size:12px}
+  .stepinfo .stxt{margin:6px 0 8px;font-size:13px;line-height:1.55}
+  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+  .badge.HIT{background:#12331f;color:var(--hit)}
+  .badge.MISS{background:#3a2e12;color:var(--miss)}
+  .badge.FAIL{background:#3d1a1a;color:var(--fail)}
+  .badge.CREATE,.badge.PUNT{background:#2a1f3d;color:var(--purple)}
+  .badge.REFILL{background:#12333a;color:var(--cyan)}
+  .detail{font-family:Consolas,monospace;font-size:11px;color:var(--muted);
+    background:var(--panel2);border-radius:6px;padding:8px 10px;white-space:pre-wrap;line-height:1.5}
+  .timeline{max-height:250px;overflow:auto}
+  .tl-row{display:flex;gap:8px;padding:5px 14px;border-bottom:1px solid var(--line);
+    cursor:pointer;align-items:flex-start;font-size:12px}
+  .tl-row:hover{background:var(--panel2)}
+  .tl-row.cur{background:#1f3a5f}
+  .tl-n{color:var(--muted);min-width:20px;font-family:Consolas,monospace}
+  .tl-node{min-width:58px;color:var(--cyan);font-size:11px}
+  .tl-txt{flex:1;line-height:1.4}
+  table{width:100%;border-collapse:collapse;font-size:11px;font-family:Consolas,monospace}
+  th,td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--panel)}
+  tr:hover td{background:var(--panel2)}
+  /* 数据被访问/命中时的高亮 */
+  tr.row-read td{background:#16304d;color:#cfe6ff;
+    box-shadow:inset 0 0 0 1px rgba(88,166,255,.35)}
+  tr.row-hit td{background:#12331f;color:#a7f3c0;
+    box-shadow:inset 0 0 0 1px rgba(63,185,80,.5)}
+  tr.row-miss td{background:#3a2e12;color:#f0d98a;
+    box-shadow:inset 0 0 0 1px rgba(210,153,34,.5)}
+  tr.row-fail td{background:#3d1a1a;color:#ffb3b3;
+    box-shadow:inset 0 0 0 1px rgba(248,81,73,.5)}
+  tr td mark{background:var(--accent);color:#06121f;border-radius:3px;padding:0 3px}
+  @keyframes pulseRow{0%{filter:brightness(1)}50%{filter:brightness(1.4)}100%{filter:brightness(1)}}
+  tr.row-read td,tr.row-hit td{animation:pulseRow .7s ease-out}
+  .tabs{display:flex;gap:0;border-bottom:1px solid var(--line)}
+  .tab{padding:8px 14px;cursor:pointer;color:var(--muted);font-size:12px;border-bottom:2px solid transparent}
+  .tab.on{color:var(--fg);border-bottom-color:var(--accent)}
+  .tabpane{display:none;padding:8px 14px;max-height:320px;overflow:auto}
+  .tabpane.on{display:block}
+  .legend{display:flex;gap:14px;padding:8px 14px;color:var(--muted);font-size:11px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+  .init-note{padding:8px 14px;color:var(--muted);font-size:11px;line-height:1.5}
+  .full{grid-column:1/-1}
+</style>
+</head>
+<body>
+<header>
+  <h1>U380 NAT 数据面 · 包处理动画</h1>
+  <span class="sub">数据结构对齐 nat_dataplane_spec_v06_3.h · 数据由 nat_demo.exe 实跑导出</span>
+</header>
+
+<div class="wrap">
+  <!-- 左：拓扑动画 -->
+  <div class="card">
+    <h2>① 数据面拓扑（播放时点亮当前经过的表 / 引擎）</h2>
+    <div class="canvas">
+      <svg id="topo" viewBox="0 0 720 500" role="img" aria-label="NAT 数据面存储层次拓扑">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="#58a6ff" stroke-width="1.5"/>
+          </marker>
+        </defs>
+        <!-- 三条水平参考线：距离 N22 由近到远 -->
+        <line x1="14" y1="120" x2="706" y2="120" stroke="#39c5cf" stroke-width="0.6" opacity="0.35"/>
+        <line x1="14" y1="250" x2="706" y2="250" stroke="#58a6ff" stroke-width="0.6" opacity="0.30"/>
+        <line x1="14" y1="410" x2="706" y2="410" stroke="#d29922" stroke-width="0.6" opacity="0.30"/>
+        <text x="18" y="116" class="tier-label" fill="#39c5cf">DLM · 1 cyc · 最小</text>
+        <text x="18" y="246" class="tier-label" fill="#58a6ff">Shared SRAM · ~6 cyc · 中</text>
+        <text x="18" y="406" class="tier-label" fill="#d29922">HyperRAM · ~28 cyc · 最大</text>
+
+        <!-- edges（连接关系，id 保持不变） -->
+        <path class="edge" id="e_in"    d="M92 60 L92 86"/>
+        <path class="edge" id="e_c_n22" d="M150 150 L150 86 L360 86"/>
+        <path class="edge" id="e_n22_out" d="M470 60 L600 60"/>
+        <path class="edge" id="e_c_ul"  d="M181 168 L250 168"/>
+        <path class="edge" id="e_ul_c"  d="M350 168 L250 168"/>
+        <path class="edge" id="e_cache_up" d="M525 150 L420 86"/>
+        <path class="edge" id="e_c_h"   d="M150 196 L150 415"/>
+        <path class="edge" id="e_ul_h"  d="M300 196 L300 415"/>
+        <path class="edge" id="e_h_dma" d="M400 432 L470 432"/>
+        <path class="edge" id="e_dma_d" d="M515 410 L515 196"/>
+        <path class="edge" id="e_d_n22" d="M515 150 L420 86"/>
+        <path class="edge" id="e_core_up" d="M415 72 L360 285"/>
+        <g class="pkt" id="pkt"><circle cx="92" cy="60" r="6"/></g>
+
+        <!-- 顶行：输入 / N22 / 出口 -->
+        <g class="node" id="n_in" transform="translate(24,28)">
+          <rect width="136" height="44" rx="8"/>
+          <text class="ttl" x="68" y="19" text-anchor="middle">输入报文</text>
+          <text class="cap" x="68" y="34" text-anchor="middle">CLI 模拟五元组</text>
+        </g>
+        <g class="node" id="n_core" transform="translate(360,28)">
+          <rect width="110" height="44" rx="8"/>
+          <text class="ttl" x="55" y="19" text-anchor="middle">Core2 · N22</text>
+          <text class="cap" x="55" y="34" text-anchor="middle">改写 / 校验</text>
+        </g>
+        <g class="node" id="n_out" transform="translate(600,28)">
+          <rect width="104" height="44" rx="8"/>
+          <text class="ttl" x="52" y="19" text-anchor="middle">出口</text>
+          <text class="cap" x="52" y="34" text-anchor="middle">DTD / USB</text>
+        </g>
+
+        <!-- DLM 层（最近/最快/最小，teal） -->
+        <g class="node tier-dlm" id="n_cache" transform="translate(470,124)">
+          <rect width="110" height="42" rx="8"/>
+          <text class="ttl" x="55" y="18" text-anchor="middle">SoA 缓存</text>
+          <text class="cap" x="55" y="33" text-anchor="middle">8×4 · 1 cyc</text>
+        </g>
+
+        <!-- Shared SRAM 层（中距，blue）：Client 表 / UL 索引 / FLT -->
+        <g class="node tier-sram" id="n_client" transform="translate(60,150)">
+          <rect width="121" height="46" rx="8"/>
+          <text class="ttl" x="60" y="19" text-anchor="middle">Client 表</text>
+          <text class="cap" x="60" y="35" text-anchor="middle">16×16B · ~6 cyc</text>
+        </g>
+        <g class="node tier-sram" id="n_ulindex" transform="translate(250,150)">
+          <rect width="100" height="46" rx="8"/>
+          <text class="ttl" x="50" y="19" text-anchor="middle">UL 索引</text>
+          <text class="cap" x="50" y="35" text-anchor="middle">2-Choice 32KB</text>
+        </g>
+        <g class="node tier-sram flt" id="n_update" transform="translate(250,258)">
+          <rect width="150" height="46" rx="8"/>
+          <text class="ttl" x="75" y="19" text-anchor="middle">FLT · 统计 · 缓存位</text>
+          <text class="cap" x="75" y="35" text-anchor="middle">Shared SRAM · ~6 cyc</text>
+        </g>
+
+        <!-- perm13（纯计算，无存储） -->
+        <g class="node" id="n_perm" transform="translate(600,150)">
+          <rect width="104" height="42" rx="8"/>
+          <text class="ttl" x="52" y="18" text-anchor="middle">perm13</text>
+          <text class="cap" x="52" y="33" text-anchor="middle">O(1) 反解</text>
+        </g>
+
+        <!-- HyperRAM 层（最远/最慢/最大，amber）——矩形最宽，体现 256KB -->
+        <g class="node tier-hram" id="n_hyperram" transform="translate(120,412)">
+          <rect width="280" height="54" rx="8"/>
+          <text class="ttl" x="140" y="21" text-anchor="middle">32B 热表 · HyperRAM</text>
+          <text class="cap" x="140" y="39" text-anchor="middle">8192×32B = 256KB · ~28 cyc</text>
+        </g>
+        <g class="node tier-hram" id="n_dma1" transform="translate(470,410)">
+          <rect width="90" height="50" rx="8"/>
+          <text class="ttl" x="45" y="20" text-anchor="middle">DMA1</text>
+          <text class="cap" x="45" y="36" text-anchor="middle">QoS=12</text>
+        </g>
+
+        <text x="420" y="470" class="cap" id="phaseLabel" style="font-size:12px;fill:var(--muted)">阶段：初始化完成，等待选择 case</text>
+        <text x="24" y="490" class="cap" style="font-size:11px">配色：teal=DLM缓存(近/快/小) · blue=Client表 · purple=FLT · amber=HyperRAM热表(远/慢/大) ｜ 状态：绿=命中 黄=未命中 红=失败</text>
+      </svg>
+    </div>
+    <div class="controls">
+      <select id="caseSel"></select>
+      <button class="primary" id="playBtn">▶ 播放</button>
+      <button id="stepBtn">单步</button>
+      <button id="resetBtn">重置</button>
+      <label class="cap" style="color:var(--muted)">速度</label>
+      <select id="speedSel">
+        <option value="1400">0.5×</option>
+        <option value="800" selected>1×</option>
+        <option value="400">2×</option>
+        <option value="180">4×</option>
+      </select>
+      <div class="prog"><i id="progBar"></i></div>
+      <span id="progTxt" class="cap" style="color:var(--muted)">0 / 0</span>
+    </div>
+    <div class="stepinfo">
+      <div class="sn" id="stepNo">步骤 —</div>
+      <div class="stxt" id="stepTxt">点击「播放」或「单步」开始。左侧拓扑会点亮当前经过的表。</div>
+      <div class="detail" id="stepDetail">输入 / 计算结果会在每一步显示在这里。</div>
+    </div>
+  </div>
+
+  <!-- 右：初始化 + 时间轴 -->
+  <div class="card">
+    <div class="tabs">
+      <div class="tab on" data-tab="init">② 初始化状态</div>
+      <div class="tab" data-tab="tl">③ 步骤时间轴</div>
+    </div>
+    <div class="tabpane on" id="pane-init">
+      <div class="init-note" id="initNote"></div>
+      <div style="color:var(--muted);font-size:11px;margin-bottom:4px">32B 热表（HyperRAM · 最远/最慢/最大 · 12 条）</div>
+      <table id="tblFlows"><thead><tr><th>idx</th><th>wan_port</th><th>client/gen</th><th>remote</th><th>lan_port</th><th>proto</th><th>next</th></tr></thead><tbody></tbody></table>
+      <div style="margin-top:10px;color:var(--muted);font-size:11px">SoA 缓存预热（DLM · 最近/最快 · 8×4）</div>
+      <table id="tblCache"><thead><tr><th>set</th><th>gen</th><th>ref</th><th>ways</th></tr></thead><tbody></tbody></table>
+      <div style="margin-top:10px;color:var(--muted);font-size:11px">Client 表（Shared SRAM · 中距 · 16×16B）</div>
+      <table id="tblClients"><thead><tr><th>c</th><th>LAN IP</th><th>gen</th><th>MAC</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="tabpane" id="pane-tl">
+      <div class="timeline" id="timeline"></div>
+    </div>
+  </div>
+
+  <div class="card full">
+    <h2>说明</h2>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>当前处理</span>
+      <span><i style="background:var(--hit)"></i>命中 HIT</span>
+      <span><i style="background:var(--miss)"></i>未命中 MISS</span>
+      <span><i style="background:var(--fail)"></i>校验失败 FAIL</span>
+      <span><i style="background:var(--purple)"></i>建流 PUNT</span>
+      <span><i style="background:var(--cyan)"></i>DMA 回填 REFILL</span>
+    </div>
+    <div class="init-note">
+      数据来自 <b>trace_data.js</b>，由 <b>export_trace.py</b> 运行 nat_demo.exe 实跑导出。
+      想换 case：编辑 export_trace.py 里的 DEFAULT_CASES，重跑 python export_trace.py，刷新本页即可。
+      演示规模缩小（缓存 8×4），校验和为增量示意，数据结构与算法严格对齐 nat_dataplane_spec_v06_3.h。
+    </div>
+  </div>
+</div>
+
+<script src="trace_data.js"></script>
+<script>
+(function(){
+  const D = window.NAT_TRACE;
+  if(!D){document.body.innerHTML='<p style="padding:20px;color:#f85149">未找到 trace_data.js，请先运行 python export_trace.py</p>';return;}
+  const $ = id=>document.getElementById(id);
+  const nodes = ['n_in','n_client','n_ulindex','n_cache','n_perm','n_hyperram','n_dma1','n_core','n_out','n_update'];
+  const nodeEdge = {
+    parse:['n_in'], client:['n_client'], ulindex:['n_ulindex'], cache:['n_cache'],
+    perm:['n_perm'], dma1:['n_dma1','n_hyperram'], verify:['n_core'], rewrite:['n_core'],
+    csum:['n_core'], punt:['n_client','n_ulindex','n_hyperram'], update:['n_update'],
+    egress:['n_out'], generic:[]
+  };
+  const litEdge = {
+    parse:'e_in', client:'e_c_ul', ulindex:'e_c_ul', cache:'e_cache_up',
+    perm:'e_ul_h', dma1:'e_h_dma', verify:'e_d_n22', rewrite:'e_n22_out',
+    csum:'e_d_n22', punt:'e_c_h', update:'e_core_up', egress:'e_n22_out'
+  };
+
+  // 初始化状态表
+  $('initNote').textContent = `预置 ${D.init.clients.length} 客户端 / ${D.init.flows.length} 条流 / ` +
+    `${D.init.cache.filter(c=>c.ways.length).length} 组缓存预热 · 置换 ${D.init.constants.perm_a}×${D.init.constants.perm_a_inv} mod 8192 = 1`;
+  const fb=$('tblFlows').querySelector('tbody');
+  D.init.flows.forEach(f=>{const tr=document.createElement('tr');
+    tr.dataset.flow=f.idx;
+    tr.innerHTML=`<td>${f.idx}</td><td>${f.wan_port}</td><td>c${f.client}/g${f.client_gen}</td>`+
+      `<td>${f.remote_ip}:${f.remote_port}</td><td>${f.lan_port}</td><td>${f.proto}</td>`+
+      `<td>${f.next===65535?'—':f.next}</td>`;fb.appendChild(tr);});
+  const cb=$('tblClients').querySelector('tbody');
+  D.init.clients.forEach(c=>{const tr=document.createElement('tr');
+    tr.dataset.client=c.idx;
+    tr.innerHTML=`<td>c${c.idx}</td><td>${c.lan_ip}</td><td>${c.gen}</td><td>${c.mac}</td>`;cb.appendChild(tr);});
+  const hb=$('tblCache').querySelector('tbody');
+  D.init.cache.forEach(c=>{const tr=document.createElement('tr');
+    tr.dataset.cset=c.set;
+    tr.innerHTML=`<td>${c.set}</td><td>${c.gen}</td><td>${c.ref}</td>`+
+      `<td>${c.ways.length?c.ways.map(w=>`way${w.way}=idx${w.idx}(g${w.gen})`).join(', '):'<span style="color:var(--muted)">（空）</span>'}</td>`;hb.appendChild(tr);});
+
+  // case 下拉
+  const sel=$('caseSel');
+  D.packets.forEach(p=>{const o=document.createElement('option');o.value=p.id;
+    o.textContent=`P${p.id} · ${p.dir} · ${p.title}`;sel.appendChild(o);});
+
+  let cur=0, idx=0, timer=null;
+  function clear(){
+    nodes.forEach(n=>$(n).classList.remove('active','hit','miss','fail'));
+    document.querySelectorAll('.edge').forEach(e=>e.classList.remove('lit'));
+    $('pkt').classList.remove('show');
+    document.querySelectorAll('tr.row-read,tr.row-hit,tr.row-miss,tr.row-fail')
+      .forEach(r=>r.classList.remove('row-read','row-hit','row-miss','row-fail'));
+    document.querySelectorAll('td mark').forEach(m=>m.replaceWith(document.createTextNode(m.textContent)));
+  }
+  // 包处理中新建的流（如 P3 idx=0 / P5 idx=1）不在预置表里，动态补一行
+  function ensureFlowRow(idx, text){
+    let tr=document.querySelector(`#tblFlows tr[data-flow="${idx}"]`);
+    if(tr)return tr;
+    tr=document.createElement('tr');tr.dataset.flow=idx;
+    // 从步骤文本里尽量抽出 wan_port / client / remote
+    const wp=(text.match(/外网端口 (\d+)/)||[])[1]||'—';
+    const cl=(text.match(/client_idx=(\d+)/)||[])[1];
+    tr.innerHTML=`<td>${idx}</td><td>${wp}</td><td>${cl!==undefined?'c'+cl:'(新建)'}</td>`+
+      `<td colspan="4" style="color:var(--purple)">本次 PUNT 新建 · ${esc(text.slice(0,26))}</td>`;
+    $('tblFlows').querySelector('tbody').appendChild(tr);
+    return tr;
+  }
+  function markCell(tr,col,cls){
+    if(!tr)return;
+    tr.classList.add(cls||'row-read');
+    const td=tr.children[col];
+    if(td&&!td.querySelector('mark'))td.innerHTML=td.innerHTML.replace(/([^<>]+)/,'<mark>$1</mark>');
+  }
+  // 沿 next_idx 反向找链头并逐级点亮，让“溢出链”在表里看得见
+  function highlightOverflowChain(flowIdx){
+    const byIdx={};D.init.flows.forEach(f=>byIdx[f.idx]=f);
+    const chain=[byIdx[flowIdx]].filter(Boolean);
+    let guard=0;
+    while(guard++<8){
+      const prev=D.init.flows.find(f=>f.next===chain[0].idx);
+      if(!prev||prev.next===65535)break;
+      chain.unshift(prev);
+    }
+    chain.forEach((f,i)=>{
+      const tr=document.querySelector(`#tblFlows tr[data-flow="${f.idx}"]`);
+      if(!tr)return;
+      if(i===chain.length-1)markCell(tr,0,'row-hit');
+      else markCell(tr,6,'row-read');   // next 列
+    });
+  }
+  // 根据当前步骤 refs 高亮右侧数据行；命中/失败决定颜色
+  function highlightData(s){
+    const refs=s.refs||{};
+    const cls = s.badge==='HIT'?'row-hit':s.badge==='FAIL'?'row-fail':
+                s.badge==='MISS'?'row-miss':'row-read';
+    if(refs.client!==undefined)markCell(document.querySelector(`#tblClients tr[data-client="${refs.client}"]`),1,cls);
+    if(refs.flow!==undefined)markCell(ensureFlowRow(refs.flow, s.text),0,cls);
+    if(refs.cache_set!==undefined)markCell(document.querySelector(`#tblCache tr[data-cset="${refs.cache_set}"]`),0,cls);
+    if(s.node==='ulindex'&&/OVERFLOW/.test(s.text)&&refs.flow!==undefined)highlightOverflowChain(refs.flow);
+  }
+
+  function render(){
+    const p=D.packets.find(x=>x.id===cur); if(!p)return;
+    const s=p.steps[idx]; if(!s)return;
+    clear();
+    highlightData(s);
+    nodeEdge[s.node].forEach(n=>{const el=$(n);if(!el)return;
+      el.classList.add(s.badge==='HIT'?'hit':s.badge==='MISS'?'miss':s.badge==='FAIL'?'fail':'active');});
+    if(litEdge[s.node]){const e=$(litEdge[s.node]);if(e)e.classList.add('lit');}
+    $('pkt').classList.add('show');
+    // 沿重构后的存储层次拓扑移动：锚点按“节点类型”给，同一节点连续出现时逐步前移
+    const anchors={
+      parse:  [[92,50],[92,86]],
+      client: [[120,173],[181,173]],
+      ulindex:[[300,173],[350,173]],
+      cache:  [[525,145],[520,118]],
+      perm:   [[652,171],[652,100]],
+      dma1:   [[260,439],[515,435]],
+      verify: [[415,50],[470,50]],
+      rewrite:[[415,50],[470,50]],
+      csum:   [[415,50],[470,50]],
+      punt:   [[300,173],[415,50]],
+      update: [[325,281],[415,72]],
+      egress: [[470,50],[652,50]],
+      generic:[[92,50]]
+    };
+    let seen=0;
+    for(let k=0;k<idx;k++) if(p.steps[k].node===s.node) seen++;
+    const seq=anchors[s.node]||anchors.generic;
+    const a=seq[seen%seq.length];
+    $('pkt').querySelector('circle').setAttribute('cx',a[0]);
+    $('pkt').querySelector('circle').setAttribute('cy',a[1]);
+
+    $('stepNo').textContent=`步骤 ${s.n} / ${p.steps.length}  ·  ${p.dir}  ${p.title}`;
+    $('stepTxt').innerHTML=`<span class="badge ${s.badge||''}">${s.badge||s.node}</span> &nbsp; ${esc(s.text)}`;
+    $('stepDetail').textContent=detailFor(s,p);
+    $('progBar').style.width=((idx+1)/p.steps.length*100)+'%';
+    $('progTxt').textContent=`${idx+1} / ${p.steps.length}`;
+    $('phaseLabel').textContent=`阶段：${p.dir==='UL'?'上行 LAN→WAN':'下行 WAN→LAN'} · P${p.id} · ${s.node}`;
+    document.querySelectorAll('.tl-row').forEach((r,i)=>r.classList.toggle('cur',i===idx));
+    const curRow=document.querySelector('.tl-row.cur');if(curRow)curRow.scrollIntoView({block:'nearest'});
+  }
+  function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+  function detailFor(s,p){
+    const c=D.init.constants;
+    let extra='';
+    if(s.node==='perm')extra=`\n公式: off = wan_port - ${c.wan_port_base}; gen = off & 3; idx = perm13_inv(off>>2)\n逆元: ${c.perm_a} × ${c.perm_a_inv} ≡ 1 (mod 8192)`;
+    if(s.node==='ulindex')extra=`\n结构: [31:16]tag16 | [15:3]entry_idx | [1]OVERFLOW | [0]VALID`;
+    if(s.node==='rewrite'||s.node==='csum')extra=`\n端口: wan_port = 32768 + (perm13(idx)<<2 | port_gen)`;
+    if(s.node==='update')extra=`\n热表保持 32B；FLT 16KB；统计下沉 DMA2 累加器`;
+    return `输入: ${p.title}\n\`${s.text}\`${extra}`;
+  }
+  function buildTimeline(){
+    const p=D.packets.find(x=>x.id===cur);const tl=$('timeline');tl.innerHTML='';
+    p.steps.forEach((s,i)=>{const row=document.createElement('div');row.className='tl-row';
+      row.innerHTML=`<span class="tl-n">${s.n}</span><span class="tl-node">${s.node}</span>`+
+        `<span class="tl-txt">${esc(s.text)}</span>`;
+      row.onclick=()=>{stop();idx=i;render();};tl.appendChild(row);});
+  }
+  function stop(){if(timer){clearInterval(timer);timer=null;}$('playBtn').textContent='▶ 播放';}
+  // 移除本轮动态补出的"新建流"行（colspan=7 的标记）
+  function purgeGhostRows(){
+    document.querySelectorAll('#tblFlows tr').forEach(tr=>{
+      if(tr.querySelector('td[colspan]'))tr.remove();});
+  }
+  function showInitTab(){
+    document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab==='init'));
+    document.querySelectorAll('.tabpane').forEach(x=>x.classList.toggle('on',x.id==='pane-init'));
+  }
+  function play(){
+    if(idx>=D.packets.find(x=>x.id===cur).steps.length-1)idx=0;
+    showInitTab();
+    $('playBtn').textContent='⏸ 暂停';
+    timer=setInterval(()=>{
+      const n=D.packets.find(x=>x.id===cur).steps.length;
+      if(idx>=n-1){stop();return;} idx++;render();
+    },parseInt($('speedSel').value));
+    render();
+  }
+  $('playBtn').onclick=()=>{timer?stop():play();};
+  $('stepBtn').onclick=()=>{stop();showInitTab();const n=D.packets.find(x=>x.id===cur).steps.length;
+    idx=(idx+1)%n;render();};
+  $('resetBtn').onclick=()=>{stop();idx=0;clear();purgeGhostRows();
+    $('stepNo').textContent='步骤 —';$('stepTxt').textContent='已重置，点击播放或单步。';
+    $('stepDetail').textContent='输入 / 计算结果会在每一步显示在这里。';
+    $('progBar').style.width='0';$('progTxt').textContent='0 / '+D.packets.find(x=>x.id===cur).steps.length;
+    $('phaseLabel').textContent='阶段：初始化完成，等待播放';
+    document.querySelectorAll('.tl-row').forEach(r=>r.classList.remove('cur'));};
+  sel.onchange=()=>{stop();purgeGhostRows();cur=parseInt(sel.value);idx=0;buildTimeline();render();};
+  $('speedSel').onchange=()=>{if(timer){stop();play();}};
+  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.tabpane').forEach(x=>x.classList.remove('on'));
+    t.classList.add('on');$('pane-'+t.dataset.tab).classList.add('on');});
+
+  cur=D.packets[0].id;buildTimeline();render();
+})();
+</script>
+</body>
+</html>
