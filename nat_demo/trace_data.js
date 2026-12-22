@@ -104,7 +104,7 @@ window.NAT_TRACE = {
         "lan_port": 1242,
         "proto": "TCP",
         "ul_hash_key": "0xC7A905FF",
-        "next": 65535
+        "next": 204
       },
       {
         "idx": 201,
@@ -116,7 +116,7 @@ window.NAT_TRACE = {
         "lan_port": 1545,
         "proto": "TCP",
         "ul_hash_key": "0xC7A90DB2",
-        "next": 204
+        "next": 65535
       },
       {
         "idx": 202,
@@ -300,7 +300,7 @@ window.NAT_TRACE = {
         },
         {
           "n": 3,
-          "text": "UL 2-Choice 索引 [SRAM 0x4000] : bucket1628.way0 -> HIT (entry_idx=3)",
+          "text": "UL 2-Choice 索引 [SRAM 0x4000] : bucket1628.way0 (tag16=0x0808) -> HIT (entry_idx=3)",
           "node": "ulindex",
           "badge": "HIT",
           "refs": {
@@ -496,24 +496,20 @@ window.NAT_TRACE = {
         },
         {
           "n": 3,
-          "text": "UL 2-Choice 索引 [SRAM 0x4000] : bucket0.way0 -> MISS (entry_idx=0)",
+          "text": "UL 2-Choice 索引 [SRAM 0x4000] : 2 桶 4 槽均未命中 (tag16=0x0101) -> MISS",
           "node": "ulindex",
           "badge": "MISS",
           "refs": {
-            "client": 0,
-            "flow": 0,
-            "bucket": 0
+            "client": 0
           }
         },
         {
           "n": 4,
-          "text": "新流 -> PUNT Core0 建表（32B热表 + UL槽 + set_inv_gen++）",
+          "text": "新流 -> PUNT Core0 建表（32B热表 + 2-Choice 槽/溢出链 + set_inv_gen++）",
           "node": "punt",
           "badge": "CREATE",
           "refs": {
-            "client": 0,
-            "flow": 0,
-            "bucket": 0
+            "client": 0
           }
         },
         {
@@ -523,8 +519,7 @@ window.NAT_TRACE = {
           "badge": "CREATE",
           "refs": {
             "client": 0,
-            "flow": 0,
-            "bucket": 0
+            "flow": 0
           }
         },
         {
@@ -535,7 +530,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -547,7 +541,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -559,7 +552,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -571,7 +563,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -583,7 +574,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -595,7 +585,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -607,7 +596,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         },
@@ -619,7 +607,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 0,
             "flow": 0,
-            "bucket": 0,
             "cache_set": 0
           }
         }
@@ -703,7 +690,7 @@ window.NAT_TRACE = {
         },
         {
           "n": 3,
-          "text": "UL 2-Choice : 4 槽全满 -> OVERFLOW 置位，沿 next_idx 片外链追 2 跳 -> entry_idx=204  HIT",
+          "text": "UL 2-Choice [SRAM 0x4000] : 4 槽全满 -> h0.slot[0] OVERFLOW 置位，沿 next_idx 片外链追 2 跳 -> entry_idx=204  HIT",
           "node": "ulindex",
           "badge": "HIT",
           "refs": {
@@ -825,24 +812,20 @@ window.NAT_TRACE = {
         },
         {
           "n": 3,
-          "text": "UL 2-Choice 索引 [SRAM 0x4000] : bucket0.way0 -> MISS (entry_idx=0)",
+          "text": "UL 2-Choice 索引 [SRAM 0x4000] : 2 桶 4 槽均未命中 (tag16=0xCB00) -> MISS",
           "node": "ulindex",
           "badge": "MISS",
           "refs": {
-            "client": 3,
-            "flow": 0,
-            "bucket": 0
+            "client": 3
           }
         },
         {
           "n": 4,
-          "text": "新流 -> PUNT Core0 建表（32B热表 + UL槽 + set_inv_gen++）",
+          "text": "新流 -> PUNT Core0 建表（32B热表 + 2-Choice 槽/溢出链 + set_inv_gen++）",
           "node": "punt",
           "badge": "CREATE",
           "refs": {
-            "client": 3,
-            "flow": 0,
-            "bucket": 0
+            "client": 3
           }
         },
         {
@@ -852,8 +835,7 @@ window.NAT_TRACE = {
           "badge": "CREATE",
           "refs": {
             "client": 3,
-            "flow": 1,
-            "bucket": 0
+            "flow": 1
           }
         },
         {
@@ -864,7 +846,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -876,7 +857,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -888,7 +868,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -900,7 +879,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -912,7 +890,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -924,7 +901,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -936,7 +912,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         },
@@ -948,7 +923,6 @@ window.NAT_TRACE = {
           "refs": {
             "client": 3,
             "flow": 1,
-            "bucket": 0,
             "cache_set": 1
           }
         }

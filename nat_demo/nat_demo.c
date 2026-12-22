@@ -18,6 +18,7 @@
  * 这是教学模型：校验和只示意、规模缩小（缓存 8x4），不产生真实网卡报文。
  */
 
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -206,8 +207,8 @@ static void add_flow(uint16_t idx, uint8_t cli, uint32_t rip, uint16_t rport,
     g_flt[idx] = (uint16_t)g_tick;
 
     /* UL 2-Choice 索引：tag16 = remote_ip 高 16 位，index 放 entry_idx
-     * 两桶各 2 槽（共 4 槽）；4 槽全满则挂到 b1.slot[0] 的 next_idx 溢出链，
-     * 并置 OVERFLOW 标志（对齐头文件 V0.6.3 V063-03 规范） */
+     * 两桶各 2 槽（共 4 槽）；4 槽全满则挂到 h0[0]（对齐头文件 V0.6.3 的 b1.slot[0]）
+     * 的 next_idx 溢出链，并置 OVERFLOW 标志 */
     ul_hash(g_clients[cli].lan_ip, lport, rip, rport, proto, &h0, &h1);
     {
         ul_hash_slot_t *s0 = g_ul[h0], *s1 = g_ul[h1];
@@ -219,13 +220,12 @@ static void add_flow(uint16_t idx, uint8_t cli, uint32_t rip, uint16_t rport,
         if (dst) {
             *dst = ul_slot_pack((uint16_t)(rip >> 16), idx, UL_SLOT_FLAG_VALID);
         } else {
-            /* 4 槽满：挂到 b1.slot[0] 链尾 */
-            uint16_t head = ul_slot_idx(s1[0]);
+            /* 4 槽满：挂到 h0.slot[0] (头文件 b1.slot[0]) 链尾 */
+            uint16_t head = ul_slot_idx(s0[0]);
             uint16_t cur = head;
             while (g_hot[cur].next_idx != 0xFFFFu) cur = g_hot[cur].next_idx;
             g_hot[cur].next_idx = idx;
-            /* 置 OVERFLOW 标志 */
-            s1[0] = ul_slot_pack((uint16_t)(ul_slot_tag(s1[0])), head,
+            s0[0] = ul_slot_pack(ul_slot_tag(s0[0]), head,
                                  UL_SLOT_FLAG_VALID | UL_SLOT_FLAG_OVERFLOW);
         }
     }
@@ -281,12 +281,13 @@ static int client_find(uint32_t lan_ip, uint8_t *idx) {
         }
     return 0;
 }
-/* UL 索引查找：两桶各 2 槽，用 remote_ip/port/proto 匹配；
- * 4 槽未命中但 b1.slot[0] 带 OVERFLOW 时，沿 next_idx 片外链查找（<=4 跳） */
-static int ul_lookup(uint32_t sip, uint16_t sp, uint32_t dip, uint16_t dp,
+/* UL 索引查找：两桶各 2 槽，先做 tag16 预过滤，再核验完整五元组 (client_idx/lan_port/remote_ip/remote_port/proto)；
+ * 4 槽未命中且 h0.slot[0]（头文件 b1.slot[0]）带 OVERFLOW 时，沿 next_idx 片外链查找（<=4 跳） */
+static int ul_lookup(uint8_t cli, uint32_t sip, uint16_t sp, uint32_t dip, uint16_t dp,
                      uint8_t proto, uint16_t *idx, uint32_t *bucket, unsigned *way,
                      unsigned *chain_hops) {
     uint32_t h0, h1, b; unsigned k, w;
+    uint16_t tag16 = (uint16_t)(dip >> 16);
     uint32_t cands[2];
     if (chain_hops) *chain_hops = 0;
     ul_hash(sip, sp, dip, dp, proto, &h0, &h1);
@@ -295,24 +296,28 @@ static int ul_lookup(uint32_t sip, uint16_t sp, uint32_t dip, uint16_t dp,
         b = cands[k];
         for (w = 0; w < NAT_UL_BUCKET_WAYS; w++) {
             ul_hash_slot_t s = g_ul[b][w];
-            if (ul_slot_valid(s)) {
+            if (ul_slot_valid(s) && ul_slot_tag(s) == tag16) {
                 nat_hot_entry_t *e = &g_hot[ul_slot_idx(s)];
-                if (e->remote_ip == dip && e->remote_port == dp && proto_of(e->flags) == proto) {
+                if (e->client_idx == cli && e->lan_port == sp &&
+                    e->remote_ip == dip && e->remote_port == dp &&
+                    proto_of(e->flags) == proto) {
                     *idx = ul_slot_idx(s); *bucket = b; *way = w; return 1;
                 }
             }
         }
     }
-    /* 溢出链：从 b1.slot[0] 的 head 沿 next_idx 追 */
+    /* 溢出链：从 h0.slot[0]（头文件 b1.slot[0]）的 head 沿 next_idx 追 */
     {
-        ul_hash_slot_t hslot = g_ul[h1][0];
+        ul_hash_slot_t hslot = g_ul[h0][0];
         if (ul_slot_valid(hslot) && (hslot & UL_SLOT_FLAG_OVERFLOW)) {
             uint16_t cur = ul_slot_idx(hslot); unsigned hops = 0;
             while (hops < 4 && cur != 0xFFFFu) {
                 nat_hot_entry_t *e = &g_hot[cur];
                 hops++;
-                if (e->remote_ip == dip && e->remote_port == dp && proto_of(e->flags) == proto) {
-                    *idx = cur; *bucket = h1; *way = 0;
+                if (e->client_idx == cli && e->lan_port == sp &&
+                    e->remote_ip == dip && e->remote_port == dp &&
+                    proto_of(e->flags) == proto) {
+                    *idx = cur; *bucket = h0; *way = 0;
                     if (chain_hops) *chain_hops = hops;
                     return 1;
                 }
@@ -361,31 +366,24 @@ static void process_ul(uint32_t sip, uint16_t sp, uint32_t dip, uint16_t dp, uin
     step("Client 表 [SRAM 0xC000] idx=%u : LAN=%s gen=%u flags=Valid  HIT",
          cli, u2ip(g_clients[cli].lan_ip), g_clients[cli].client_gen);
 
-    hit = ul_lookup(sip, sp, dip, dp, proto, &idx, &bucket, &way, &hops);
+    hit = ul_lookup(cli, sip, sp, dip, dp, proto, &idx, &bucket, &way, &hops);
     if (hops) {
-        step("UL 2-Choice : 4 槽全满 -> OVERFLOW 置位，沿 next_idx 片外链追 %u 跳 -> entry_idx=%u  HIT",
+        step("UL 2-Choice [SRAM 0x4000] : 4 槽全满 -> h0.slot[0] OVERFLOW 置位，沿 next_idx 片外链追 %u 跳 -> entry_idx=%u  HIT",
              hops, idx);
+    } else if (hit) {
+        step("UL 2-Choice 索引 [SRAM 0x4000] : bucket%u.way%u (tag16=0x%04X) -> HIT (entry_idx=%u)",
+             bucket, way, (unsigned)(dip >> 16), idx);
     } else {
-        step("UL 2-Choice 索引 [SRAM 0x4000] : bucket%u.way%u -> %s (entry_idx=%u)",
-             bucket, way, hit ? "HIT" : "MISS", hit ? idx : 0u);
+        step("UL 2-Choice 索引 [SRAM 0x4000] : 2 桶 4 槽均未命中 (tag16=0x%04X) -> MISS",
+             (unsigned)(dip >> 16));
     }
     if (!hit) {
-        step("新流 -> PUNT Core0 建表（32B热表 + UL槽 + set_inv_gen++）");
+        step("新流 -> PUNT Core0 建表（32B热表 + 2-Choice 槽/溢出链 + set_inv_gen++）");
         for (idx = 0; idx < NAT_MAX_FLOWS; idx++)
             if (!(g_hot[idx].flags & NAT_FLAG_VALID)) break;
-        {
-            uint32_t h0, h1;
-            nat_hot_entry_t tmp;
-            memset(&tmp, 0, sizeof(tmp));
-            tmp.flags=(uint8_t)(NAT_FLAG_VALID|NAT_FLAG_ESTABLISHED|((uint32_t)proto<<NAT_FLAG_PROTO_SHIFT));
-            tmp.client_idx=cli; tmp.client_gen=g_clients[cli].client_gen; tmp.port_gen=0;
-            tmp.lan_port=sp; tmp.remote_port=dp; tmp.remote_ip=dip; tmp.next_idx=0xFFFFu;
-            tmp.ul_hash_key = dip ^ ((uint32_t)dp << 16) ^ proto;
-            g_hot[idx]=tmp; g_flt[idx]=(uint16_t)g_tick;
-            ul_hash(g_clients[cli].lan_ip, sp, dip, dp, proto, &h0, &h1);
-            g_ul[h0][0]=ul_slot_pack((uint16_t)(dip>>16), idx, UL_SLOT_FLAG_VALID);
-        }
-        g_set_inv_gen[idx & (CACHE_SETS-1)]++;
+        add_flow(idx, cli, dip, dp, sp, proto, 0, 0);
+        /* 模拟 Core0 release barrier 后递增 set_inv_gen，使 DLM 旧镜像自然失效 */
+        g_set_inv_gen[idx & (CACHE_SETS - 1)]++;
         step("建流完成 idx=%u, 分配外网端口 %u", idx, nat_encode_wan_port(idx, 0));
     }
     e = &g_hot[idx];

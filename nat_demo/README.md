@@ -22,7 +22,7 @@
 - 15-bit 端口可逆置换：`perm13(idx) = ((idx*2653)&0x1FFF)^0x15A3`，逆元 6645（`(2653*6645) mod 8192 == 1`）
 - 端口编码：`wan_port = 32768 + (perm13(idx)<<2 | port_gen)`
 - 下行 O(1) 反解：`off = wan_port-32768` → `port_gen = off&3`，`idx = perm13_inv(off>>2)`，零哈希表
-- UL 2-Choice 索引：4096 桶 × 2 槽，tag16 过滤，溢出链 `next_idx`（≤4 跳；demo 用 5 条同桶流实际走了 2 跳）
+- UL 2-Choice 索引：4096 桶 × 2 槽，`tag16` 预过滤 + 完整五元组核验（`client_idx/lan_port/remote_ip/remote_port/proto`），溢出链挂 `h0.slot[0]`（对齐头文件 `b1.slot[0]`，`next_idx` ≤4 跳；demo 用 5 条同桶流实际走了 2 跳）
 - Client 代际 + port_gen + set_inv_gen 联合校验（防端口复用串流）
 
 ## 编译
@@ -31,7 +31,7 @@
 gcc -std=c11 -Wall -Wextra -O2 nat_demo.c -o nat_demo.exe
 ```
 
-已在 MSYS2 mingw-w64 GCC 16.2.0 上验证：零警告、零错误。
+已在 Windows mingw-w64 GCC 与 Linux GCC (`-std=c11 -Wall -Wextra -Werror -O2`) 上验证：零警告、零错误。
 
 ## 运行
 
