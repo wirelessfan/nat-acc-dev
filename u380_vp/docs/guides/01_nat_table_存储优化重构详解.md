@@ -56,6 +56,8 @@ HyperRAM 里放了一个有 8,192 行的大数组，每行正好 **32 字节**�
 
 这样 `4,096 桶 × 2 槽 × 4 B = 32 KB`，就能装下 8,192 条动态流，而且空间利用率很高、最坏查找步数有明确上限。
 
+> **命名口径与交互演示**：图中 `b0.W0`（0-based）与头文件 `nat_dataplane_spec_v06_3.h` 的 `b1.slot[0]`（1-based）、以及 `nat_demo.c` 的 `h0.slot[0]` 均指**首个候选桶的槽位 0**。查找时先按 `tag16` 预过滤，再核验完整五元组（`client_idx / lan_port / remote_ip / remote_port / proto`）。
+
 ---
 
 ## 5. 图解 4：下行怎么连哈希表都省掉了（15-bit 端口可逆置换）
@@ -138,3 +140,4 @@ static inline uint16_t nat_encode_wan_port(uint16_t entry_idx, uint8_t port_gen)
 
 * 上行（UL）命中同步演示：[`assets/u380_nat_cache_hit_ul_v2.svg`](assets/u380_nat_cache_hit_ul_v2.svg)
 * 下行（DL）命中同步演示：[`assets/u380_nat_cache_hit_dl_v2.svg`](assets/u380_nat_cache_hit_dl_v2.svg)
+* 交互式可运行演示（CLI + SVG 回放，分支 `nat-demo/sim-viewer`）：见 [`nat_demo/`](https://github.com/wirelessfan/nat-acc-dev/tree/nat-demo/sim-viewer/nat_demo)（包含 5 条同桶 `OVERFLOW` 链实跑 P5 与下行 `perm13` 零哈希快路径）

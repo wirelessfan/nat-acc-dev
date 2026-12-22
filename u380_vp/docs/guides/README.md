@@ -14,3 +14,7 @@
 
 * [UL 上行命中：数据结构与数据流同步动画](assets/u380_nat_cache_hit_ul_v2.svg)
 * [DL 下行命中：数据结构与数据流同步动画](assets/u380_nat_cache_hit_dl_v2.svg)
+
+## 配套可运行仿真演示（CLI + SVG 回放）
+
+* [`nat_demo/`](https://github.com/wirelessfan/nat-acc-dev/tree/nat-demo/sim-viewer/nat_demo)（分支 `nat-demo/sim-viewer`，PR #10）：基于 `nat_dataplane_spec_v06_3.h` 的最小可运行 C11 演示与离线 `viewer.html` 动画，覆盖 UL/DL 命中、新流建表、代际防串流及 2-Choice `OVERFLOW` 溢出链实跑。
